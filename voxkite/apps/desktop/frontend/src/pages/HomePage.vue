@@ -8,7 +8,6 @@ import {
   Sparkles,
   Share2,
   Keyboard,
-  Server,
   ChevronRight
 } from 'lucide-vue-next'
 import PageHeader from '@/components/PageHeader.vue'
@@ -116,18 +115,7 @@ function go(path: string) {
 
 <template>
   <div>
-    <PageHeader :title="t('home.title')" :subtitle="t('home.subtitle')">
-      <template #actions>
-        <button
-          type="button"
-          class="v-btn v-btn-secondary"
-          @click="store.openServiceDialog()"
-        >
-          <Server class="h-4 w-4" aria-hidden="true" />
-          <span>{{ t('home.serviceManageBtn') }}</span>
-        </button>
-      </template>
-    </PageHeader>
+    <PageHeader :title="t('home.title')" :subtitle="t('home.subtitle')" />
 
     <!-- Hero 听写引导卡 -->
     <section class="v-card flex flex-wrap items-center justify-between gap-6 p-6">
@@ -240,13 +228,26 @@ function go(path: string) {
 
     <!-- 底部两栏：本地 AI 服务 + 快捷操作 -->
     <section class="mt-6 grid grid-cols-1 gap-4 lg:grid-cols-12">
-      <div class="v-card flex flex-col justify-between p-5 lg:col-span-7">
-        <div>
-          <div class="flex items-center justify-between">
-            <h2 class="text-sm font-semibold text-[var(--ink)]">{{ t('home.serviceCardTitle') }}</h2>
-            <StatusIndicator :status="store.snapshot.connState" />
-          </div>
+      <div class="v-card flex flex-col gap-4 p-5 lg:col-span-6">
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <h2 class="text-sm font-semibold text-[var(--ink)]">{{ t('home.serviceCardTitle') }}</h2>
+          <StatusIndicator :status="store.snapshot.connState" />
+        </div>
 
+        <button
+          type="button"
+          class="v-btn v-btn-secondary self-start"
+          data-testid="home-manage-service"
+          @click="store.openServiceDialog()"
+        >
+          <span>{{ t('home.serviceManageBtn') }}</span>
+          <ChevronRight class="h-3.5 w-3.5" aria-hidden="true" />
+        </button>
+
+        <details class="mt-auto border-t border-[var(--line)] pt-3">
+          <summary class="cursor-pointer rounded text-sm text-[var(--muted)] hover:text-[var(--ink)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent)]">
+            {{ t('home.resourceUsage') }}
+          </summary>
           <div class="mt-5 grid grid-cols-3 gap-4">
             <div>
               <div class="text-xs text-[var(--muted)]">{{ t('home.metricCpu') }}</div>
@@ -281,31 +282,23 @@ function go(path: string) {
               </div>
             </div>
           </div>
-        </div>
 
-        <div class="mt-5 flex flex-wrap items-center justify-between gap-2 border-t border-[var(--line)] pt-3.5">
-          <span class="text-xs text-[var(--muted)]">{{ serviceSummaryText }}</span>
-          <time
-            v-if="collectedAtDisplay"
-            class="text-xs tabular-nums text-[var(--muted)]"
-            data-testid="metric-collected-at"
-            :datetime="store.snapshot.resources.collectedAt"
-            :title="store.snapshot.resources.collectedAt"
-          >
-            {{ collectedAtDisplay }}
-          </time>
-          <button
-            type="button"
-            class="v-btn v-btn-secondary py-1.5 text-xs"
-            @click="store.openServiceDialog()"
-          >
-            <ChevronRight class="h-3.5 w-3.5" aria-hidden="true" />
-            <span>{{ t('home.viewServiceBtn') }}</span>
-          </button>
-        </div>
+          <div class="mt-4 flex flex-wrap items-center justify-between gap-2 text-xs text-[var(--muted)]">
+            <span>{{ serviceSummaryText }}</span>
+            <time
+              v-if="collectedAtDisplay"
+              class="tabular-nums"
+              data-testid="metric-collected-at"
+              :datetime="store.snapshot.resources.collectedAt"
+              :title="store.snapshot.resources.collectedAt"
+            >
+              {{ collectedAtDisplay }}
+            </time>
+          </div>
+        </details>
       </div>
 
-      <div class="v-card p-5 lg:col-span-5">
+      <div class="v-card p-5 lg:col-span-6">
         <h2 class="text-sm font-semibold text-[var(--ink)]">{{ t('home.quickActionsTitle') }}</h2>
         <div class="mt-3 divide-y divide-[var(--line)]">
           <div class="flex items-center justify-between gap-3 py-2.5">
@@ -322,17 +315,14 @@ function go(path: string) {
               <div class="text-sm font-medium text-[var(--ink)]">{{ t('home.quickDictTitle') }}</div>
               <div class="text-xs text-[var(--muted)]">{{ t('home.quickDictDesc') }}</div>
             </div>
-            <button type="button" class="v-btn v-btn-secondary px-3 py-1 text-xs" @click="go('/dictation')">
+            <button
+              type="button"
+              class="v-btn v-btn-secondary px-3 py-1 text-xs"
+              data-testid="home-open-dictionary"
+              :aria-label="`${t('home.btnManage')} ${t('home.quickDictTitle')}`"
+              @click="go('/dictation?tab=dictionary')"
+            >
               {{ t('home.btnManage') }}
-            </button>
-          </div>
-          <div class="flex items-center justify-between gap-3 py-2.5">
-            <div>
-              <div class="text-sm font-medium text-[var(--ink)]">{{ t('home.quickDevTitle') }}</div>
-              <div class="text-xs text-[var(--muted)]">{{ t('home.quickDevDesc') }}</div>
-            </div>
-            <button type="button" class="v-btn v-btn-secondary px-3 py-1 text-xs" @click="go('/developer')">
-              {{ t('home.btnView') }}
             </button>
           </div>
         </div>

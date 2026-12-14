@@ -1,7 +1,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { mount, flushPromises } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
-import { createMemoryHistory, createRouter } from 'vue-router'
+import { createMemoryHistory, createRouter, RouterView } from 'vue-router'
 import App from '@/App.vue'
 import HomePage from '@/pages/HomePage.vue'
 import ServiceControlDialog from '@/components/ServiceControlDialog.vue'
@@ -136,6 +136,53 @@ describe('Voxkite Desktop V2 Frontend (D01)', () => {
     expect(wrapper.get('[data-testid="metric-cpu"]').text()).toBe('未知')
     expect(wrapper.get('[data-testid="metric-memory"]').text()).toBe('未知')
     expect(wrapper.get('[data-testid="metric-tasks"]').text()).toBe('3')
+  })
+
+  it.each([
+    ['zh-CN', '资源占用', '异常', '开发者接入'],
+    ['en', 'Resource usage', 'Error', 'Developer Access']
+  ] as const)('首页按需展开资源占用，服务状态和管理入口始终可用（%s）', async (locale, label, error, developer) => {
+    const pinia = createPinia()
+    const store = useRuntimeStore(pinia)
+    const snap = createEmptySnapshot()
+    snap.connState = 'error'
+    store.applySnapshot(snap)
+    const router = createRouter({ history: createMemoryHistory(), routes })
+    await router.push('/')
+    const wrapper = mount(HomePage, { global: { plugins: [pinia, router, createDesktopI18n(locale)] } })
+
+    const details = wrapper.get('details')
+    expect(details.attributes('open')).toBeUndefined()
+    expect(details.get('summary').text()).toBe(label)
+    expect(details.find('[role="status"]').exists()).toBe(false)
+    expect(wrapper.find(`[role="status"][aria-label="${error}"]`).exists()).toBe(true)
+    const manage = wrapper.get('[data-testid="home-manage-service"]')
+    expect(manage.element.closest('details')).toBeNull()
+    await manage.trigger('click')
+    expect(store.serviceDialogOpen).toBe(true)
+    expect(wrapper.text()).not.toContain(developer)
+
+    await details.get('summary').trigger('click')
+    expect((details.element as HTMLDetailsElement).open).toBe(true)
+    store.applySnapshot({ ...snap, resources: { ...snap.resources, cpuPercent: 28 } })
+    await flushPromises()
+    expect(details.get('[data-testid="metric-cpu"]').text()).toBe('28%')
+    expect((details.element as HTMLDetailsElement).open).toBe(true)
+    wrapper.unmount()
+  })
+
+  it('首页个人词典直接打开词典面板，侧栏语音输入仍默认打开常规设置', async () => {
+    const router = createRouter({ history: createMemoryHistory(), routes })
+    await router.push('/')
+    const wrapper = mount(RouterView, { global: { plugins: [createPinia(), router, createDesktopI18n('zh-CN')] } })
+    await wrapper.get('[data-testid="home-open-dictionary"]').trigger('click')
+    await flushPromises()
+    expect(router.currentRoute.value.fullPath).toBe('/dictation?tab=dictionary')
+    expect(wrapper.find('[data-testid="dictionary-panel"]').exists()).toBe(true)
+    await router.push('/dictation')
+    await flushPromises()
+    expect(wrapper.get('[data-testid="tab-general"]').attributes('aria-selected')).toBe('true')
+    wrapper.unmount()
   })
 
   it('UI01b 首页内存无分母只展示真实数值（无固定 35% 进度条）并显示采样时间', async () => {
