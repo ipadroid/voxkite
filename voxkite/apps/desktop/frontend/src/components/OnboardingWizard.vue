@@ -186,7 +186,7 @@ onUnmounted(() => {
           class="flex items-center gap-2 rounded-[var(--radius-control)] px-2.5 py-1.5 text-left text-xs font-medium transition cursor-pointer"
           :class="
             idx === store.currentStep
-              ? 'bg-[var(--accent)] text-white shadow-xs'
+              ? 'bg-[var(--accent)] text-[var(--on-accent)] shadow-xs'
               : idx < store.currentStep
                 ? 'bg-[var(--green-light)] text-[var(--green)]'
                 : 'bg-[var(--paper)] text-[var(--muted)] border border-[var(--line)]'
@@ -225,7 +225,7 @@ onUnmounted(() => {
 
           <div
             v-if="store.envError"
-            class="mt-3 rounded-lg border border-[#F1C8C8] bg-[var(--danger-light)] px-3 py-2 text-xs text-[var(--danger)]"
+            class="mt-3 rounded-lg border border-[var(--danger-line)] bg-[var(--danger-light)] px-3 py-2 text-xs text-[var(--danger)]"
           >
             {{ store.envError }}
           </div>
@@ -316,7 +316,7 @@ onUnmounted(() => {
               <button
                 v-if="!store.environment?.permissions.microphone.granted"
                 type="button"
-                class="inline-flex items-center gap-1 rounded-[var(--radius-control)] bg-[var(--accent)] px-2.5 py-1 text-xs font-medium text-white hover:opacity-95 cursor-pointer"
+                class="inline-flex items-center gap-1 rounded-[var(--radius-control)] bg-[var(--accent)] px-2.5 py-1 text-xs font-medium text-[var(--on-accent)] hover:opacity-95 cursor-pointer"
                 data-testid="mic-open-settings-btn"
                 @click="store.openPermissionSettings('microphone')"
               >
@@ -376,7 +376,7 @@ onUnmounted(() => {
               <button
                 v-if="!store.micTestSession?.active"
                 type="button"
-                class="inline-flex items-center gap-1.5 rounded-[var(--radius-control)] bg-[var(--accent)] px-3 py-1.5 text-xs font-medium text-white hover:opacity-95 cursor-pointer"
+                class="inline-flex items-center gap-1.5 rounded-[var(--radius-control)] bg-[var(--accent)] px-3 py-1.5 text-xs font-medium text-[var(--on-accent)] hover:opacity-95 cursor-pointer"
                 data-testid="mic-start-test-btn"
                 @click="store.startMicTest()"
               >
@@ -398,7 +398,7 @@ onUnmounted(() => {
 
           <div
             v-if="store.micError"
-            class="mt-3 rounded-lg border border-[#F5D0A9] bg-[var(--warn-light)] px-3 py-2 text-xs text-[var(--warn)]"
+            class="mt-3 rounded-lg border border-[var(--warn-line)] bg-[var(--warn-light)] px-3 py-2 text-xs text-[var(--warn)]"
             data-testid="mic-error-banner"
           >
             {{ store.micError }}
@@ -414,7 +414,7 @@ onUnmounted(() => {
 
           <div
             v-if="store.environment?.catalogError"
-            class="mt-3 rounded-lg border border-[#F1C8C8] bg-[var(--danger-light)] px-3 py-2 text-xs text-[var(--danger)]"
+            class="mt-3 rounded-lg border border-[var(--danger-line)] bg-[var(--danger-light)] px-3 py-2 text-xs text-[var(--danger)]"
           >
             {{ store.environment.catalogError.message }}
           </div>
@@ -482,7 +482,7 @@ onUnmounted(() => {
                 <div class="mt-2.5 flex items-center gap-2">
                   <button
                     type="button"
-                    class="inline-flex items-center gap-1.5 rounded-[var(--radius-control)] bg-[var(--accent)] px-3 py-1.5 text-xs font-medium text-white hover:opacity-95 cursor-pointer"
+                    class="inline-flex items-center gap-1.5 rounded-[var(--radius-control)] bg-[var(--accent)] px-3 py-1.5 text-xs font-medium text-[var(--on-accent)] hover:opacity-95 cursor-pointer"
                     :data-testid="`install-btn-${model.id}`"
                     @click="store.installModel(model.id)"
                   >
@@ -517,7 +517,7 @@ onUnmounted(() => {
               <!-- 错误提示 -->
               <div
                 v-if="modelErrorText(model.id)"
-                class="mt-2.5 rounded border border-[#F1C8C8] bg-[var(--danger-light)] px-2.5 py-1.5 text-xs text-[var(--danger)]"
+                class="mt-2.5 rounded border border-[var(--danger-line)] bg-[var(--danger-light)] px-2.5 py-1.5 text-xs text-[var(--danger)]"
                 :data-testid="`model-error-${model.id}`"
               >
                 {{ modelErrorText(model.id) }}
@@ -582,7 +582,7 @@ onUnmounted(() => {
               <button
                 v-if="store.quickASRState !== 'recording' && store.quickASRState !== 'processing'"
                 type="button"
-                class="inline-flex items-center gap-1.5 rounded-[var(--radius-control)] bg-[var(--accent)] px-3 py-1.5 text-xs font-medium text-white hover:opacity-95 cursor-pointer"
+                class="inline-flex items-center gap-1.5 rounded-[var(--radius-control)] bg-[var(--accent)] px-3 py-1.5 text-xs font-medium text-[var(--on-accent)] hover:opacity-95 cursor-pointer"
                 data-testid="quick-asr-start-btn"
                 @click="store.startQuickASR()"
               >
@@ -592,7 +592,7 @@ onUnmounted(() => {
               <button
                 v-if="store.quickASRState === 'recording'"
                 type="button"
-                class="inline-flex items-center gap-1.5 rounded-[var(--radius-control)] bg-[var(--green)] px-3 py-1.5 text-xs font-medium text-white hover:opacity-95 cursor-pointer"
+                class="inline-flex items-center gap-1.5 rounded-[var(--radius-control)] bg-[var(--green)] px-3 py-1.5 text-xs font-medium text-[var(--paper)] hover:opacity-95 cursor-pointer"
                 data-testid="quick-asr-stop-btn"
                 @click="store.stopQuickASR()"
               >
@@ -626,7 +626,7 @@ onUnmounted(() => {
 
             <div
               v-if="store.quickASRError"
-              class="mt-3 rounded border border-[#F5D0A9] bg-[var(--warn-light)] px-3 py-2 text-xs text-[var(--warn)]"
+              class="mt-3 rounded border border-[var(--warn-line)] bg-[var(--warn-light)] px-3 py-2 text-xs text-[var(--warn)]"
             >
               {{ store.quickASRError }}
             </div>
@@ -661,7 +661,7 @@ onUnmounted(() => {
 
           <button
             type="button"
-            class="inline-flex items-center gap-1 rounded-[var(--radius-control)] bg-[var(--accent)] px-4 py-1.5 text-xs font-medium text-white hover:opacity-95 cursor-pointer"
+            class="inline-flex items-center gap-1 rounded-[var(--radius-control)] bg-[var(--accent)] px-4 py-1.5 text-xs font-medium text-[var(--on-accent)] hover:opacity-95 cursor-pointer"
             data-testid="wizard-next-btn"
             @click="store.nextStep()"
           >

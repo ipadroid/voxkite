@@ -16,17 +16,17 @@ import {
 import logoUrl from '@/assets/voxkite_logo.svg'
 import { useRuntimeStore } from '@/stores/runtime'
 
-const { t } = useI18n()
+const { t, locale } = useI18n()
 const route = useRoute()
 const router = useRouter()
 const runtimeStore = useRuntimeStore()
 
 const workbenchItems = [
   { path: '/', key: 'home', icon: Home },
+  { path: '/dictation', key: 'dictation', icon: Keyboard },
   { path: '/asr', key: 'asr', icon: Mic },
   { path: '/tts', key: 'tts', icon: Volume2 },
-  { path: '/text', key: 'text', icon: FileText },
-  { path: '/dictation', key: 'dictation', icon: Keyboard }
+  { path: '/text', key: 'text', icon: FileText }
 ]
 
 const managementItems = [
@@ -38,14 +38,14 @@ const managementItems = [
 const dotColor = computed(() => {
   switch (runtimeStore.snapshot.connState) {
     case 'connected':
-      return 'bg-[#137C54]'
+      return 'bg-[var(--green)]'
     case 'connecting':
     case 'reconnecting':
-      return 'bg-[#A45B10]'
+      return 'bg-[var(--warn)]'
     case 'error':
-      return 'bg-[#B54242]'
+      return 'bg-[var(--danger)]'
     default:
-      return 'bg-[#677582]'
+      return 'bg-[var(--muted)]'
   }
 })
 
@@ -64,21 +64,21 @@ function navigate(path: string) {
   <aside
     class="flex h-full shrink-0 flex-col border-r border-[var(--line)] bg-[var(--side)] select-none"
     style="width: var(--sidebar-width)"
-    aria-label="主导航"
+    :aria-label="locale === 'en' ? 'Main navigation' : '主导航'"
   >
     <!-- 顶部留出 macOS HiddenInset 交通灯窗口按钮区域并支持拖动 -->
     <div
-      class="flex items-center gap-3 px-4 pt-10 pb-4"
+      class="flex items-center gap-2 px-3 pt-10 pb-3"
       style="--wails-draggable: drag"
     >
-      <img :src="logoUrl" alt="Voxkite" class="h-8 w-8 shrink-0" />
+      <img :src="logoUrl" alt="Voxkite" class="h-7 w-7 shrink-0" />
       <div class="min-w-0">
         <div class="text-base font-semibold leading-tight text-[var(--ink)]">{{ t('app.name') }}</div>
         <div class="text-xs font-medium tracking-wider text-[var(--muted)]">{{ t('app.tagline') }}</div>
       </div>
     </div>
 
-    <nav class="flex-1 overflow-y-auto px-2.5 py-2 space-y-5">
+    <nav class="flex-1 overflow-y-auto px-2.5 py-2 space-y-3">
       <div>
         <div class="px-2.5 pb-1.5 text-xs font-medium text-[var(--muted)]">
           {{ t('nav.workbench') }}
@@ -87,11 +87,11 @@ function navigate(path: string) {
           <li v-for="item in workbenchItems" :key="item.path">
             <button
               type="button"
-              class="flex w-full items-center gap-2.5 rounded-[7px] px-2.5 py-2 text-left text-sm font-medium transition-colors cursor-pointer"
+              class="flex w-full items-center gap-2.5 rounded-[7px] px-2.5 py-1.5 text-left text-sm font-medium transition-colors cursor-pointer"
               :class="
                 route.path === item.path
-                  ? 'bg-[var(--paper)] text-[var(--accent)] shadow-[0_1px_2px_rgba(23,37,46,0.05)]'
-                  : 'text-[var(--ink)] hover:bg-white/60'
+                  ? 'bg-[var(--accent-light)] text-[var(--accent)] ring-1 ring-inset ring-[var(--accent-line)]'
+                  : 'text-[var(--ink)] hover:bg-[var(--paper)]'
               "
               :aria-current="route.path === item.path ? 'page' : undefined"
               @click="navigate(item.path)"
@@ -111,11 +111,11 @@ function navigate(path: string) {
           <li v-for="item in managementItems" :key="item.path">
             <button
               type="button"
-              class="flex w-full items-center gap-2.5 rounded-[7px] px-2.5 py-2 text-left text-sm font-medium transition-colors cursor-pointer"
+              class="flex w-full items-center gap-2.5 rounded-[7px] px-2.5 py-1.5 text-left text-sm font-medium transition-colors cursor-pointer"
               :class="
                 route.path === item.path
-                  ? 'bg-[var(--paper)] text-[var(--accent)] shadow-[0_1px_2px_rgba(23,37,46,0.05)]'
-                  : 'text-[var(--ink)] hover:bg-white/60'
+                  ? 'bg-[var(--accent-light)] text-[var(--accent)] ring-1 ring-inset ring-[var(--accent-line)]'
+                  : 'text-[var(--ink)] hover:bg-[var(--paper)]'
               "
               :aria-current="route.path === item.path ? 'page' : undefined"
               @click="navigate(item.path)"
@@ -132,7 +132,7 @@ function navigate(path: string) {
       <button
         type="button"
         data-testid="sidebar-service-btn"
-        class="flex w-full items-center justify-between rounded-[7px] px-2 py-1.5 text-left hover:bg-white/70 transition-colors cursor-pointer"
+        class="flex w-full items-center justify-between rounded-[7px] px-2 py-1.5 text-left hover:bg-[var(--paper)] transition-colors cursor-pointer"
         :aria-label="t('home.serviceManageBtn')"
         @click="runtimeStore.openServiceDialog()"
       >

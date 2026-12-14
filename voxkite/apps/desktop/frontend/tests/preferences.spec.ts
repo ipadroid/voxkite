@@ -649,7 +649,7 @@ describe('Voxkite Desktop V2 D09 (UI07/UI12/UI13)', () => {
       privacy: []
     }
     const fieldIdsByTab: Record<SettingsTabId, string[]> = {
-      general: ['select-language', 'select-theme', 'select-font-size'],
+      general: ['select-language', 'select-font-size'],
       audio: ['select-input-device', 'select-output-device', 'select-text-mode'],
       service: ['select-perf-profile', 'input-idle-seconds'],
       privacy: []
@@ -690,12 +690,12 @@ describe('Voxkite Desktop V2 D09 (UI07/UI12/UI13)', () => {
     expect(totalRows).toBeGreaterThanOrEqual(18)
 
     await activateSettingsTab(wrapper, 'general')
-    // 语言与外观各自一行（不同 settings-row）
-    const langRow = wrapper.get('[data-testid="select-language"]').element.closest('.settings-row')
-    const themeRow = wrapper.get('[data-testid="select-theme"]').element.closest('.settings-row')
-    expect(langRow).not.toBeNull()
-    expect(themeRow).not.toBeNull()
-    expect(langRow).not.toBe(themeRow)
+    // 主题有自己的即时应用入口，不把其他设置的草稿标为脏。
+    expect(wrapper.get('[data-testid="appearance-picker"]').findAll('input[type="radio"]')).toHaveLength(3)
+    await wrapper.get('[data-testid="appearance-dark"]').setValue(true)
+    expect(document.documentElement.dataset.theme).toBe('dark')
+    expect(wrapper.get('[data-testid="settings-save-btn"]').attributes('disabled')).toBeDefined()
+    await wrapper.get('[data-testid="appearance-system"]').setValue(true)
 
     await activateSettingsTab(wrapper, 'audio')
     // 音频标题只出现一次，刷新按钮位于同一组头尾端
@@ -778,7 +778,7 @@ describe('Voxkite Desktop V2 D09 (UI07/UI12/UI13)', () => {
 
     // 既有 testid 与入口全部保留（含外观预览、权限深链、设备、词典/历史唯一深链）；重复历史入口已删除
     const idsByTab: Record<SettingsTabId, string[]> = {
-      general: ['select-language', 'select-theme', 'select-font-size', 'toggle-hide-tray', 'toggle-keep-daemon', 'about-card'],
+      general: ['select-language', 'select-font-size', 'toggle-hide-tray', 'toggle-keep-daemon', 'about-card'],
       audio: ['settings-refresh-devices-btn', 'select-input-device', 'select-output-device', 'select-text-mode', 'toggle-auto-gain'],
       service: [
         'settings-goto-models-btn',

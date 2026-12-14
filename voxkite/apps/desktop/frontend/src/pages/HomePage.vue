@@ -17,14 +17,13 @@ import { useRuntimeStore } from '@/stores/runtime'
 import { useDictationStore, formatHotkeyLabel } from '@/stores/dictation'
 import { usePreferenceStore } from '@/stores/preferences'
 import { useProfileStore } from '@/stores/profiles'
-import type { PermissionKind } from '@/types/preferences'
 
 const { t, locale } = useI18n()
 const router = useRouter()
 const store = useRuntimeStore()
 const dictationStore = useDictationStore()
-const preferenceStore = usePreferenceStore()
 const profileStore = useProfileStore()
+const preferences = usePreferenceStore()
 
 onMounted(() => {
   void dictationStore.loadConfig()
@@ -59,22 +58,19 @@ const currentModeText = computed(() => {
   return global
 })
 
-const missingPermissions = computed<Array<{ kind: PermissionKind }>>(() => {
-  const perms = dictationStore.permissions ?? preferenceStore.permissions
-  if (!perms) return []
-  const out: Array<{ kind: PermissionKind }> = []
-  if (!perms.microphone.granted) out.push({ kind: 'microphone' })
-  if (!perms.accessibility.granted) out.push({ kind: 'accessibility' })
-  if (!perms.inputMonitoring.granted) out.push({ kind: 'input_monitoring' })
-  return out
-})
-
-async function openFirstMissingPermission() {
-  const first = missingPermissions.value[0]
-  if (first) {
-    await preferenceStore.openPermissionSettings(first.kind)
+function openVoiceTrial() {
+  const microphone = (dictationStore.permissions ?? preferences.permissions)?.microphone
+  if (microphone && !microphone.granted) {
+    void preferences.openPermissionSettings('microphone')
+    return
   }
+  go('/dictation?tab=general&focus=try')
 }
+
+const micBlocked = computed(() => {
+  const microphone = (dictationStore.permissions ?? preferences.permissions)?.microphone
+  return microphone && !microphone.granted
+})
 
 const cpuDisplay = computed(() => {
   const v = store.snapshot.resources.cpuPercent
@@ -118,8 +114,8 @@ function go(path: string) {
     <PageHeader :title="t('home.title')" :subtitle="t('home.subtitle')" />
 
     <!-- Hero 听写引导卡 -->
-    <section class="v-card flex flex-wrap items-center justify-between gap-6 p-6">
-      <div class="max-w-[540px]">
+    <section class="home-hero v-card flex flex-wrap items-center justify-between gap-4 p-4">
+      <div class="min-w-0 flex-1">
         <div class="text-xs font-semibold text-[var(--accent)]">
           {{ t('home.heroBadge') }}
         </div>
@@ -129,26 +125,15 @@ function go(path: string) {
         <p class="mt-2 text-sm text-[var(--muted)]">
           {{ t('home.heroDesc') }}
         </p>
-        <div class="mt-5 flex flex-wrap items-center gap-3">
+        <div class="mt-3 flex flex-wrap items-center gap-2">
           <button
-            v-if="missingPermissions.length > 0"
             type="button"
             class="v-btn v-btn-primary"
             data-testid="home-primary-action"
-            @click="openFirstMissingPermission"
+            @click="openVoiceTrial"
           >
             <Mic class="h-4 w-4" aria-hidden="true" />
-            <span>{{ t('home.heroPermissionBtn') }}</span>
-          </button>
-          <button
-            v-else
-            type="button"
-            class="v-btn v-btn-primary"
-            data-testid="home-primary-action"
-            @click="go('/dictation?tab=general&focus=try')"
-          >
-            <Mic class="h-4 w-4" aria-hidden="true" />
-            <span>{{ t('home.heroStartBtn') }}</span>
+            <span>{{ t(micBlocked ? 'home.heroPermissionBtn' : 'home.heroStartBtn') }}</span>
           </button>
           <button
             type="button"
@@ -160,7 +145,7 @@ function go(path: string) {
             <span>{{ t('home.heroHotkeyBtn') }}</span>
           </button>
         </div>
-        <p class="mt-3 text-sm text-[var(--ink)]" data-testid="home-shortcut-summary">
+        <p class="mt-2 text-xs text-[var(--ink)]" data-testid="home-shortcut-summary">
           <template v-if="enabledShortcutLines.length">
             <span v-for="(line, idx) in enabledShortcutLines" :key="idx" class="mr-3">
               {{ line }}
@@ -174,23 +159,23 @@ function go(path: string) {
       </div>
 
       <!-- 轻量静态声波装饰 -->
-      <div class="hidden sm:flex items-center gap-1 pr-2" aria-hidden="true">
+      <div class="home-meter flex shrink-0 items-center justify-center gap-1 px-2" aria-hidden="true">
         <span
           v-for="(h, idx) in [18, 36, 22, 48, 30, 56, 26, 44, 62, 34, 52, 24, 42, 20, 32, 14]"
           :key="idx"
-          class="w-[3px] rounded-full bg-[var(--accent)]/80"
-          :style="{ height: `${h}px` }"
+          class="w-[3px] rounded-full bg-[var(--accent)]/70"
+          :style="{ height: `${Math.round(h * 0.58)}px` }"
         />
       </div>
     </section>
 
     <!-- AI 能力四卡 -->
-    <section class="mt-6">
+    <section class="mt-4">
       <div class="mb-3 flex items-center justify-between">
         <h2 class="text-sm font-semibold text-[var(--ink)]">{{ t('home.capabilitiesTitle') }}</h2>
         <span class="text-xs text-[var(--muted)]">{{ t('home.capabilitiesHint') }}</span>
       </div>
-      <div class="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
+      <div class="grid grid-cols-1 gap-2 md:grid-cols-2">
         <CapabilityCard
           :title="t('home.capAsrTitle')"
           :description="t('home.capAsrDesc')"
@@ -227,8 +212,8 @@ function go(path: string) {
     </section>
 
     <!-- 底部两栏：本地 AI 服务 + 快捷操作 -->
-    <section class="mt-6 grid grid-cols-1 gap-4 lg:grid-cols-12">
-      <div class="v-card flex flex-col gap-4 p-5 lg:col-span-6">
+    <section class="mt-4 grid grid-cols-1 gap-3 md:grid-cols-2">
+      <div class="v-card flex flex-col gap-4 p-5">
         <div class="flex flex-wrap items-center justify-between gap-2">
           <h2 class="text-sm font-semibold text-[var(--ink)]">{{ t('home.serviceCardTitle') }}</h2>
           <StatusIndicator :status="store.snapshot.connState" />
@@ -298,7 +283,7 @@ function go(path: string) {
         </details>
       </div>
 
-      <div class="v-card p-5 lg:col-span-6">
+      <div class="v-card p-5">
         <h2 class="text-sm font-semibold text-[var(--ink)]">{{ t('home.quickActionsTitle') }}</h2>
         <div class="mt-3 divide-y divide-[var(--line)]">
           <div class="flex items-center justify-between gap-3 py-2.5">

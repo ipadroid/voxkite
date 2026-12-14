@@ -100,7 +100,7 @@ function formatSeconds(totalSec: number): string {
   <div class="space-y-3" data-testid="audio-player">
     <div
       v-if="error"
-      class="flex flex-wrap items-center justify-between gap-2 rounded-[var(--radius-control)] border border-[#F1C8C8] bg-[var(--danger-light)] px-3 py-2 text-xs text-[var(--danger)]"
+      class="flex flex-wrap items-center justify-between gap-2 rounded-[var(--radius-control)] border border-[var(--danger-line)] bg-[var(--danger-light)] px-3 py-2 text-xs text-[var(--danger)]"
       role="alert"
       data-testid="tts-error-banner"
     >
@@ -161,7 +161,7 @@ function formatSeconds(totalSec: number): string {
 
     <div
       v-if="isStaleCompletion"
-      class="flex flex-wrap items-center gap-2 rounded-[var(--radius-control)] border border-[#F3D9A6] bg-[var(--warn-light)] px-3 py-2 text-xs text-[var(--ink)]"
+      class="flex flex-wrap items-center gap-2 rounded-[var(--radius-control)] border border-[var(--warn-line)] bg-[var(--warn-light)] px-3 py-2 text-xs text-[var(--ink)]"
       role="status"
       data-testid="player-stale-banner"
     >
@@ -248,7 +248,7 @@ function formatSeconds(totalSec: number): string {
 
     <div
       v-if="exportResult && !isStaleCompletion"
-      class="flex flex-wrap items-center gap-2 rounded-[var(--radius-control)] border border-[#BFE8D6] bg-[var(--green-light)] px-3 py-2 text-xs text-[var(--green)]"
+      class="flex flex-wrap items-center gap-2 rounded-[var(--radius-control)] border border-[var(--green-line)] bg-[var(--green-light)] px-3 py-2 text-xs text-[var(--green)]"
       data-testid="export-success-banner"
     >
       <CheckCircle2 class="h-4 w-4 shrink-0" aria-hidden="true" />

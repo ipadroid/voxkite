@@ -257,7 +257,7 @@ async function handleStopClick() {
             class="flex items-center justify-between gap-2 rounded-md border border-[var(--line)] bg-[var(--paper)] px-2.5 py-1.5"
           >
             <div class="flex min-w-0 flex-wrap items-center gap-2">
-              <span class="h-1.5 w-1.5 shrink-0 rounded-full bg-[#16A34A]" aria-hidden="true" />
+              <span class="h-1.5 w-1.5 shrink-0 rounded-full bg-[var(--green)]" aria-hidden="true" />
               <span class="truncate font-mono font-medium text-[var(--ink)]">{{ m.id }}</span>
               <span
                 class="shrink-0 rounded bg-[var(--bg)] px-1.5 py-0.5 text-xs text-[var(--muted)]"
@@ -278,7 +278,7 @@ async function handleStopClick() {
               </span>
               <span
                 v-if="isDefaultLoadedModel(m)"
-                class="shrink-0 rounded bg-[var(--accent)] px-1.5 py-0.5 text-xs font-medium text-white"
+                class="shrink-0 rounded bg-[var(--accent)] px-1.5 py-0.5 text-xs font-medium text-[var(--on-accent)]"
                 :data-testid="`dialog-model-default-${m.id}`"
               >
                 {{ t('serviceDialog.modelDefault') }}
@@ -303,7 +303,7 @@ async function handleStopClick() {
         <span>{{ t('serviceDialog.safetyNotice') }}</span>
       </div>
 
-      <div v-if="store.actionError" class="mt-3 rounded-lg border border-[#F1C8C8] bg-[var(--danger-light)] px-3 py-2 text-xs text-[var(--danger)]">
+      <div v-if="store.actionError" class="mt-3 rounded-lg border border-[var(--danger-line)] bg-[var(--danger-light)] px-3 py-2 text-xs text-[var(--danger)]">
         {{ store.actionError.message }}
       </div>
 
@@ -311,7 +311,7 @@ async function handleStopClick() {
         {{ releaseMessage }}
       </div>
 
-      <div v-if="confirmForceStop" class="mt-3 rounded-lg border border-[#F5D0A9] bg-[var(--warn-light)] px-3 py-2 text-xs text-[var(--warn)]">
+      <div v-if="confirmForceStop" class="mt-3 rounded-lg border border-[var(--warn-line)] bg-[var(--warn-light)] px-3 py-2 text-xs text-[var(--warn)]">
         {{ t('serviceDialog.confirmStopHint') }}
       </div>
 

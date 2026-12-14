@@ -23,22 +23,19 @@ const displayBars = computed(() => {
 </script>
 
 <template>
-  <div class="flex flex-col items-center justify-center py-4">
-    <div class="flex h-16 items-center justify-center gap-1.5" aria-label="实时音频波形">
-      <div
+  <div class="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
+    <span class="font-mono v-text-body font-semibold tabular-nums" :class="active ? 'text-[var(--danger)]' : 'text-[var(--muted)]'">
+      {{ formattedDuration }}
+    </span>
+    <span class="flex h-6 w-24 items-center gap-[2px]" aria-hidden="true">
+      <span
         v-for="(val, idx) in displayBars"
         :key="idx"
-        class="w-1.5 rounded-full transition-all duration-75"
-        :class="active ? 'bg-[var(--accent)]' : 'bg-[#CBD5E1]'"
-        :style="{ height: `${Math.max(8, Math.round(val * 56))}px` }"
+        class="min-w-0 flex-1 rounded-full motion-safe:transition-all motion-safe:duration-75"
+        :class="active ? 'bg-[var(--accent)]' : 'bg-[var(--wave-idle)]'"
+        :style="{ height: `${Math.max(2, Math.min(22, Math.round(val * 22)))}px` }"
       />
-    </div>
-
-    <div class="mt-4 text-3xl font-bold leading-none tracking-tight text-[var(--ink)] tabular-nums">
-      {{ formattedDuration }}
-    </div>
-    <p class="mt-2 text-xs text-[var(--muted)]">
-      {{ statusText }}
-    </p>
+    </span>
+    <span class="v-text-aux text-[var(--muted)]">{{ statusText }}</span>
   </div>
 </template>

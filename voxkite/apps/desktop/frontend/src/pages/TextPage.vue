@@ -137,8 +137,68 @@ async function handleCopy() {
       </template>
     </PageHeader>
 
+    <!-- 先选处理模式，风格与保护词仅在需要的模式下出现 -->
+    <section class="v-card p-3 space-y-2">
+      <div class="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h2 class="text-base font-semibold text-[var(--ink)]">
+            {{ isEn ? 'Processing Mode' : '处理模式' }}
+          </h2>
+          <p class="text-xs text-[var(--muted)] mt-0.5" data-testid="llm-capability-hint">
+            {{ llmStatusText }}
+          </p>
+        </div>
+
+      </div>
+
+      <FeatureModelSelect v-if="rewriteStore.mode === 'smart' || rewriteStore.mode === 'rewrite'" kind="llmModel" :disabled="rewriteStore.processing" @changed="rewriteStore.refreshCapabilities()" />
+      <ModeSelector
+        :model-value="rewriteStore.mode"
+        :llm-available="rewriteStore.capabilities.llmAvailable"
+        :llm-status="rewriteStore.capabilities.llmStatus"
+        :llm-model-id="rewriteStore.capabilities.llmModelId"
+        :disabled="rewriteStore.processing"
+        @update:model-value="rewriteStore.setMode"
+      />
+
+      <div
+        v-if="rewriteStore.mode === 'smart' || rewriteStore.mode === 'rewrite'"
+        data-testid="mode-options-panel"
+        class="flex flex-wrap items-center gap-x-4 gap-y-2 border-t border-[var(--line)] pt-3"
+      >
+        <div v-if="rewriteStore.mode === 'rewrite'" class="flex items-center gap-2">
+          <label for="rewrite-style-select" class="text-xs font-medium text-[var(--muted)]">
+            {{ isEn ? 'Style' : '润色风格' }}
+          </label>
+          <select
+            id="rewrite-style-select"
+            v-model="rewriteStore.style"
+            data-testid="rewrite-style-select"
+            class="rounded-[var(--radius-control)] border border-[var(--line)] bg-[var(--paper)] px-2.5 py-1.5 text-sm text-[var(--ink)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
+          >
+            <option v-for="opt in rewriteStore.capabilities.styles" :key="opt.value" :value="opt.value">
+              {{ styleLabels[opt.value] ?? opt.label }}
+            </option>
+          </select>
+        </div>
+        <div class="flex min-w-0 flex-1 items-center gap-2">
+          <label for="protected-terms-input" class="shrink-0 text-xs text-[var(--muted)]">
+            {{ isEn ? 'Protected terms (comma-separated):' : '保护词汇（逗号分隔）：' }}
+          </label>
+          <input
+          id="protected-terms-input"
+          v-model="rewriteStore.protectedTermsInput"
+          data-testid="protected-terms-input"
+          type="text"
+          :placeholder="isEn ? 'e.g. Redis, PostgreSQL, 42' : '例如：Redis, PostgreSQL, 42'"
+          class="min-w-0 flex-1 rounded-[var(--radius-control)] border border-[var(--line)] bg-[var(--paper)] px-2.5 py-1 text-xs text-[var(--ink)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
+          />
+        </div>
+      </div>
+    </section>
+
     <!-- 原文与处理结果对照视图 -->
-    <section class="grid grid-cols-1 gap-4 lg:grid-cols-2">
+    <section class="grid grid-cols-1 gap-3 md:grid-cols-2">
       <!-- 原始文本 -->
       <div class="v-card flex min-w-0 flex-col p-5">
         <div class="mb-3 flex items-center justify-between gap-2">
@@ -239,7 +299,7 @@ async function handleCopy() {
               {{ modeLabels[rewriteStore.result.actualMode] }} ({{ rewriteStore.result.actualMode }})
             </span>
             <span
-              class="rounded-full bg-[#F1F5F9] px-2 py-0.5 text-xs text-[var(--muted)]"
+              class="rounded-full bg-[var(--side)] px-2 py-0.5 text-xs text-[var(--muted)]"
               data-testid="llm-invoked-badge"
             >
               <template v-if="rewriteStore.result.model && !rewriteStore.hasFallback">{{ rewriteStore.result.model }} · </template>
@@ -262,7 +322,7 @@ async function handleCopy() {
           data-testid="fallback-banner"
           role="alert"
           open
-          class="mb-3 rounded-[var(--radius-control)] border border-[#F5D08A] bg-[var(--warn-light)] px-3 py-2 text-xs text-[var(--warn)]"
+          class="mb-3 rounded-[var(--radius-control)] border border-[var(--warn-line)] bg-[var(--warn-light)] px-3 py-2 text-xs text-[var(--warn)]"
         >
           <summary class="flex cursor-pointer items-start gap-2 font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--warn)]">
             <AlertTriangle class="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
@@ -282,7 +342,7 @@ async function handleCopy() {
           v-if="rewriteStore.error"
           data-testid="error-banner"
           role="alert"
-          class="mb-3 flex items-center justify-between gap-2 rounded-[var(--radius-control)] border border-[#F1C8C8] bg-[var(--danger-light)] px-3 py-2 text-xs text-[var(--danger)]"
+          class="mb-3 flex items-center justify-between gap-2 rounded-[var(--radius-control)] border border-[var(--danger-line)] bg-[var(--danger-light)] px-3 py-2 text-xs text-[var(--danger)]"
         >
           <span>{{ rewriteStore.error.message }}</span>
           <button
@@ -355,66 +415,6 @@ async function handleCopy() {
           </button>
         </div>
         <p v-if="copyError" class="mt-1 text-xs text-[var(--danger)]">{{ copyError }}</p>
-      </div>
-    </section>
-
-    <!-- 处理模式：正文优先之后再选模式，风格与保护词仅在需要的模式下出现 -->
-    <section class="v-card p-5 space-y-3">
-      <div class="flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <h2 class="text-base font-semibold text-[var(--ink)]">
-            {{ isEn ? 'Processing Mode' : '处理模式' }}
-          </h2>
-          <p class="text-xs text-[var(--muted)] mt-0.5" data-testid="llm-capability-hint">
-            {{ llmStatusText }}
-          </p>
-        </div>
-
-      </div>
-
-      <FeatureModelSelect v-if="rewriteStore.mode === 'smart' || rewriteStore.mode === 'rewrite'" kind="llmModel" :disabled="rewriteStore.processing" @changed="rewriteStore.refreshCapabilities()" />
-      <ModeSelector
-        :model-value="rewriteStore.mode"
-        :llm-available="rewriteStore.capabilities.llmAvailable"
-        :llm-status="rewriteStore.capabilities.llmStatus"
-        :llm-model-id="rewriteStore.capabilities.llmModelId"
-        :disabled="rewriteStore.processing"
-        @update:model-value="rewriteStore.setMode"
-      />
-
-      <div
-        v-if="rewriteStore.mode === 'smart' || rewriteStore.mode === 'rewrite'"
-        data-testid="mode-options-panel"
-        class="flex flex-wrap items-center gap-x-4 gap-y-2 border-t border-[var(--line)] pt-3"
-      >
-        <div v-if="rewriteStore.mode === 'rewrite'" class="flex items-center gap-2">
-          <label for="rewrite-style-select" class="text-xs font-medium text-[var(--muted)]">
-            {{ isEn ? 'Style' : '润色风格' }}
-          </label>
-          <select
-            id="rewrite-style-select"
-            v-model="rewriteStore.style"
-            data-testid="rewrite-style-select"
-            class="rounded-[var(--radius-control)] border border-[var(--line)] bg-[var(--paper)] px-2.5 py-1.5 text-sm text-[var(--ink)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
-          >
-            <option v-for="opt in rewriteStore.capabilities.styles" :key="opt.value" :value="opt.value">
-              {{ styleLabels[opt.value] ?? opt.label }}
-            </option>
-          </select>
-        </div>
-        <div class="flex min-w-0 flex-1 items-center gap-2">
-          <label for="protected-terms-input" class="shrink-0 text-xs text-[var(--muted)]">
-            {{ isEn ? 'Protected terms (comma-separated):' : '保护词汇（逗号分隔）：' }}
-          </label>
-          <input
-          id="protected-terms-input"
-          v-model="rewriteStore.protectedTermsInput"
-          data-testid="protected-terms-input"
-          type="text"
-          :placeholder="isEn ? 'e.g. Redis, PostgreSQL, 42' : '例如：Redis, PostgreSQL, 42'"
-          class="min-w-0 flex-1 rounded-[var(--radius-control)] border border-[var(--line)] bg-[var(--paper)] px-2.5 py-1 text-xs text-[var(--ink)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
-          />
-        </div>
       </div>
     </section>
 

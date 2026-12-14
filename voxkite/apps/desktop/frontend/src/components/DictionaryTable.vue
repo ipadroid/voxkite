@@ -157,7 +157,7 @@ async function handleDelete(term: VocabularyTerm) {
 
     <div
       v-if="store.termsError && !modalOpen"
-      class="mt-3 flex items-center justify-between rounded-[var(--radius-control)] border border-[#F1C8C8] bg-[var(--danger-light)] px-3 py-2 text-xs text-[var(--danger)]"
+      class="mt-3 flex items-center justify-between rounded-[var(--radius-control)] border border-[var(--danger-line)] bg-[var(--danger-light)] px-3 py-2 text-xs text-[var(--danger)]"
       data-testid="dict-error"
     >
       <span>{{ store.termsError }}</span>
@@ -335,7 +335,7 @@ async function handleDelete(term: VocabularyTerm) {
 
           <div
             v-if="formError"
-            class="rounded-[var(--radius-control)] border border-[#F1C8C8] bg-[var(--danger-light)] px-3 py-2 text-xs text-[var(--danger)]"
+            class="rounded-[var(--radius-control)] border border-[var(--danger-line)] bg-[var(--danger-light)] px-3 py-2 text-xs text-[var(--danger)]"
             data-testid="dict-form-error"
           >
             {{ formError }}

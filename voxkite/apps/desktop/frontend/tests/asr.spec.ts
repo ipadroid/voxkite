@@ -1,8 +1,9 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest'
 import { mount, flushPromises } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
-import { createMemoryHistory, createRouter } from 'vue-router'
+import { createMemoryHistory, createRouter, RouterView } from 'vue-router'
 import { createI18n } from 'vue-i18n'
+import { createDesktopI18n } from '@/locales'
 import AsrPage from '@/pages/AsrPage.vue'
 import { setSpeechBridge, type SpeechBridge } from '@/services/speech'
 import { setBatchBridge, type BatchBridge } from '@/services/batch'
@@ -89,22 +90,18 @@ async function mountAsrPage(locale = 'zh-CN') {
   await router.push('/asr')
   await router.isReady()
 
-  const i18n = createI18n({
-    legacy: false,
-    locale,
-    messages: { 'zh-CN': {}, en: {} }
-  })
+  const i18n = createDesktopI18n(locale === 'en' ? 'en' : 'zh-CN')
 
   const runtimeStore = useRuntimeStore()
   runtimeStore.snapshot.capabilities.asr = { task: 'asr', status: 'available', modelId: 'sensevoice-int8' }
 
-  const wrapper = mount(AsrPage, {
+  const wrapper = mount(RouterView, {
     global: {
       plugins: [pinia, router, i18n]
     }
   })
   await new Promise((r) => setTimeout(r, 10))
-  return { wrapper, speechStore: useSpeechStore(), runtimeStore, prefStore: usePreferenceStore(), modelsStore: useModelsStore() }
+  return { wrapper, speechStore: useSpeechStore(), runtimeStore, prefStore: usePreferenceStore(), modelsStore: useModelsStore(), router }
 }
 
 describe('AsrPage UI02 / UI02b', () => {
@@ -155,6 +152,52 @@ describe('AsrPage UI02 / UI02b', () => {
     expect(speechStore.rawText).toBe('你好 voxkite')
   })
 
+  it('does not hide an active recording when the file tab is selected', async () => {
+    const mock = createMockBridge()
+    setSpeechBridge(mock.bridge)
+    const { wrapper, speechStore } = await mountAsrPage()
+    await speechStore.startRealtime()
+    await wrapper.get('[data-testid="tab-batch"]').trigger('click')
+    expect(speechStore.activeTab).toBe('realtime')
+    expect(wrapper.get('[data-testid="asr-navigation-notice"]').text()).toContain('先停止录音')
+    expect(wrapper.get('[data-testid="btn-stop-realtime"]').exists()).toBe(true)
+    await speechStore.stopRealtime()
+    await wrapper.get('[data-testid="tab-batch"]').trigger('click')
+    await vi.waitFor(() => expect(speechStore.activeTab).toBe('batch'))
+    wrapper.unmount()
+  })
+
+  it('keeps the ASR route and its stop control visible until recording ends', async () => {
+    const mock = createMockBridge()
+    setSpeechBridge(mock.bridge)
+    const { wrapper, router, speechStore } = await mountAsrPage()
+    await speechStore.startRealtime()
+    await router.push('/models')
+    expect(router.currentRoute.value.path).toBe('/asr')
+    expect(wrapper.get('[data-testid="btn-stop-realtime"]').exists()).toBe(true)
+    await speechStore.stopRealtime()
+    await router.push('/models')
+    expect(router.currentRoute.value.path).toBe('/models')
+    wrapper.unmount()
+  })
+
+  it('settles an in-flight microphone test and closes it before switching tabs', async () => {
+    const mock = createMockBridge()
+    let resolveStart!: () => void
+    vi.mocked(mock.bridge.startMicTest).mockImplementationOnce(() => new Promise<void>((resolve) => { resolveStart = resolve }))
+    setSpeechBridge(mock.bridge)
+    const { wrapper, speechStore } = await mountAsrPage()
+    const start = speechStore.toggleMicTest()
+    await wrapper.get('[data-testid="tab-batch"]').trigger('click')
+    expect(speechStore.activeTab).toBe('realtime')
+    resolveStart()
+    await start
+    await vi.waitFor(() => expect(speechStore.activeTab).toBe('batch'))
+    expect(mock.bridge.stopMicTest).toHaveBeenCalledTimes(1)
+    expect(speechStore.micTesting).toBe(false)
+    wrapper.unmount()
+  })
+
   it('switches to unified file & batch transcription tab', async () => {
     const mock = createMockBridge()
     setSpeechBridge(mock.bridge)
@@ -162,7 +205,7 @@ describe('AsrPage UI02 / UI02b', () => {
 
     expect(wrapper.find('[data-testid="tab-file"]').exists()).toBe(false)
     await wrapper.get('[data-testid="tab-batch"]').trigger('click')
-    expect(speechStore.activeTab).toBe('batch')
+    await vi.waitFor(() => expect(speechStore.activeTab).toBe('batch'))
     expect(wrapper.find('[data-testid="btn-batch-add"]').exists()).toBe(true)
   })
 })

@@ -12,17 +12,17 @@ const toneClass = computed(() => {
   switch (props.status) {
     case 'connected':
     case 'available':
-      return 'bg-[#ECFDF5] text-[#137C54]'
+      return 'bg-[var(--green-light)] text-[var(--green)]'
     case 'connecting':
     case 'reconnecting':
     case 'loading':
     case 'busy':
-      return 'bg-[#FEF3C7] text-[#A45B10]'
+      return 'bg-[var(--warn-light)] text-[var(--warn)]'
     case 'error':
     case 'incompatible':
-      return 'bg-[#FEF2F2] text-[#B54242]'
+      return 'bg-[var(--danger-light)] text-[var(--danger)]'
     default:
-      return 'bg-[#F1F5F9] text-[#677582]'
+      return 'bg-[var(--side)] text-[var(--muted)]'
   }
 })
 
@@ -30,17 +30,17 @@ const dotClass = computed(() => {
   switch (props.status) {
     case 'connected':
     case 'available':
-      return 'bg-[#137C54]'
+      return 'bg-[var(--green)]'
     case 'connecting':
     case 'reconnecting':
     case 'loading':
     case 'busy':
-      return 'bg-[#A45B10]'
+      return 'bg-[var(--warn)]'
     case 'error':
     case 'incompatible':
-      return 'bg-[#B54242]'
+      return 'bg-[var(--danger)]'
     default:
-      return 'bg-[#677582]'
+      return 'bg-[var(--muted)]'
   }
 })
 

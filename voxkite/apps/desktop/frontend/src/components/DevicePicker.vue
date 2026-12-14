@@ -86,7 +86,7 @@ function levelPercent(db: number): number {
         <span class="text-[var(--muted)]">输入电平</span>
         <span class="tabular-nums text-[var(--muted)]">{{ Math.round(level.db) }} dB</span>
       </div>
-      <div class="h-1.5 w-full overflow-hidden rounded-full bg-[#E6EBF0]">
+      <div class="h-1.5 w-full overflow-hidden rounded-full bg-[var(--side)]">
         <div
           class="h-full rounded-full bg-[var(--accent)] transition-all duration-75"
           :style="{ width: `${levelPercent(level.db)}%` }"

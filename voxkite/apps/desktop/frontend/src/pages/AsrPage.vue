@@ -1,8 +1,8 @@
 <script setup lang="ts">
 import { usePreferenceStore } from '@/stores/preferences'
-import { computed, onMounted, onUnmounted } from 'vue'
+import { computed, nextTick, onMounted, onUnmounted, ref } from 'vue'
 import { asrMessages } from '@/locales/asr'
-import { useRouter } from 'vue-router'
+import { onBeforeRouteLeave, useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import {
   Captions,
@@ -73,49 +73,30 @@ const isRealtimeBusy = computed(() =>
 )
 const isFileTab = computed(() => speechStore.activeTab !== 'realtime')
 
-const realtimePill = computed(() => {
-  switch (speechStore.realtimeState) {
-    case 'starting':
-      return { text: '准备中', cls: 'bg-[var(--accent-light)] text-[var(--accent)]' }
-    case 'recording':
-      return { text: '录音中', cls: 'bg-[var(--warn-light)] text-[var(--warn)]' }
-    case 'finalizing':
-      return { text: '正在收尾', cls: 'bg-[var(--accent-light)] text-[var(--accent)]' }
-    case 'completed':
-      return { text: '已完成', cls: 'bg-[var(--green-light)] text-[var(--green)]' }
-    case 'canceled':
-      return { text: '已取消', cls: 'bg-[var(--bg)] text-[var(--muted)]' }
-    case 'error':
-      return { text: '异常', cls: 'bg-[var(--danger-light)] text-[var(--danger)]' }
-    default:
-      return { text: '就绪', cls: 'bg-[var(--green-light)] text-[var(--green)]' }
-  }
-})
-
 const waveformStatusText = computed(() => {
   switch (speechStore.realtimeState) {
     case 'starting':
-      return '正在初始化麦克风与识别会话...'
+      return (locale.value === 'en' ? 'Preparing microphone and recognition…' : '正在初始化麦克风与识别会话...')
     case 'recording':
-      return '正在录音 · 实时识别中'
+      return (locale.value === 'en' ? 'Recording · recognizing speech' : '正在录音 · 实时识别中')
     case 'finalizing':
-      return '正在排空尾段音频并生成最终结果...'
+      return (locale.value === 'en' ? 'Finishing recognition…' : '正在排空尾段音频并生成最终结果...')
     case 'completed':
-      return '录音已完成'
+      return (locale.value === 'en' ? 'Recording complete' : '录音已完成')
     case 'canceled':
-      return '已取消本次录音，未提交结果'
+      return (locale.value === 'en' ? 'Recording discarded' : '已取消本次录音，未提交结果')
     case 'error':
-      return '录音异常中断'
+      return (locale.value === 'en' ? 'Recording interrupted' : '录音异常中断')
     default:
-      return speechStore.micTesting ? '正在试音 · 检测输入电平' : '点击「开始录音」即可开始实时识别'
+      return speechStore.micTesting ? (locale.value === 'en' ? 'Testing microphone · input level' : '正在试音 · 检测输入电平') : (locale.value === 'en' ? 'Ready to record' : '点击「开始录音」即可开始实时识别')
   }
 })
 
 const resultStatusLabel = computed(() => {
-  if (speechStore.realtimeState === 'recording') return '实时预览'
-  if (speechStore.realtimeState === 'completed') return '最终结果'
-  if (speechStore.realtimeState === 'canceled') return '已取消'
-  return '等待录音'
+  if (speechStore.realtimeState === 'recording') return (locale.value === 'en' ? 'Live preview' : '实时预览')
+  if (speechStore.realtimeState === 'completed') return (locale.value === 'en' ? 'Final transcript' : '最终结果')
+  if (speechStore.realtimeState === 'canceled') return (locale.value === 'en' ? 'Canceled' : '已取消')
+  return (locale.value === 'en' ? 'Waiting for recording' : '等待录音')
 })
 
 function retryLastAction() {
@@ -126,6 +107,32 @@ function retryLastAction() {
   }
 }
 
+const blockedNavigation = ref(false)
+const navigationNotice = ref<HTMLElement | null>(null)
+
+async function canLeaveRealtime() {
+  if (isRealtimeBusy.value) {
+    blockedNavigation.value = true
+    await nextTick()
+    navigationNotice.value?.focus()
+    return false
+  }
+  const stopped = await speechStore.finishMicTest()
+  if (isRealtimeBusy.value) return canLeaveRealtime()
+  blockedNavigation.value = !stopped
+  if (!stopped) {
+    await nextTick()
+    navigationNotice.value?.focus()
+  }
+  return stopped
+}
+
+async function openBatch() {
+  if (await canLeaveRealtime()) speechStore.activeTab = 'batch'
+}
+
+onBeforeRouteLeave(canLeaveRealtime)
+
 onMounted(() => {
   speechStore.initEventListeners()
   void speechStore.loadDevices()
@@ -133,7 +140,10 @@ onMounted(() => {
 })
 
 onUnmounted(() => {
-  if (!isRealtimeBusy.value) speechStore.disposeEventListeners()
+  if (!isRealtimeBusy.value) {
+    speechStore.disposeEventListeners()
+    void speechStore.finishMicTest()
+  }
 })
 </script>
 
@@ -148,7 +158,7 @@ onUnmounted(() => {
     <!-- 模型缺失引导 -->
     <div
       v-if="isModelMissing"
-      class="mb-4 flex items-center justify-between gap-3 rounded-[var(--radius-card)] border border-[#F5D69E] bg-[var(--warn-light)] px-4 py-3 text-xs text-[var(--warn)]"
+      class="mb-4 flex items-center justify-between gap-3 rounded-[var(--radius-card)] border border-[var(--warn-line)] bg-[var(--warn-light)] px-4 py-3 text-xs text-[var(--warn)]"
     >
       <div class="flex items-center gap-2">
         <AlertCircle class="h-4 w-4 shrink-0" />
@@ -166,7 +176,7 @@ onUnmounted(() => {
     <!-- 错误与重试提示 -->
     <div
       v-if="speechStore.lastError"
-      class="mb-4 flex items-center justify-between gap-3 rounded-[var(--radius-card)] border border-[#F1C8C8] bg-[var(--danger-light)] px-4 py-3 text-xs text-[var(--danger)]"
+      class="mb-4 flex items-center justify-between gap-3 rounded-[var(--radius-card)] border border-[var(--danger-line)] bg-[var(--danger-light)] px-4 py-3 text-xs text-[var(--danger)]"
     >
       <div class="flex items-center gap-2">
         <AlertCircle class="h-4 w-4 shrink-0" />
@@ -194,7 +204,7 @@ onUnmounted(() => {
     </div>
 
     <!-- 双 Tab 切换栏（实时录音 / 文件与批量转写） -->
-    <div class="mb-5 flex gap-6 border-b border-[var(--line)]">
+    <div class="mb-3 flex flex-wrap gap-x-5 border-b border-[var(--line)]">
       <button
         type="button"
         data-testid="tab-realtime"
@@ -217,7 +227,7 @@ onUnmounted(() => {
             ? 'border-[var(--accent)] text-[var(--accent)] font-semibold'
             : 'border-transparent text-[var(--muted)] hover:text-[var(--ink)]'
         "
-        @click="speechStore.activeTab = 'batch'"
+        @click="openBatch"
       >
         {{ asrMsg.tabBatch }}
       </button>
@@ -226,26 +236,10 @@ onUnmounted(() => {
     <!-- 文件转写使用面板内独立设置（自动 + Fast 默认），不继承下方实时设置 -->
     <BatchTranscriptionPanel v-if="isFileTab" />
 
-    <!-- 主内容左右分栏（实时录音） -->
-    <div v-else class="grid grid-cols-1 gap-4 lg:grid-cols-[1.55fr_1fr]">
-      <!-- 左侧操作区 -->
-      <div class="space-y-4">
-        <div class="v-card p-5">
-          <div class="mb-2 flex items-center justify-between">
-            <h3 class="text-base font-semibold text-[var(--ink)]">麦克风录音</h3>
-            <span class="rounded-full px-2.5 py-0.5 text-xs font-medium" :class="realtimePill.cls">
-              {{ realtimePill.text }}
-            </span>
-          </div>
-
-          <WaveformView
-            :bars="speechStore.level.bars"
-            :elapsed-seconds="speechStore.elapsedSeconds"
-            :active="speechStore.realtimeState === 'recording'"
-            :status-text="waveformStatusText"
-          />
-
-          <div class="mt-2 flex flex-wrap items-center justify-center gap-2.5">
+    <!-- 实时录音控制与结果共用一列 -->
+    <div v-else class="space-y-3">
+      <div class="v-card flex flex-wrap items-center justify-between gap-2 px-3 py-2" data-testid="realtime-strip">
+          <div class="flex flex-wrap items-center gap-2">
             <button
               v-if="!isRealtimeBusy"
               type="button" data-testid="start-captions"
@@ -266,7 +260,7 @@ onUnmounted(() => {
               @click="speechStore.startRealtime()"
             >
               <Mic class="h-4 w-4" />
-              开始录音
+              {{ locale === 'en' ? 'Start recording' : '开始录音' }}
             </button>
             <button
               v-else
@@ -278,7 +272,7 @@ onUnmounted(() => {
             >
               <Loader2 v-if="speechStore.realtimeState === 'finalizing'" class="h-4 w-4 animate-spin" />
               <Square v-else class="h-4 w-4" />
-              {{ speechStore.realtimeState === 'finalizing' ? '处理中...' : '停止录音' }}
+              {{ speechStore.realtimeState === 'finalizing' ? (locale === 'en' ? 'Finishing…' : '处理中...') : (locale === 'en' ? 'Stop recording' : '停止录音') }}
             </button>
 
             <button
@@ -289,14 +283,49 @@ onUnmounted(() => {
               @click="speechStore.cancelRealtime()"
             >
               <X class="h-4 w-4" />
-              取消
+              {{ locale === 'en' ? 'Cancel' : '取消' }}
             </button>
-          </div>
         </div>
+        <WaveformView
+            :bars="speechStore.level.bars"
+            :elapsed-seconds="speechStore.elapsedSeconds"
+            :active="speechStore.realtimeState === 'recording' || speechStore.micTesting"
+            :status-text="waveformStatusText"
+          />
 
+      </div>
+      <p v-if="blockedNavigation && (isRealtimeBusy || speechStore.micTesting)" ref="navigationNotice"
+        data-testid="asr-navigation-notice" role="alert" tabindex="-1"
+        class="rounded border border-[var(--warn-line)] bg-[var(--warn-light)] px-3 py-2 v-text-aux text-[var(--warn)]">
+        {{ isRealtimeBusy
+          ? (locale === 'en' ? 'Stop recording or wait for it to finish before switching pages.' : '请先停止录音或等它结束，再切换页面。')
+          : (locale === 'en' ? 'Microphone test is still active. Stop it under Transcription settings, then try again.' : '试音仍在运行。请在「转写设置」停止试音后重试。') }}
+      </p>
+      <!-- 结果占据工作区主体 -->
+      <div class="space-y-2">
+        <p v-if="speechStore.actualModel" data-testid="actual-model" class="text-xs text-[var(--muted)]">
+          {{ asrMsg.actualModel }}：{{ speechStore.actualModel }}
+        </p>
+        <TranscriptView
+          :has-result="speechStore.hasResult"
+          :display-text="speechStore.displayText"
+          :raw-text="speechStore.rawText"
+          :selected-text="speechStore.selectedText"
+          :segments="speechStore.finalSegments"
+          :partial-segment="speechStore.partialSegment"
+          :view-tab="speechStore.resultViewTab"
+          :status-label="resultStatusLabel"
+          :empty-title="locale === 'en' ? 'Waiting for speech' : '等待实时语音识别'"
+          :empty-subtitle="locale === 'en' ? 'Start recording to see your transcript here.' : '点击开始录音后即可看到识别结果。'"
+          :export-notice="speechStore.exportNotice"
+          :warnings="speechStore.warnings"
+          @update:view-tab="speechStore.resultViewTab = $event"
+          @export-txt="speechStore.exportResultTxt()"
+        />
+      </div>
         <!-- 识别设置卡片 -->
-        <div class="v-card space-y-4 p-5">
-          <h3 class="text-base font-semibold text-[var(--ink)]">识别设置</h3>
+        <details class="v-card space-y-3 px-4 py-3">
+          <summary class="cursor-pointer v-text-body font-semibold text-[var(--ink)]">{{ locale === 'en' ? 'Transcription settings' : '转写设置' }}</summary>
 
           <DevicePicker
             :devices="speechStore.devices"
@@ -372,7 +401,7 @@ onUnmounted(() => {
                 {{ item.label }}
               </button>
             </div>
-            <div class="mt-2.5 rounded-[var(--radius-control)] border border-[#DCE6F7] bg-[#F5F8FF] px-3 py-2 text-xs text-[var(--muted)]">
+            <div class="mt-2.5 rounded-[var(--radius-control)] border border-[var(--accent-line)] bg-[var(--accent-light)] px-3 py-2 text-xs text-[var(--muted)]">
               默认快速纠错（不调用 LLM）；智能模式仅在最终识别后调用本地 LLM。
             </div>
           </div>
@@ -387,31 +416,7 @@ onUnmounted(() => {
           />
 
 
-        </div>
-      </div>
-
-      <!-- 右侧识别结果区 -->
-      <div class="space-y-2">
-        <p v-if="speechStore.actualModel" data-testid="actual-model" class="text-xs text-[var(--muted)]">
-          {{ asrMsg.actualModel }}：{{ speechStore.actualModel }}
-        </p>
-        <TranscriptView
-          :has-result="speechStore.hasResult"
-          :display-text="speechStore.displayText"
-          :raw-text="speechStore.rawText"
-          :selected-text="speechStore.selectedText"
-          :segments="speechStore.finalSegments"
-          :partial-segment="speechStore.partialSegment"
-          :view-tab="speechStore.resultViewTab"
-          :status-label="resultStatusLabel"
-          empty-title="等待实时语音识别"
-          empty-subtitle="点击开始录音后即可看到识别结果。"
-          :export-notice="speechStore.exportNotice"
-          :warnings="speechStore.warnings"
-          @update:view-tab="speechStore.resultViewTab = $event"
-          @export-txt="speechStore.exportResultTxt()"
-        />
-      </div>
+        </details>
     </div>
   </div>
 </template>

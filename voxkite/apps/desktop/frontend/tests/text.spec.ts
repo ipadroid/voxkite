@@ -517,7 +517,7 @@ describe('Voxkite Desktop V2 UI04 TextPage & ModeSelector (D05)', () => {
     expect(wrapper.emitted('update:modelValue')?.at(-1)).toEqual(['rewrite'])
   })
 
-  it('B10 输入结果优先、风格与保护词按需展示、结果标题标明成功或回退', async () => {
+  it('R3 先选择处理模式，再对照原文和结果；按需展示专业选项', async () => {
     const processText = vi
       .fn()
       .mockImplementationOnce(async (req: ProcessTextRequest): Promise<ProcessTextResult> => ({
@@ -551,7 +551,7 @@ describe('Voxkite Desktop V2 UI04 TextPage & ModeSelector (D05)', () => {
     // 输入在模式选择之前（先放正文）
     const rawEl = wrapper.get('[data-testid="raw-text-input"]').element
     const modeEl = wrapper.get('[data-testid="mode-option-fast"]').element
-    expect(rawEl.compareDocumentPosition(modeEl) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    expect(modeEl.compareDocumentPosition(rawEl) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
 
     // 默认 Fast：不展示风格与保护词；Smart 展示保护词；Rewrite 两者都展示
     expect(wrapper.find('[data-testid="protected-terms-input"]').exists()).toBe(false)

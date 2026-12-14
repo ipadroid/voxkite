@@ -207,7 +207,7 @@ function formatWarning(raw: string): string {
       </div>
     </div>
 
-    <div class="mt-3 rounded-[var(--radius-control)] border border-[#DCE6F7] bg-[#F5F8FF] px-3 py-2 text-xs text-[var(--muted)]">
+    <div class="mt-3 rounded-[var(--radius-control)] border border-[var(--accent-line)] bg-[var(--accent-light)] px-3 py-2 text-xs text-[var(--muted)]">
       音频默认不持久化；仅在服务端返回真实采样偏移时显示时间戳。
     </div>
   </div>

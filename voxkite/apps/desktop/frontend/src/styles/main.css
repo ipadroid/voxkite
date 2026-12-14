@@ -95,12 +95,13 @@
 
 .v-btn-primary {
   background-color: var(--accent);
-  color: #ffffff;
+  color: var(--on-accent);
   border: 1px solid var(--accent);
 }
 
 .v-btn-primary:hover:not(:disabled) {
-  background-color: #1D49B8;
+  background-color: var(--accent-hover);
+  border-color: var(--accent-hover);
 }
 
 .v-btn-secondary {
@@ -116,7 +117,7 @@
 .v-btn-danger {
   background-color: var(--paper);
   color: var(--danger);
-  border: 1px solid #F1C8C8;
+  border: 1px solid var(--danger-line);
 }
 
 .v-btn-danger:hover:not(:disabled) {
@@ -135,3 +136,20 @@
   -webkit-user-select: auto;
   user-select: auto;
 }
+
+.workspace-canvas { width: 100%; max-width: 684px; min-width: 0; container-type: inline-size; }
+.workspace-canvas[data-page="home"] { max-width: 764px; }
+.workspace-canvas[data-page="settings"] { max-width: 584px; }
+.home-hero {
+  position: relative;
+  border-color: var(--accent-line);
+  background: radial-gradient(ellipse at 96% 12%, var(--hero-tint), var(--accent-light) 50%, var(--paper) 94%);
+}
+.home-meter {
+  min-width: 134px;
+  min-height: 60px;
+  border: 1px solid var(--accent-line);
+  border-radius: var(--radius-control);
+  background: repeating-linear-gradient(0deg, transparent 0 14px, var(--line) 15px), repeating-linear-gradient(90deg, transparent 0 19px, var(--line) 20px), var(--bg);
+}
+@container (max-width: 630px) { .home-meter { display: none; } }

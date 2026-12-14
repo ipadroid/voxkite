@@ -46,7 +46,7 @@ async function handlePreviewContext() {
     <!-- 错误提示 -->
     <div
       v-if="learningStore.error"
-      class="flex items-center gap-2 rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-700"
+      class="flex items-center gap-2 rounded-lg border border-[var(--danger-line)] bg-[var(--danger-light)] px-3 py-2 text-xs text-[var(--danger)]"
       data-testid="learning-error-banner"
     >
       <ShieldAlert class="h-4 w-4 shrink-0" />
@@ -58,7 +58,7 @@ async function handlePreviewContext() {
       <div class="flex flex-wrap items-start justify-between gap-3">
         <div class="space-y-1">
           <div class="flex items-center gap-2">
-            <Sparkles class="h-4 w-4 text-[#2458D6]" />
+            <Sparkles class="h-4 w-4 text-[var(--accent)]" />
             <h3 class="text-sm font-semibold text-[var(--ink)]">
               {{ isEn ? 'Automatic Vocabulary Learning' : '自动词汇学习' }}
             </h3>
@@ -66,8 +66,8 @@ async function handlePreviewContext() {
               class="rounded-full px-2 py-0.5 text-xs font-medium"
               :class="
                 learningStore.state.config.autoLearnEnabled
-                  ? 'bg-emerald-50 text-emerald-700'
-                  : 'bg-slate-100 text-[var(--muted)]'
+                  ? 'bg-emerald-50 text-[var(--green)]'
+                  : 'bg-[var(--side)] text-[var(--muted)]'
               "
             >
               {{
@@ -93,11 +93,11 @@ async function handlePreviewContext() {
           type="button"
           data-testid="toggle-auto-learn"
           :disabled="learningStore.saving"
-          class="rounded-lg px-3 py-1.5 text-xs font-medium text-white transition-colors cursor-pointer disabled:opacity-50"
+          class="rounded-lg px-3 py-1.5 text-xs font-medium transition-colors cursor-pointer disabled:opacity-50"
           :class="
             learningStore.state.config.autoLearnEnabled
-              ? 'bg-slate-600 hover:bg-slate-700'
-              : 'bg-[#2458D6] hover:bg-[#1e4bc0]'
+              ? 'bg-slate-600 text-white hover:bg-slate-700'
+              : 'bg-[var(--accent)] text-[var(--on-accent)] hover:bg-[var(--accent-hover)]'
           "
           @click="handleToggleAutoLearn"
         >
@@ -183,11 +183,11 @@ async function handlePreviewContext() {
         >
           <div class="space-y-0.5">
             <div class="flex items-center gap-2">
-              <span class="rounded bg-slate-100 px-1.5 py-0.5 font-mono text-[var(--muted)] line-through">
+              <span class="rounded bg-[var(--side)] px-1.5 py-0.5 font-mono text-[var(--muted)] line-through">
                 {{ cand.original }}
               </span>
               <span class="text-[var(--muted)]">→</span>
-              <span class="rounded bg-blue-50 px-1.5 py-0.5 font-mono font-medium text-[#2458D6]">
+              <span class="rounded bg-[var(--accent-light)] px-1.5 py-0.5 font-mono font-medium text-[var(--accent)]">
                 {{ cand.corrected }}
               </span>
             </div>
@@ -202,7 +202,7 @@ async function handlePreviewContext() {
               type="button"
               :data-testid="`adopt-candidate-${cand.id}`"
               :disabled="learningStore.saving"
-              class="inline-flex items-center gap-1 rounded-md bg-[#2458D6] px-2.5 py-1 text-xs font-medium text-white hover:bg-[#1e4bc0] cursor-pointer disabled:opacity-50"
+              class="inline-flex items-center gap-1 rounded-md bg-[var(--accent)] px-2.5 py-1 text-xs font-medium text-[var(--on-accent)] hover:bg-[var(--accent-hover)] cursor-pointer disabled:opacity-50"
               @click="learningStore.adoptCandidate(cand.id)"
             >
               <Check class="h-3 w-3" />
@@ -237,7 +237,7 @@ async function handlePreviewContext() {
           type="button"
           data-testid="clear-all-learning"
           :disabled="learningStore.saving"
-          class="inline-flex items-center gap-1 rounded-md border border-red-200 px-2.5 py-1 text-xs font-medium text-red-600 hover:bg-red-50 cursor-pointer disabled:opacity-50"
+          class="inline-flex items-center gap-1 rounded-md border border-[var(--danger-line)] px-2.5 py-1 text-xs font-medium text-[var(--danger)] hover:bg-[var(--danger-light)] cursor-pointer disabled:opacity-50"
           @click="learningStore.clearAll()"
         >
           <Trash2 class="h-3 w-3" />
@@ -269,8 +269,8 @@ async function handlePreviewContext() {
                 class="rounded-full px-2 py-0.5 text-xs"
                 :class="
                   term.enabled
-                    ? 'bg-emerald-50 text-emerald-700'
-                    : 'bg-slate-100 text-[var(--muted)]'
+                    ? 'bg-emerald-50 text-[var(--green)]'
+                    : 'bg-[var(--side)] text-[var(--muted)]'
                 "
               >
                 {{ term.enabled ? (isEn ? 'Active' : '生效中') : isEn ? 'Paused' : '已停用' }}
@@ -295,7 +295,7 @@ async function handlePreviewContext() {
               type="button"
               :data-testid="`revoke-learned-${term.id}`"
               :disabled="learningStore.saving"
-              class="inline-flex items-center gap-1 rounded-md border border-red-200 px-2.5 py-1 text-xs font-medium text-red-600 hover:bg-red-50 cursor-pointer"
+              class="inline-flex items-center gap-1 rounded-md border border-[var(--danger-line)] px-2.5 py-1 text-xs font-medium text-[var(--danger)] hover:bg-[var(--danger-light)] cursor-pointer"
               @click="learningStore.revokeLearnedTerm(term.id)"
             >
               <RotateCcw class="h-3 w-3" />
@@ -319,8 +319,8 @@ async function handlePreviewContext() {
               class="rounded-full px-2 py-0.5 text-xs font-medium"
               :class="
                 learningStore.state.config.contextAwareEnabled
-                  ? 'bg-emerald-50 text-emerald-700'
-                  : 'bg-slate-100 text-[var(--muted)]'
+                  ? 'bg-emerald-50 text-[var(--green)]'
+                  : 'bg-[var(--side)] text-[var(--muted)]'
               "
             >
               {{
@@ -347,11 +347,11 @@ async function handlePreviewContext() {
           type="button"
           data-testid="toggle-context-aware"
           :disabled="learningStore.saving"
-          class="rounded-lg px-3 py-1.5 text-xs font-medium text-white transition-colors cursor-pointer disabled:opacity-50"
+          class="rounded-lg px-3 py-1.5 text-xs font-medium transition-colors cursor-pointer disabled:opacity-50"
           :class="
             learningStore.state.config.contextAwareEnabled
-              ? 'bg-slate-600 hover:bg-slate-700'
-              : 'bg-[#2458D6] hover:bg-[#1e4bc0]'
+              ? 'bg-slate-600 text-white hover:bg-slate-700'
+              : 'bg-[var(--accent)] text-[var(--on-accent)] hover:bg-[var(--accent-hover)]'
           "
           @click="handleToggleContextAware"
         >
@@ -379,7 +379,7 @@ async function handlePreviewContext() {
         <button
           type="button"
           data-testid="preview-context-btn"
-          class="inline-flex items-center gap-1 rounded-lg border border-[var(--line)] bg-[var(--paper)] px-3 py-1.5 text-xs font-medium text-[var(--ink)] hover:bg-slate-100 cursor-pointer"
+          class="inline-flex items-center gap-1 rounded-lg border border-[var(--line)] bg-[var(--paper)] px-3 py-1.5 text-xs font-medium text-[var(--ink)] hover:bg-[var(--side)] cursor-pointer"
           @click="handlePreviewContext"
         >
           <Eye class="h-3.5 w-3.5" />
@@ -394,7 +394,7 @@ async function handlePreviewContext() {
       >
         <div class="flex items-center gap-2 font-medium">
           <span
-            :class="learningStore.previewPacket.allowed ? 'text-emerald-700' : 'text-amber-700'"
+            :class="learningStore.previewPacket.allowed ? 'text-[var(--green)]' : 'text-[var(--warn)]'"
           >
             {{
               learningStore.previewPacket.allowed

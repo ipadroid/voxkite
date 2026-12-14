@@ -15,6 +15,7 @@ import {
   Shield,
   Sliders
 } from 'lucide-vue-next'
+import AppearancePicker from '@/components/AppearancePicker.vue'
 import PageHeader from '@/components/PageHeader.vue'
 import StatusIndicator from '@/components/StatusIndicator.vue'
 import logoUrl from '@/assets/voxkite_logo.svg'
@@ -492,7 +493,7 @@ const permissionRows = computed(() => [
 
     <div
       v-if="prefStore.inputDeviceMissing || prefStore.outputDeviceMissing"
-      class="rounded-[var(--radius-control)] border border-[#F1C8C8] bg-[var(--danger-light)] px-4 py-3 v-text-aux text-[var(--danger)]"
+      class="rounded-[var(--radius-control)] border border-[var(--danger-line)] bg-[var(--danger-light)] px-4 py-3 v-text-aux text-[var(--danger)]"
       data-testid="settings-device-notice"
       role="alert"
     >
@@ -501,7 +502,7 @@ const permissionRows = computed(() => [
 
     <div
       v-if="prefStore.prefsError"
-      class="flex flex-wrap items-center justify-between gap-3 rounded-[var(--radius-control)] border border-[#F1C8C8] bg-[var(--danger-light)] px-4 py-3 v-text-aux text-[var(--danger)]"
+      class="flex flex-wrap items-center justify-between gap-3 rounded-[var(--radius-control)] border border-[var(--danger-line)] bg-[var(--danger-light)] px-4 py-3 v-text-aux text-[var(--danger)]"
       data-testid="settings-error"
       role="alert"
     >
@@ -511,7 +512,7 @@ const permissionRows = computed(() => [
       </button>
     </div>
 
-    <div class="mx-auto w-full max-w-[840px] space-y-4" data-testid="settings-groups" :inert="prefStore.prefsSaving">
+    <div class="mx-auto w-full max-w-[584px] space-y-4" data-testid="settings-groups" :inert="prefStore.prefsSaving">
       <div
         v-if="activeTab === 'general'"
         id="settings-panel-general"
@@ -533,6 +534,8 @@ const permissionRows = computed(() => [
           </h2>
         </div>
 
+        <AppearancePicker />
+
         <div class="settings-row">
           <div class="settings-row__label">
             <label for="settings-language" class="block v-text-body font-medium text-[var(--ink)]">{{ msg.general.language }}</label>
@@ -548,24 +551,6 @@ const permissionRows = computed(() => [
             >
               <option value="zh-CN">简体中文</option>
               <option value="en">English</option>
-            </select>
-          </div>
-        </div>
-
-        <div class="settings-row">
-          <div class="settings-row__label">
-            <label for="settings-theme" class="block v-text-body font-medium text-[var(--ink)]">{{ msg.general.theme }}</label>
-            <span class="block v-text-aux text-[var(--muted)]">{{ msg.general.themeDesc }}</span>
-          </div>
-          <div class="settings-control">
-            <select
-              id="settings-theme"
-              v-model="draft.general.theme"
-              data-testid="select-theme"
-              class="settings-field v-text-body"
-            >
-              <option value="light">{{ msg.general.themeLight }}</option>
-              <option value="system">{{ msg.general.themeSystem }}</option>
             </select>
           </div>
         </div>
@@ -1104,7 +1089,7 @@ const permissionRows = computed(() => [
 
         <div
           v-if="prefStore.permissionsError"
-          class="mt-3 rounded-[var(--radius-control)] border border-[#F1C8C8] bg-[var(--danger-light)] px-4 py-3 v-text-aux text-[var(--danger)]"
+          class="mt-3 rounded-[var(--radius-control)] border border-[var(--danger-line)] bg-[var(--danger-light)] px-4 py-3 v-text-aux text-[var(--danger)]"
         >
           {{ prefStore.permissionsError }}
         </div>

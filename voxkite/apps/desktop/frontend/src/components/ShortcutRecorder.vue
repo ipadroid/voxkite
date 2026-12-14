@@ -318,7 +318,7 @@ onUnmounted(() => {
     <p v-if="capturing" class="text-xs text-[var(--accent)]" role="status">
       {{ t('recorder.pressHint') }}
     </p>
-    <p v-if="errorText" :data-testid="`${field}-error`" class="text-xs text-[#B54242]" role="alert">
+    <p v-if="errorText" :data-testid="`${field}-error`" class="text-xs text-[var(--danger)]" role="alert">
       {{ errorText }}
     </p>
   </div>

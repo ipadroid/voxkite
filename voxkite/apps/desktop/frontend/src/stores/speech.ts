@@ -402,21 +402,36 @@ export const useSpeechStore = defineStore('speech', () => {
     }
   }
 
-  async function toggleMicTest() {
-    lastError.value = null
+  let micTestTransition: Promise<boolean> | null = null
+
+  function toggleMicTest() {
+    if (micTestTransition) return micTestTransition
     const bridge = getSpeechBridge()
-    if (micTesting.value) {
-      await bridge.stopMicTest()
-      micTesting.value = false
-      level.value = { ...level.value, rms: 0, peak: 0, db: -60, bars: [...DEFAULT_BARS] }
-      return
-    }
-    try {
-      await bridge.startMicTest()
-      micTesting.value = true
-    } catch (err) {
-      lastError.value = normalizeError(err)
-    }
+    lastError.value = null
+    const transition = (async () => {
+      try {
+        if (micTesting.value) {
+          await bridge.stopMicTest()
+          micTesting.value = false
+          level.value = { ...level.value, rms: 0, peak: 0, db: -60, bars: [...DEFAULT_BARS] }
+        } else {
+          await bridge.startMicTest()
+          micTesting.value = true
+        }
+        return true
+      } catch (err) {
+        lastError.value = normalizeError(err)
+        return false
+      }
+    })()
+    micTestTransition = transition
+    void transition.finally(() => { micTestTransition = null })
+    return transition
+  }
+
+  async function finishMicTest() {
+    if (micTestTransition) await micTestTransition
+    return micTesting.value ? toggleMicTest() : true
   }
 
   async function startRealtime(floating = false) {
@@ -425,8 +440,9 @@ export const useSpeechStore = defineStore('speech', () => {
     activeSessionId.value = ''
     captions.value = floating
     lastError.value = null
-    if (micTesting.value) {
-      await toggleMicTest()
+    if (!await finishMicTest()) {
+      realtimeState.value = 'error'
+      return
     }
     // 开始即锁定本次模型与字幕参数；实时字幕固定 Zipformer 流式模型，分段字幕用普通所选模型（空=自动）
     const isStreamingCaptions = floating && captionMode.value === 'streaming'
@@ -636,6 +652,7 @@ export const useSpeechStore = defineStore('speech', () => {
     loadDevices,
     selectDevice,
     toggleMicTest,
+    finishMicTest,
     startRealtime,
     stopRealtime,
     cancelRealtime,

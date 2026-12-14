@@ -84,16 +84,16 @@ function stateLabel(item: ModelViewItem): string {
 
 function stateToneClass(item: ModelViewItem): string {
   if (isFailed(item)) {
-    return 'bg-[var(--danger-light)] text-[var(--danger)] border-[#F1C8C8]'
+    return 'bg-[var(--danger-light)] text-[var(--danger)] border-[var(--danger-line)]'
   }
   if (isLoadingOrDownloading(item)) {
-    return 'bg-[var(--accent-light)] text-[var(--accent)] border-[#C7D7FE]'
+    return 'bg-[var(--accent-light)] text-[var(--accent)] border-[var(--accent-line)]'
   }
   if (isLoaded(item)) {
-    return 'bg-[#E6F4EE] text-[#137C54] border-[#137C54]/40 font-semibold'
+    return 'bg-[var(--green-light)] text-[var(--green)] border-[var(--green)]/40 font-semibold'
   }
   if (isDownloadedOnly(item)) {
-    return 'bg-[var(--accent-light)] text-[var(--accent)] border-[#C7D7FE]'
+    return 'bg-[var(--accent-light)] text-[var(--accent)] border-[var(--accent-line)]'
   }
   return 'bg-[var(--bg)] text-[var(--muted)] border-[var(--line)]'
 }
@@ -186,7 +186,7 @@ function primaryAction(item: ModelViewItem): PrimaryAction {
                 <span
                   v-else-if="isLoaded(item)"
                   :data-testid="`loaded-dot-${item.id}`"
-                  class="h-1.5 w-1.5 shrink-0 rounded-full bg-[#16A34A]"
+                  class="h-1.5 w-1.5 shrink-0 rounded-full bg-[var(--green)]"
                   aria-hidden="true"
                 />
                 <CheckCircle2 v-else-if="isDownloadedOnly(item)" class="h-3 w-3 shrink-0" />
@@ -338,7 +338,7 @@ function primaryAction(item: ModelViewItem): PrimaryAction {
                     class="v-btn w-full whitespace-nowrap px-2 py-1 text-xs"
                     :class="
                       item.autoLoad
-                        ? 'border border-[#C7D7FE] bg-[var(--accent-light)] text-[var(--accent)]'
+                        ? 'border border-[var(--accent-line)] bg-[var(--accent-light)] text-[var(--accent)]'
                         : 'v-btn-secondary'
                     "
                     :disabled="busyMap[item.id]"

@@ -494,7 +494,7 @@ describe('ModelsPage (UI06 / UI15)', () => {
     const readyBadge = wrapper.find('[data-testid="model-state-badge-sensevoice-int8"]')
     expect(readyBadge.exists()).toBe(true)
     expect(readyBadge.classes()).toContain('whitespace-nowrap')
-    expect(readyBadge.classes().join(' ')).toContain('#137C54')
+    expect(readyBadge.classes().join(' ')).toContain('var(--green)')
     expect(readyBadge.find('[data-testid="loaded-dot-sensevoice-int8"]').exists()).toBe(true)
 
     // 2. 已下载 INSTALLED（qwen3-0.6b-q4-k-m）使用淡蓝色样式，与绿色明显区分

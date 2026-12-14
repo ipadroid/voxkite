@@ -45,7 +45,7 @@ const portValidationError = ref('')
 
 const tabs = computed<DeveloperTabItem[]>(() => [
   { id: 'service', label: isEn.value ? 'Local Service' : '本地服务' },
-  { id: 'api', label: isEn.value ? 'API Snippets' : 'API 测试' },
+  { id: 'api', label: isEn.value ? 'API Snippets' : 'API 示例' },
   { id: 'embedding', label: 'Embedding' },
   { id: 'runtime', label: isEn.value ? 'Runtime Status' : '运行状态' },
   { id: 'diagnostics', label: isEn.value ? 'Diagnostics' : '诊断' }
@@ -895,7 +895,7 @@ function formatBytes(bytes: number | null | undefined): string {
     <div
       v-if="devStore.actionError"
       data-testid="dev-action-error"
-      class="flex items-start gap-2.5 rounded-[var(--radius-card)] border border-[#F1C8C8] bg-[var(--danger-light)] px-4 py-3 text-sm text-[var(--danger)]"
+      class="flex items-start gap-2.5 rounded-[var(--radius-card)] border border-[var(--danger-line)] bg-[var(--danger-light)] px-4 py-3 text-sm text-[var(--danger)]"
     >
       <XCircle class="mt-0.5 h-4 w-4 shrink-0" />
       <div>
@@ -906,7 +906,7 @@ function formatBytes(bytes: number | null | undefined): string {
 
     <div
       v-if="devStore.actionNotice"
-      class="flex items-start gap-2.5 rounded-[var(--radius-card)] border border-[#B9E2D0] bg-[var(--green-light)] px-4 py-3 text-sm text-[var(--green)]"
+      class="flex items-start gap-2.5 rounded-[var(--radius-card)] border border-[var(--green-line)] bg-[var(--green-light)] px-4 py-3 text-sm text-[var(--green)]"
     >
       <ShieldCheck class="mt-0.5 h-4 w-4 shrink-0" />
       <span>{{ devStore.actionNotice }}</span>
@@ -916,7 +916,7 @@ function formatBytes(bytes: number | null | undefined): string {
       v-if="copyError"
       data-testid="copy-error"
       role="alert"
-      class="flex items-start gap-2.5 rounded-[var(--radius-card)] border border-[#F1C8C8] bg-[var(--danger-light)] px-4 py-3 text-sm text-[var(--danger)]"
+      class="flex items-start gap-2.5 rounded-[var(--radius-card)] border border-[var(--danger-line)] bg-[var(--danger-light)] px-4 py-3 text-sm text-[var(--danger)]"
     >
       <XCircle class="mt-0.5 h-4 w-4 shrink-0" />
       <span>{{ copyError }}</span>
@@ -970,7 +970,7 @@ function formatBytes(bytes: number | null | undefined): string {
         <div
           v-if="portFallbackNotice"
           data-testid="port-fallback-notice"
-          class="flex items-start gap-2 rounded-[var(--radius-control)] border border-[#F5DDA7] bg-[var(--warn-light)] px-3 py-2 v-text-aux text-[var(--warn)]"
+          class="flex items-start gap-2 rounded-[var(--radius-control)] border border-[var(--warn-line)] bg-[var(--warn-light)] px-3 py-2 v-text-aux text-[var(--warn)]"
         >
           <AlertTriangle class="mt-0.5 h-4 w-4 shrink-0" />
           <span>{{ portFallbackNotice }}</span>
@@ -1101,7 +1101,7 @@ function formatBytes(bytes: number | null | undefined): string {
 
       <section
         data-testid="developer-management-panel"
-        class="v-card space-y-4 border-[#F1C8C8] p-5"
+        class="v-card space-y-4 border-[var(--danger-line)] p-5"
         aria-labelledby="developer-management-title"
       >
         <div>
@@ -1128,7 +1128,7 @@ function formatBytes(bytes: number | null | undefined): string {
         <div
           v-if="devStore.endpointInfo.readOnlyReason"
           data-testid="management-readonly-reason"
-          class="flex items-start gap-2 rounded-[var(--radius-control)] border border-[#F5DDA7] bg-[var(--warn-light)] px-3 py-2 v-text-aux text-[var(--warn)]"
+          class="flex items-start gap-2 rounded-[var(--radius-control)] border border-[var(--warn-line)] bg-[var(--warn-light)] px-3 py-2 v-text-aux text-[var(--warn)]"
         >
           <AlertTriangle class="mt-0.5 h-4 w-4 shrink-0" />
           <span>{{ devStore.endpointInfo.readOnlyReason }}</span>
@@ -1339,6 +1339,8 @@ function formatBytes(bytes: number | null | undefined): string {
       </div>
 
       <!-- 选中接口的契约说明、使用指引、入参表与返回示例 -->
+      <p class="v-text-aux text-[var(--muted)]">{{ isEn ? 'Examples only. This page does not send API requests.' : '这里只生成调用示例，不会发起 API 请求。' }}</p>
+
       <section
         data-testid="api-doc-panel"
         class="rounded-[var(--radius-control)] border border-[var(--line)] bg-[var(--paper)] p-4 space-y-4"
@@ -1351,7 +1353,7 @@ function formatBytes(bytes: number | null | undefined): string {
               class="inline-flex shrink-0 items-center rounded px-2 py-0.5 font-mono v-text-aux font-semibold"
               :class="
                 activeDoc.method === 'WS'
-                  ? 'bg-[#EEF2FF] text-[#3730A3]'
+                  ? 'bg-[var(--accent-light)] text-[#3730A3]'
                   : 'bg-[var(--accent-light)] text-[var(--accent)]'
               "
             >
@@ -1644,7 +1646,7 @@ function formatBytes(bytes: number | null | undefined): string {
         <div
           v-if="devStore.embeddingError"
           data-testid="embedding-error"
-          class="flex items-start gap-2 rounded-[var(--radius-control)] border border-[#F1C8C8] bg-[var(--danger-light)] px-3 py-2.5 v-text-aux text-[var(--danger)]"
+          class="flex items-start gap-2 rounded-[var(--radius-control)] border border-[var(--danger-line)] bg-[var(--danger-light)] px-3 py-2.5 v-text-aux text-[var(--danger)]"
         >
           <XCircle class="mt-0.5 h-4 w-4 shrink-0" />
           <div>
@@ -1655,7 +1657,7 @@ function formatBytes(bytes: number | null | undefined): string {
         <div
           v-if="devStore.similarityError"
           data-testid="similarity-error"
-          class="flex items-start gap-2 rounded-[var(--radius-control)] border border-[#F1C8C8] bg-[var(--danger-light)] px-3 py-2.5 v-text-aux text-[var(--danger)]"
+          class="flex items-start gap-2 rounded-[var(--radius-control)] border border-[var(--danger-line)] bg-[var(--danger-light)] px-3 py-2.5 v-text-aux text-[var(--danger)]"
         >
           <AlertTriangle class="mt-0.5 h-4 w-4 shrink-0" />
           <div>
@@ -1825,7 +1827,7 @@ function formatBytes(bytes: number | null | undefined): string {
 
       <div
         v-if="devStore.diagnosticsError"
-        class="flex items-start gap-2 rounded-[var(--radius-control)] border border-[#F1C8C8] bg-[var(--danger-light)] px-3 py-2 v-text-aux text-[var(--danger)]"
+        class="flex items-start gap-2 rounded-[var(--radius-control)] border border-[var(--danger-line)] bg-[var(--danger-light)] px-3 py-2 v-text-aux text-[var(--danger)]"
       >
         <XCircle class="mt-0.5 h-4 w-4 shrink-0" />
         <span>{{ devStore.diagnosticsError.code }}: {{ devStore.diagnosticsError.message }}</span>

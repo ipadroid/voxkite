@@ -296,7 +296,6 @@ const missingLabels = computed(() => capabilityCards.value
       </template>
     </PageHeader>
 
-    <!-- 首屏能力引导：先回答缺什么、可用/已安装/异常、空间与下一步 -->
     <details class="v-card px-4 py-3" data-testid="capability-guide">
       <summary class="cursor-pointer text-sm font-semibold text-[var(--ink)]">
         {{ msg.capabilityGuide.title }}
@@ -342,6 +341,54 @@ const missingLabels = computed(() => capabilityCards.value
       </div>
     </details>
 
+    <!-- 能力分类筛选 Tab -->
+    <div class="flex flex-wrap items-center gap-1.5" role="tablist">
+      <button
+        v-for="tab in abilityTabs"
+        :key="tab"
+        type="button"
+        role="tab"
+        :aria-selected="modelsStore.abilityFilter === tab"
+        :data-testid="`ability-tab-${tab}`"
+        class="rounded-lg border px-3 py-1.5 text-xs font-medium transition-colors"
+        :class="
+          modelsStore.abilityFilter === tab
+            ? 'border-[var(--accent)] bg-[var(--accent-light)] text-[var(--accent)]'
+            : 'border-[var(--line)] bg-[var(--paper)] text-[var(--muted)] hover:text-[var(--ink)]'
+        "
+        @click="modelsStore.setAbilityFilter(tab)"
+      >
+        {{ msg.tabs[tab] }}
+      </button>
+    </div>
+
+    <!-- 空状态 -->
+    <div
+      v-if="!modelsStore.loadingCatalog && modelsStore.models.length === 0"
+      class="v-card p-8 text-center"
+      data-testid="models-empty-state"
+    >
+      <div class="text-sm font-medium text-[var(--ink)]">{{ msg.empty.title }}</div>
+      <p class="mt-1 text-xs text-[var(--muted)]">{{ msg.empty.desc }}</p>
+    </div>
+
+    <!-- 模型目录（默认展示全部支持模型，高级模式显示技术字段） -->
+    <ModelTable
+      v-else
+      :external="modelsStore.overview?.ownership === 'external'"
+      :models="modelsStore.filteredModels"
+      :grouped-models="modelsStore.groupedModels"
+      :advanced="modelsStore.advancedMode"
+      :busy-map="modelsStore.actionBusy"
+      :progress-map="modelsStore.progressByModel"
+      @open-detail="modelsStore.openDetail"
+      @cancel-install="modelsStore.cancelInstall"
+      @load="modelsStore.loadModel"
+      @unload="modelsStore.unloadModel"
+      @toggle-autoload="modelsStore.toggleAutoLoad"
+    />
+
+    <!-- 首屏能力引导：先回答缺什么、可用/已安装/异常、空间与下一步 -->
     <!-- 资源与驻留概览（默认折叠） + 释放空闲内存 -->
     <div class="flex flex-wrap items-start gap-3">
     <section class="v-card min-w-0 grow px-4 py-2" :class="residencyOpen ? 'basis-full' : 'basis-[29rem]'" data-testid="resource-overview-card">
@@ -549,58 +596,11 @@ const missingLabels = computed(() => capabilityCards.value
     <div
       v-if="modelsStore.actionError"
       data-testid="models-action-error"
-      class="flex items-start gap-2 rounded-lg border border-[#F1C8C8] bg-[var(--danger-light)] px-4 py-3 text-xs text-[var(--danger)]"
+      class="flex items-start gap-2 rounded-lg border border-[var(--danger-line)] bg-[var(--danger-light)] px-4 py-3 text-xs text-[var(--danger)]"
     >
       <AlertTriangle class="mt-0.5 h-4 w-4 shrink-0" />
       <span>{{ modelsStore.actionError.code }}: {{ modelsStore.actionError.message }}</span>
     </div>
-
-    <!-- 能力分类筛选 Tab -->
-    <div class="flex flex-wrap items-center gap-1.5" role="tablist">
-      <button
-        v-for="tab in abilityTabs"
-        :key="tab"
-        type="button"
-        role="tab"
-        :aria-selected="modelsStore.abilityFilter === tab"
-        :data-testid="`ability-tab-${tab}`"
-        class="rounded-lg border px-3 py-1.5 text-xs font-medium transition-colors"
-        :class="
-          modelsStore.abilityFilter === tab
-            ? 'border-[var(--accent)] bg-[var(--accent-light)] text-[var(--accent)]'
-            : 'border-[var(--line)] bg-[var(--paper)] text-[var(--muted)] hover:text-[var(--ink)]'
-        "
-        @click="modelsStore.setAbilityFilter(tab)"
-      >
-        {{ msg.tabs[tab] }}
-      </button>
-    </div>
-
-    <!-- 空状态 -->
-    <div
-      v-if="!modelsStore.loadingCatalog && modelsStore.models.length === 0"
-      class="v-card p-8 text-center"
-      data-testid="models-empty-state"
-    >
-      <div class="text-sm font-medium text-[var(--ink)]">{{ msg.empty.title }}</div>
-      <p class="mt-1 text-xs text-[var(--muted)]">{{ msg.empty.desc }}</p>
-    </div>
-
-    <!-- 模型目录（默认展示全部支持模型，高级模式显示技术字段） -->
-    <ModelTable
-      v-else
-      :external="modelsStore.overview?.ownership === 'external'"
-      :models="modelsStore.filteredModels"
-      :grouped-models="modelsStore.groupedModels"
-      :advanced="modelsStore.advancedMode"
-      :busy-map="modelsStore.actionBusy"
-      :progress-map="modelsStore.progressByModel"
-      @open-detail="modelsStore.openDetail"
-      @cancel-install="modelsStore.cancelInstall"
-      @load="modelsStore.loadModel"
-      @unload="modelsStore.unloadModel"
-      @toggle-autoload="modelsStore.toggleAutoLoad"
-    />
 
     <!-- UI15 模型详情与操作弹窗 -->
     <ModelDetailDialog

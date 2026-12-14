@@ -251,6 +251,85 @@ function tabClass(tab: DictationTab) {
 
     <div v-if="activeTab === 'general'" class="space-y-5">
       <FeatureModelSelect kind="dictationModel" :disabled="dictationStore.isActive || dictationStore.trialActive" />
+      <!-- 2. 页内试用（独立会话，结果只留本页） -->
+      <section class="v-card space-y-4 p-5" :aria-label="msg.trial.title">
+        <div>
+          <h2 class="flex items-center gap-2 text-sm font-semibold text-[var(--ink)]">
+            <Mic class="h-4 w-4 text-[var(--accent)]" />
+            {{ msg.trial.title }}
+          </h2>
+          <p class="mt-1 text-xs text-[var(--muted)]">{{ msg.trial.desc }}</p>
+        </div>
+
+        <div
+          v-if="isModelMissing"
+          data-testid="trial-model-missing"
+          class="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[var(--warn-line)] bg-[var(--warn-light)] px-3 py-2 text-xs text-[var(--warn)]"
+        >
+          <span>{{ msg.trial.model }}</span>
+        </div>
+
+        <div class="flex flex-wrap items-center gap-2">
+          <button
+            v-if="!dictationStore.trialActive"
+            type="button"
+            data-testid="trial-start-btn"
+            :disabled="dictationStore.isActive || dictationStore.shortcutCaptureActive"
+            class="inline-flex cursor-pointer items-center gap-1.5 rounded-lg bg-[var(--accent)] px-4 py-1.5 text-xs font-medium text-[var(--on-accent)] hover:bg-[var(--accent-hover)] disabled:opacity-50"
+            @click="dictationStore.startTrial()"
+          >
+            <Play class="h-3.5 w-3.5" />
+            {{ msg.trial.start }}
+          </button>
+          <template v-else>
+            <button
+              type="button"
+              data-testid="trial-stop-btn"
+              :disabled="dictationStore.trialState !== 'recording'"
+              class="inline-flex cursor-pointer items-center gap-1.5 rounded-lg bg-[var(--green)] px-4 py-1.5 text-xs font-medium text-[var(--paper)] hover:opacity-90 disabled:opacity-50"
+              @click="dictationStore.stopTrial()"
+            >
+              <Square class="h-3.5 w-3.5" />
+              {{ msg.trial.stop }}
+            </button>
+            <button
+              type="button"
+              data-testid="trial-cancel-btn"
+              class="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-[var(--line)] px-3 py-1.5 text-xs font-medium text-[var(--ink)] hover:bg-[var(--bg)]"
+              @click="dictationStore.cancelTrial()"
+            >
+              <X class="h-3.5 w-3.5" />
+              {{ msg.trial.cancel }}
+            </button>
+          </template>
+          <button
+            v-if="dictationStore.trialState === 'error'"
+            type="button"
+            data-testid="trial-retry-btn"
+            class="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-[var(--line)] px-3 py-1.5 text-xs font-medium text-[var(--ink)] hover:bg-[var(--bg)]"
+            @click="dictationStore.startTrial()"
+          >
+            <RotateCcw class="h-3.5 w-3.5" />
+            {{ msg.trial.retry }}
+          </button>
+          <span v-if="trialStatusText" class="text-xs text-[var(--accent)]" role="status">{{ trialStatusText }}</span>
+        </div>
+
+        <p v-if="trialErrorText" data-testid="trial-error" class="text-xs text-[var(--danger)]" role="alert">
+          {{ trialErrorText }}
+        </p>
+
+        <div
+          data-testid="trial-result"
+          class="min-h-[3.5rem] whitespace-pre-wrap rounded-lg border border-[var(--line)] bg-[var(--bg)] px-4 py-3 text-sm text-[var(--ink)]"
+          aria-live="polite"
+        >
+          <span v-if="dictationStore.trialText">{{ dictationStore.trialText }}</span>
+          <span v-else-if="dictationStore.trialPartial" class="text-[var(--muted)]">{{ dictationStore.trialPartial }}</span>
+          <span v-else class="text-[var(--muted)]">{{ msg.trial.empty }}</span>
+        </div>
+      </section>
+
       <section class="v-card space-y-4 p-5" :aria-label="msg.hotkeySection.title">
         <div class="flex flex-wrap items-start justify-between gap-4">
           <div>
@@ -327,8 +406,8 @@ function tabClass(tab: DictationTab) {
             class="flex items-center gap-2 rounded-md border px-3 py-2 text-xs"
             :class="
               cf.severity === 'error'
-                ? 'border-[#B54242]/30 bg-[#FDECEC] text-[#B54242]'
-                : 'border-[#A45B10]/30 bg-[#FEF6EC] text-[#A45B10]'
+                ? 'border-[var(--danger)]/30 bg-[var(--danger-light)] text-[var(--danger)]'
+                : 'border-[var(--warn)]/30 bg-[var(--warn-light)] text-[var(--warn)]'
             "
           >
             <AlertTriangle class="h-3.5 w-3.5 shrink-0" />
@@ -337,14 +416,14 @@ function tabClass(tab: DictationTab) {
         </div>
 
         <div class="flex flex-wrap items-center justify-between gap-3">
-          <p v-if="dictationStore.saveWarning" class="text-xs text-[#A45B10]" role="status">
+          <p v-if="dictationStore.saveWarning" class="text-xs text-[var(--warn)]" role="status">
             {{ dictationStore.saveWarning }}
           </p>
-          <p v-else-if="dictationStore.saveSuccess" class="flex items-center gap-1.5 text-xs text-[#137C54]">
+          <p v-else-if="dictationStore.saveSuccess" class="flex items-center gap-1.5 text-xs text-[var(--green)]">
             <CheckCircle2 class="h-3.5 w-3.5" />
             {{ msg.hotkeySection.savedTip }}
           </p>
-          <p v-else-if="dictationStore.error" class="text-xs text-[#B54242]">
+          <p v-else-if="dictationStore.error" class="text-xs text-[var(--danger)]">
             {{ dictationStore.error }}
           </p>
           <span v-else />
@@ -352,107 +431,12 @@ function tabClass(tab: DictationTab) {
             type="button"
             data-testid="save-hotkey-btn"
             :disabled="dictationStore.saving || hasBlockingConflict"
-            class="cursor-pointer rounded-lg bg-[#2458D6] px-4 py-1.5 text-xs font-medium text-white hover:bg-[#1E4BB8] disabled:opacity-50"
+            class="cursor-pointer rounded-lg bg-[var(--accent)] px-4 py-1.5 text-xs font-medium text-[var(--on-accent)] hover:bg-[var(--accent-hover)] disabled:opacity-50"
             @click="handleSaveHotkeys"
           >
             {{ dictationStore.saving ? msg.hotkeySection.saving : msg.hotkeySection.saveBtn }}
           </button>
         </div>
-      </section>
-
-      <!-- 2. 页内试用（独立会话，结果只留本页） -->
-      <section class="v-card space-y-4 p-5" :aria-label="msg.trial.title">
-        <div>
-          <h2 class="flex items-center gap-2 text-sm font-semibold text-[var(--ink)]">
-            <Mic class="h-4 w-4 text-[var(--accent)]" />
-            {{ msg.trial.title }}
-          </h2>
-          <p class="mt-1 text-xs text-[var(--muted)]">{{ msg.trial.desc }}</p>
-        </div>
-
-        <div
-          v-if="isModelMissing"
-          data-testid="trial-model-missing"
-          class="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[#F5D69E] bg-[var(--warn-light)] px-3 py-2 text-xs text-[var(--warn)]"
-        >
-          <span>{{ msg.trial.model }}</span>
-        </div>
-
-        <div class="flex flex-wrap items-center gap-2">
-          <button
-            v-if="!dictationStore.trialActive"
-            type="button"
-            data-testid="trial-start-btn"
-            :disabled="dictationStore.isActive || dictationStore.shortcutCaptureActive"
-            class="inline-flex cursor-pointer items-center gap-1.5 rounded-lg bg-[#2458D6] px-4 py-1.5 text-xs font-medium text-white hover:bg-[#1E4BB8] disabled:opacity-50"
-            @click="dictationStore.startTrial()"
-          >
-            <Play class="h-3.5 w-3.5" />
-            {{ msg.trial.start }}
-          </button>
-          <template v-else>
-            <button
-              type="button"
-              data-testid="trial-stop-btn"
-              :disabled="dictationStore.trialState !== 'recording'"
-              class="inline-flex cursor-pointer items-center gap-1.5 rounded-lg bg-[#137C54] px-4 py-1.5 text-xs font-medium text-white hover:opacity-90 disabled:opacity-50"
-              @click="dictationStore.stopTrial()"
-            >
-              <Square class="h-3.5 w-3.5" />
-              {{ msg.trial.stop }}
-            </button>
-            <button
-              type="button"
-              data-testid="trial-cancel-btn"
-              class="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-[var(--line)] px-3 py-1.5 text-xs font-medium text-[var(--ink)] hover:bg-[var(--bg)]"
-              @click="dictationStore.cancelTrial()"
-            >
-              <X class="h-3.5 w-3.5" />
-              {{ msg.trial.cancel }}
-            </button>
-          </template>
-          <button
-            v-if="dictationStore.trialState === 'error'"
-            type="button"
-            data-testid="trial-retry-btn"
-            class="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-[var(--line)] px-3 py-1.5 text-xs font-medium text-[var(--ink)] hover:bg-[var(--bg)]"
-            @click="dictationStore.startTrial()"
-          >
-            <RotateCcw class="h-3.5 w-3.5" />
-            {{ msg.trial.retry }}
-          </button>
-          <span v-if="trialStatusText" class="text-xs text-[var(--accent)]" role="status">{{ trialStatusText }}</span>
-        </div>
-
-        <p v-if="trialErrorText" data-testid="trial-error" class="text-xs text-[#B54242]" role="alert">
-          {{ trialErrorText }}
-        </p>
-
-        <div
-          data-testid="trial-result"
-          class="min-h-[3.5rem] whitespace-pre-wrap rounded-lg border border-[var(--line)] bg-[var(--bg)] px-4 py-3 text-sm text-[var(--ink)]"
-          aria-live="polite"
-        >
-          <span v-if="dictationStore.trialText">{{ dictationStore.trialText }}</span>
-          <span v-else-if="dictationStore.trialPartial" class="text-[var(--muted)]">{{ dictationStore.trialPartial }}</span>
-          <span v-else class="text-[var(--muted)]">{{ msg.trial.empty }}</span>
-        </div>
-      </section>
-
-      <!-- 3. 文字模式 -->
-      <section class="v-card space-y-3 p-5" :aria-label="msg.modeSection.title">
-        <div>
-          <h2 class="text-sm font-semibold text-[var(--ink)]">{{ msg.modeSection.title }}</h2>
-          <p class="mt-1 text-xs text-[var(--muted)]">{{ msg.modeSection.desc }}</p>
-        </div>
-        <ModeSelector
-          :model-value="(dictationStore.textMode as TextMode)"
-          :llm-available="rewriteStore.capabilities.llmAvailable"
-          :llm-status="rewriteStore.capabilities.llmStatus"
-          :llm-model-id="rewriteStore.capabilities.llmModelId"
-          compact
-          @update:model-value="handleModeChange"
-        />
       </section>
 
       <!-- 4. 权限：齐全时收成一行，缺项才展开 -->
@@ -461,10 +445,10 @@ function tabClass(tab: DictationTab) {
           <h2 class="flex items-center gap-2 text-sm font-semibold text-[var(--ink)]">
             <Shield class="h-4 w-4 text-[var(--accent)]" />
             {{ msg.permissionSection.title }}
-            <span v-if="missingPermissions.length === 0 && permissionItems.length > 0" class="text-xs font-normal text-[#137C54]">
+            <span v-if="missingPermissions.length === 0 && permissionItems.length > 0" class="text-xs font-normal text-[var(--green)]">
               {{ msg.permissionSection.allGranted }}
             </span>
-            <span v-else-if="permissionItems.length > 0" class="text-xs font-normal text-[#A45B10]">
+            <span v-else-if="permissionItems.length > 0" class="text-xs font-normal text-[var(--warn)]">
               {{ missingPermissions.map((i) => i.label).join('、') }}
             </span>
           </h2>
@@ -488,7 +472,7 @@ function tabClass(tab: DictationTab) {
               <span class="text-xs font-medium text-[var(--ink)]">{{ item.label }}</span>
               <span
                 class="rounded px-1.5 py-0.5 text-xs font-medium"
-                :class="item.status.granted ? 'bg-[#E6F4EE] text-[#137C54]' : 'bg-[#FEF6EC] text-[#A45B10]'"
+                :class="item.status.granted ? 'bg-[var(--green-light)] text-[var(--green)]' : 'bg-[var(--warn-light)] text-[var(--warn)]'"
               >
                 {{ item.status.granted ? msg.permissionSection.granted : msg.permissionSection.denied }}
               </span>
@@ -496,7 +480,7 @@ function tabClass(tab: DictationTab) {
             <button
               v-if="!item.status.granted"
               type="button"
-              class="mt-2.5 inline-flex cursor-pointer items-center gap-1 text-xs font-medium text-[#2458D6] hover:underline"
+              class="mt-2.5 inline-flex cursor-pointer items-center gap-1 text-xs font-medium text-[var(--accent)] hover:underline"
               @click="handleOpenPermission(item.kind)"
             >
               <ExternalLink class="h-3 w-3" />
@@ -505,6 +489,21 @@ function tabClass(tab: DictationTab) {
           </div>
         </div>
       </section>
+
+      <details class="v-card space-y-2 px-4 py-3">
+        <summary class="cursor-pointer v-text-body font-semibold text-[var(--ink)]">{{ msg.modeSection.title }}</summary>
+        <div>
+          <p class="mt-1 text-xs text-[var(--muted)]">{{ msg.modeSection.desc }}</p>
+        </div>
+        <ModeSelector
+          :model-value="(dictationStore.textMode as TextMode)"
+          :llm-available="rewriteStore.capabilities.llmAvailable"
+          :llm-status="rewriteStore.capabilities.llmStatus"
+          :llm-model-id="rewriteStore.capabilities.llmModelId"
+          compact
+          @update:model-value="handleModeChange"
+        />
+      </details>
 
       <!-- 5. 悬浮窗预览：只留一个可收起的预览按钮 -->
       <section class="v-card flex flex-wrap items-center justify-between gap-3 p-5" :aria-label="msg.hudPreview.title">
@@ -546,7 +545,7 @@ function tabClass(tab: DictationTab) {
             {{ name }}
           </button>
         </div>
-        <p v-if="dictationStore.styleFailed" role="alert" class="text-sm text-red-600">{{ msg.hudPreview.failed }}</p>
+        <p v-if="dictationStore.styleFailed" role="alert" class="text-sm text-[var(--danger)]">{{ msg.hudPreview.failed }}</p>
       </section>
     </div>
 

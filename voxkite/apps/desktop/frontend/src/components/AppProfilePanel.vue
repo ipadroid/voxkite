@@ -68,9 +68,9 @@ async function handleSubmit() {
     <!-- 安全回退策略说明 -->
     <div
       data-testid="profile-safety-banner"
-      class="flex items-start gap-2.5 rounded-[var(--radius-card)] border border-[#DCE6F7] bg-[#F5F8FF] p-3.5 text-xs text-[var(--ink)]"
+      class="flex items-start gap-2.5 rounded-[var(--radius-card)] border border-[var(--accent-line)] bg-[var(--accent-light)] p-3.5 text-xs text-[var(--ink)]"
     >
-      <ShieldCheck class="mt-0.5 h-4 w-4 shrink-0 text-[#2458D6]" />
+      <ShieldCheck class="mt-0.5 h-4 w-4 shrink-0 text-[var(--accent)]" />
       <div class="space-y-1">
         <p class="font-medium">
           安全回退策略：未配置、未启用、应用识别失败或密码框时，一律强制回退默认「快速纠错（Fast）」模式（绝不调用 LLM）。
@@ -89,7 +89,7 @@ async function handleSubmit() {
 
     <div
       v-if="profileStore.error"
-      class="rounded-[var(--radius-control)] border border-[#F1C8C8] bg-[var(--danger-light)] px-3 py-2 text-xs text-[var(--danger)]"
+      class="rounded-[var(--radius-control)] border border-[var(--danger-line)] bg-[var(--danger-light)] px-3 py-2 text-xs text-[var(--danger)]"
     >
       {{ profileStore.error }}
     </div>
@@ -155,7 +155,7 @@ async function handleSubmit() {
 
       <div
         v-if="form.textMode === 'smart' || form.textMode === 'rewrite'"
-        class="flex items-center gap-2 rounded-[var(--radius-control)] border border-[#F3D9A6] bg-[var(--warn-light)] px-3 py-2 text-xs text-[var(--warn)]"
+        class="flex items-center gap-2 rounded-[var(--radius-control)] border border-[var(--warn-line)] bg-[var(--warn-light)] px-3 py-2 text-xs text-[var(--warn)]"
       >
         <AlertTriangle class="h-3.5 w-3.5 shrink-0" />
         <span>注意：为该应用启用「{{ form.textMode }}」模式后，最终听写结果将调用本地文本模型进行改写，请勿用于高敏感专业原文。</span>
@@ -187,7 +187,7 @@ async function handleSubmit() {
             <td class="px-4 py-2.5 font-medium text-[var(--ink)]">{{ p.appName }}</td>
             <td class="px-4 py-2.5 font-mono text-[var(--muted)]">{{ p.bundleId || '—' }}</td>
             <td class="px-4 py-2.5">
-              <span class="rounded-full bg-[var(--accent-light)] px-2 py-0.5 text-xs font-medium text-[#2458D6]">
+              <span class="rounded-full bg-[var(--accent-light)] px-2 py-0.5 text-xs font-medium text-[var(--accent)]">
                 {{ p.textMode }}
               </span>
             </td>
@@ -204,7 +204,7 @@ async function handleSubmit() {
             <td class="px-4 py-2.5 text-right space-x-2">
               <button
                 type="button"
-                class="text-[#2458D6] hover:underline"
+                class="text-[var(--accent)] hover:underline"
                 @click="startEdit(p)"
               >
                 编辑

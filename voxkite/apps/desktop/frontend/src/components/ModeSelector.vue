@@ -139,7 +139,7 @@ function badgeClass(tone: ModeOption['badgeTone']): string {
     case 'warn':
       return 'bg-[var(--warn-light)] text-[var(--warn)]'
     default:
-      return 'bg-[#F1F5F9] text-[var(--muted)]'
+      return 'bg-[var(--side)] text-[var(--muted)]'
   }
 }
 </script>

@@ -104,7 +104,7 @@ async function confirmClearAll() {
 
     <div
       v-if="store.historyError"
-      class="mt-3 rounded-[var(--radius-control)] border border-[#F1C8C8] bg-[var(--danger-light)] px-3 py-2 text-xs text-[var(--danger)]"
+      class="mt-3 rounded-[var(--radius-control)] border border-[var(--danger-line)] bg-[var(--danger-light)] px-3 py-2 text-xs text-[var(--danger)]"
     >
       {{ store.historyError }}
     </div>

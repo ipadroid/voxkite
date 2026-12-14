@@ -277,7 +277,7 @@ function handleDeleteConfirm() {
           <div
             v-if="isFailed || actionError"
             role="alert" data-testid="detail-error-box"
-            class="rounded-lg border border-[#F1C8C8] bg-[var(--danger-light)] p-3.5 text-[var(--danger)]"
+            class="rounded-lg border border-[var(--danger-line)] bg-[var(--danger-light)] p-3.5 text-[var(--danger)]"
           >
             <div class="flex items-start gap-2">
               <AlertTriangle class="mt-0.5 h-4 w-4 shrink-0" />
@@ -353,7 +353,7 @@ function handleDeleteConfirm() {
           <!-- 未验证 / 商用警示 -->
           <div
             v-if="detail.verification !== 'verified'"
-            class="flex items-start gap-2 rounded-lg border border-[#F5D0A9] bg-[var(--warn-light)] p-3 text-[var(--warn)]"
+            class="flex items-start gap-2 rounded-lg border border-[var(--warn-line)] bg-[var(--warn-light)] p-3 text-[var(--warn)]"
           >
             <ShieldAlert class="mt-0.5 h-4 w-4 shrink-0" />
             <span>{{ msg.detail.unverifiedWarningText }}</span>
@@ -361,7 +361,7 @@ function handleDeleteConfirm() {
 
           <div
             v-if="detail.commercialWarning"
-            class="flex items-start gap-2 rounded-lg border border-[#F5D0A9] bg-[var(--warn-light)] p-3 text-[var(--warn)]"
+            class="flex items-start gap-2 rounded-lg border border-[var(--warn-line)] bg-[var(--warn-light)] p-3 text-[var(--warn)]"
           >
             <AlertTriangle class="mt-0.5 h-4 w-4 shrink-0" />
             <span>{{ msg.detail.commercialWarningText.replace('{value}', detail.commercialUse || 'unknown') }}</span>
@@ -371,7 +371,7 @@ function handleDeleteConfirm() {
           <div
             v-if="detail.leaseProtected"
             data-testid="lease-protected-notice"
-            class="flex items-start gap-2 rounded-lg border border-[#F5D0A9] bg-[var(--warn-light)] p-3 text-[var(--warn)]"
+            class="flex items-start gap-2 rounded-lg border border-[var(--warn-line)] bg-[var(--warn-light)] p-3 text-[var(--warn)]"
           >
             <Lock class="mt-0.5 h-4 w-4 shrink-0" />
             <span>{{ msg.detail.leaseProtectedNotice.replace('{count}', String(detail.refCount)) }}</span>
@@ -394,7 +394,7 @@ function handleDeleteConfirm() {
           <div
             v-if="isDownloading"
             data-testid="download-progress-box"
-            class="rounded-lg border border-[#C7D7FE] bg-[var(--accent-light)] p-3.5"
+            class="rounded-lg border border-[var(--accent-line)] bg-[var(--accent-light)] p-3.5"
           >
             <div class="flex items-center justify-between text-[var(--accent)]">
               <span class="font-medium">
@@ -426,7 +426,7 @@ function handleDeleteConfirm() {
           <div
             v-if="!isInstalled && !isDownloading && detail.downloadable === false"
             data-testid="not-downloadable-notice"
-            class="rounded-lg border border-[#F5D0A9] bg-[var(--warn-light)] p-3.5 text-[var(--warn)]"
+            class="rounded-lg border border-[var(--warn-line)] bg-[var(--warn-light)] p-3.5 text-[var(--warn)]"
           >
             {{ msg.detail.notDownloadableNotice }}
           </div>
@@ -481,7 +481,7 @@ function handleDeleteConfirm() {
           <div
             v-if="confirmDeleteOpen && deleteSnapshot"
             data-testid="delete-confirm-box"
-            class="rounded-lg border border-[#F1C8C8] bg-[var(--danger-light)] p-3.5"
+            class="rounded-lg border border-[var(--danger-line)] bg-[var(--danger-light)] p-3.5"
           >
             <div class="font-semibold text-[var(--danger)]">{{ msg.detail.confirmDeleteTitle }}</div>
             <p class="mt-1 text-xs text-[var(--ink)]">{{ msg.detail.confirmDeleteDesc }}</p>

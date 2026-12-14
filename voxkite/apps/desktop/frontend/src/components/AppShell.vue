@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref } from 'vue'
-import { useRouter } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import SidebarNav from './SidebarNav.vue'
 import ServiceControlDialog from './ServiceControlDialog.vue'
@@ -15,6 +15,7 @@ useRuntimeEvents()
 
 const { t, locale } = useI18n()
 const router = useRouter()
+const route = useRoute()
 const store = useRuntimeStore()
 const onboardingStore = useOnboardingStore()
 const dictationStore = useDictationStore()
@@ -51,14 +52,14 @@ const footerStatusText = computed(() => {
 const footerDotClass = computed(() => {
   switch (store.snapshot.connState) {
     case 'connected':
-      return 'bg-[#137C54]'
+      return 'bg-[var(--green)]'
     case 'connecting':
     case 'reconnecting':
-      return 'bg-[#A45B10]'
+      return 'bg-[var(--warn)]'
     case 'error':
-      return 'bg-[#B54242]'
+      return 'bg-[var(--danger)]'
     default:
-      return 'bg-[#677582]'
+      return 'bg-[var(--muted)]'
   }
 })
 
@@ -110,7 +111,7 @@ async function copyRetainedResult() {
       <div class="flex min-w-0 flex-1 flex-col">
         <div class="window-drag h-5 shrink-0 sm:h-6" data-testid="window-drag-strip" aria-hidden="true" />
         <main class="min-h-0 flex-1 overflow-y-auto px-4 pb-5 sm:px-7 sm:pb-6">
-          <div class="mx-auto max-w-[1120px]">
+          <div class="workspace-canvas mx-auto" :data-page="route.name" data-testid="workspace-canvas">
             <slot />
           </div>
         </main>

@@ -334,7 +334,7 @@ function cancelClearDialog() {
     <div
       v-if="batchStore.lastError"
       data-testid="batch-error-banner"
-      class="flex flex-wrap items-center justify-between gap-3 rounded-[var(--radius-card)] border border-[#F1C8C8] bg-[var(--danger-light)] px-4 py-3 text-xs text-[var(--danger)]"
+      class="flex flex-wrap items-center justify-between gap-3 rounded-[var(--radius-card)] border border-[var(--danger-line)] bg-[var(--danger-light)] px-4 py-3 text-xs text-[var(--danger)]"
     >
       <div class="flex min-w-0 items-center gap-2">
         <AlertCircle class="h-4 w-4 shrink-0" />
@@ -351,7 +351,7 @@ function cancelClearDialog() {
     <div
       v-if="batchStore.notice"
       data-testid="batch-notice-banner"
-      class="flex flex-wrap items-center gap-2 rounded-[var(--radius-card)] border border-[#BBE5D3] bg-[var(--green-light)] px-4 py-2.5 text-xs text-[var(--green)]"
+      class="flex flex-wrap items-center gap-2 rounded-[var(--radius-card)] border border-[var(--green-line)] bg-[var(--green-light)] px-4 py-2.5 text-xs text-[var(--green)]"
     >
       <CheckCircle2 class="h-4 w-4 shrink-0" />
       <span class="break-words">{{ batchStore.notice }}</span>
@@ -549,7 +549,7 @@ function cancelClearDialog() {
 
             <div v-if="item.status === 'decoding' || item.status === 'transcribing'" class="mt-2 flex items-center gap-2">
               <Loader2 class="h-3.5 w-3.5 animate-spin text-[var(--accent)]" />
-              <div class="h-1.5 flex-1 overflow-hidden rounded-full bg-[#E6EBF0]">
+              <div class="h-1.5 flex-1 overflow-hidden rounded-full bg-[var(--side)]">
                 <div class="h-full rounded-full bg-[var(--accent)] transition-all duration-150" :style="{ width: `${item.progress}%` }" />
               </div>
               <span class="text-xs tabular-nums text-[var(--muted)]">{{ item.progress }}%</span>
@@ -592,7 +592,7 @@ function cancelClearDialog() {
           <div
             v-if="displayWarnings.length > 0"
             :data-testid="`item-warnings-${selectedItem.id}`"
-            class="rounded-[var(--radius-control)] border border-[#F3D9A6] bg-[var(--warn-light)] px-3 py-2 text-xs leading-relaxed text-[var(--warn)]"
+            class="rounded-[var(--radius-control)] border border-[var(--warn-line)] bg-[var(--warn-light)] px-3 py-2 text-xs leading-relaxed text-[var(--warn)]"
             role="status"
           >
             {{ displayWarnings.map(formatWarning).join('；') }}
@@ -636,7 +636,7 @@ function cancelClearDialog() {
             />
           </section>
 
-          <div v-if="manualCopyForSelected" class="space-y-2 rounded-[var(--radius-control)] border border-[#F3D9A6] bg-[var(--warn-light)] p-3" role="status">
+          <div v-if="manualCopyForSelected" class="space-y-2 rounded-[var(--radius-control)] border border-[var(--warn-line)] bg-[var(--warn-light)] p-3" role="status">
             <p class="text-xs leading-relaxed text-[var(--warn)]">{{ msg.manualCopyHint }}</p>
             <label class="sr-only" for="manual-copy-textarea">{{ msg.manualCopyLabel }}</label>
             <textarea
@@ -654,7 +654,7 @@ function cancelClearDialog() {
           <div
             v-if="!selectedItem.hasRealTimestamps"
             data-testid="no-timestamps-hint"
-            class="rounded-[var(--radius-control)] border border-[#F3D9A6] bg-[var(--warn-light)] px-3 py-2 text-xs leading-relaxed text-[var(--warn)]"
+            class="rounded-[var(--radius-control)] border border-[var(--warn-line)] bg-[var(--warn-light)] px-3 py-2 text-xs leading-relaxed text-[var(--warn)]"
           >
             {{ msg.noTimestampsHint }}
           </div>
@@ -744,7 +744,7 @@ function cancelClearDialog() {
           <button
             type="button"
             data-testid="confirm-clear-ok"
-            class="v-btn v-btn-secondary whitespace-normal !border-[#F1C8C8] !bg-[var(--danger-light)] !text-[var(--danger)]"
+            class="v-btn v-btn-secondary whitespace-normal !border-[var(--danger-line)] !bg-[var(--danger-light)] !text-[var(--danger)]"
             @click="confirmDialogAction"
           >
             {{ msg.clearConfirmOk }}
