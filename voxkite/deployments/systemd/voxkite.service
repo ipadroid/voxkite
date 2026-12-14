@@ -1,0 +1,14 @@
+[Unit]
+Description=Voxkite local speech service
+
+[Service]
+Type=exec
+ExecStart=%h/.local/bin/voxkite serve --runtime worker --host 127.0.0.1 --port 18080 --worker-path %h/.local/bin/voxkite-worker --catalog %h/.local/share/voxkite/catalog.json --model-cache %S/voxkite/cache --token-file %S/voxkite/credentials.json
+StateDirectory=voxkite
+StateDirectoryMode=0700
+UMask=0077
+KillMode=mixed
+TimeoutStopSec=15s
+
+[Install]
+WantedBy=default.target

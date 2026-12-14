@@ -1,0 +1,476 @@
+openapi: 3.0.3
+info:
+  title: Voxkite API
+  version: 0.2.0-design
+  description: |
+    Draft. P3 REST subset; WebSocket contract is specified in wire.md and docs/API.md.
+    P4/P5 endpoints are not implemented in P3.
+    All requests are Host-validated first (server.allowed_hosts); a mismatch returns 421.
+    Authorization: bearer tokens carry an inference or admin scope. OpenAPI 3.0 http bearer
+    has no scope array, so the required scope is declared with the extension x-voxkite-scopes
+    (values: inference, admin).
+    Every operation may additionally return 421 (Host mismatch) and 500 (INTERNAL); both use
+    ErrorEnvelope and are covered by each operation's `default` response.
+servers:
+  - url: http://127.0.0.1:18080
+security:
+  - bearer: []
+paths:
+  /healthz:
+    get:
+      security: []
+      responses:
+        '200': {description: Process alive}
+        default: {$ref: '#/components/responses/Error'}
+  /readyz:
+    get:
+      security: []
+      responses:
+        '200': {description: Ready for admission}
+        '503': {description: Unavailable}
+        default: {$ref: '#/components/responses/Error'}
+  /v1/audio/transcriptions:
+    post:
+      x-voxkite-scopes: [inference]
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [file, model]
+              properties:
+                file: {type: string, format: binary, description: RIFF WAV PCM16 only in v1}
+                model: {type: string, example: sensevoice-int8}
+                language: {type: string, default: auto}
+                response_format: {type: string, enum: [json, text, voxkite_verbose], default: json}
+                mode: {type: string, enum: [raw, fast, smart, rewrite], default: fast, description: smart/rewrite require P4 and explicit enablement; must be raw when purpose=assessment}
+                purpose: {type: string, enum: [general, assessment], default: general, description: assessment forces mode=raw and disables all text post-processing}
+      responses:
+        '200':
+          description: Selected transcript; voxkite_verbose includes immutable raw
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - {$ref: '#/components/schemas/Text'}
+                  - {$ref: '#/components/schemas/Transcript'}
+            text/plain:
+              schema: {type: string}
+        '400': {$ref: '#/components/responses/Error'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '413': {$ref: '#/components/responses/TooLarge'}
+        '415': {$ref: '#/components/responses/UnsupportedMedia'}
+        '422': {$ref: '#/components/responses/Unprocessable'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+        '503': {$ref: '#/components/responses/Unavailable'}
+        '504': {$ref: '#/components/responses/GatewayTimeout'}
+        default: {$ref: '#/components/responses/Error'}
+  /openai/v1/models:
+    get:
+      x-voxkite-scopes: [inference]
+      description: Lists locally installed models available to compatible transcription.
+      responses:
+        '200':
+          description: Available models
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [object, data]
+                properties:
+                  object: {type: string, enum: [list]}
+                  data:
+                    type: array
+                    items: {$ref: '#/components/schemas/OpenAIModel'}
+        default: {$ref: '#/components/responses/OpenAIError'}
+  /openai/v1/models/{id}:
+    get:
+      x-voxkite-scopes: [inference]
+      parameters:
+        - {name: id, in: path, required: true, schema: {type: string}}
+      responses:
+        '200':
+          description: An available model
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/OpenAIModel'}
+        '404': {$ref: '#/components/responses/OpenAIError'}
+        default: {$ref: '#/components/responses/OpenAIError'}
+  /openai/v1/audio/transcriptions:
+    post:
+      x-voxkite-scopes: [inference]
+      description: |
+        Transcription subset for OpenAI SDK clients with base_url ending in /openai/v1.
+        Uses raw transcription. Fields may appear in any order and must be unique.
+        Accepts up to 8 MiB of WAV per request and one active upload or transcription
+        on this route per listener. The request body and audio duration limits also apply.
+        Unknown fields, including prompt, stream, temperature and timestamp options, are rejected.
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [file, model]
+              additionalProperties: false
+              properties:
+                file: {type: string, format: binary, description: RIFF WAV PCM16 mono at 16 kHz}
+                model: {type: string, example: sensevoice-int8}
+                language: {type: string, default: auto}
+                response_format: {type: string, enum: [json, text], default: json}
+      responses:
+        '200':
+          description: Raw transcript
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Text'}
+            text/plain:
+              schema: {type: string}
+        '400': {$ref: '#/components/responses/OpenAIError'}
+        '401': {$ref: '#/components/responses/OpenAIError'}
+        '403': {$ref: '#/components/responses/OpenAIError'}
+        '413': {$ref: '#/components/responses/OpenAIError'}
+        '415': {$ref: '#/components/responses/OpenAIError'}
+        '429': {$ref: '#/components/responses/OpenAIError'}
+        default: {$ref: '#/components/responses/OpenAIError'}
+  /v1/realtime/tickets:
+    post:
+      x-voxkite-scopes: [inference]
+      description: Issues a one-time WebSocket ticket (30s TTL, single use, stored as SHA-256 digest).
+      responses:
+        '201':
+          description: One-time browser ticket, expires after 30 seconds
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [ticket, expires_in]
+                properties:
+                  ticket: {type: string}
+                  expires_in: {type: integer, example: 30}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '421': {$ref: '#/components/responses/Misdirected'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+        default: {$ref: '#/components/responses/Error'}
+  /v1/realtime:
+    get:
+      x-voxkite-scopes: [inference]
+      description: |
+        WS upgrade; bearer header, or browser ticket in the negotiated subprotocol.
+        The client offers `voxkite.v1, ticket.<ticket>`; the server echoes only `voxkite.v1`.
+        The ticket is consumed atomically at upgrade; replay fails. See wire.md.
+      responses:
+        '101': {description: Switching protocols}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '421': {$ref: '#/components/responses/Misdirected'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+        default: {$ref: '#/components/responses/Error'}
+  /v1/models:
+    get:
+      x-voxkite-scopes: [inference]
+      responses:
+        '200': {description: Model catalog and capability view}
+        default: {$ref: '#/components/responses/Error'}
+  /v1/models/{id}/status:
+    parameters:
+      - {$ref: '#/components/parameters/ModelID'}
+    get:
+      x-voxkite-scopes: [admin]
+      responses:
+        '200': {description: Model residency and cache status}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/Error'}
+        default: {$ref: '#/components/responses/Error'}
+  /v1/models/{id}/download:
+    parameters:
+      - {$ref: '#/components/parameters/ModelID'}
+    post:
+      x-voxkite-scopes: [admin]
+      description: Admin scope; trusted catalog only; entries with verification != verified are refused unless models.allow_unverified
+      responses:
+        '202': {$ref: '#/components/responses/Operation'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '422': {$ref: '#/components/responses/Unprocessable'}
+        default: {$ref: '#/components/responses/Error'}
+  /v1/models/{id}/load:
+    parameters:
+      - {$ref: '#/components/parameters/ModelID'}
+    post:
+      x-voxkite-scopes: [admin]
+      responses:
+        '202': {$ref: '#/components/responses/Operation'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        default: {$ref: '#/components/responses/Error'}
+  /v1/models/{id}/unload:
+    parameters:
+      - {$ref: '#/components/parameters/ModelID'}
+    post:
+      x-voxkite-scopes: [admin]
+      description: Admin scope; an active lease returns 409 immediately and is never queued behind inference
+      responses:
+        '202': {$ref: '#/components/responses/Operation'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        default: {$ref: '#/components/responses/Error'}
+  /v1/operations/{id}:
+    get:
+      x-voxkite-scopes: [admin]
+      parameters:
+        - {name: id, in: path, required: true, schema: {type: string}}
+      responses:
+        '200': {description: Operation status pending/running/completed/failed/canceled}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/Error'}
+        default: {$ref: '#/components/responses/Error'}
+  /v1/text/normalize:
+    post:
+      x-voxkite-scopes: [inference]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [text]
+              properties:
+                text: {type: string}
+                vocabulary_id: {type: string}
+                purpose: {type: string, enum: [general, assessment], default: general}
+      responses:
+        '200': {description: Original and normalized text with optional rule diff}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '422': {$ref: '#/components/responses/Unprocessable'}
+        default: {$ref: '#/components/responses/Error'}
+  /v1/text/rewrite:
+    post:
+      x-voxkite-scopes: [inference]
+      description: P4 only; explicitly enabled provider; purpose=assessment is refused with 422 ASSESSMENT_POLICY
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [text, mode]
+              properties:
+                text: {type: string}
+                mode: {type: string, enum: [smart, rewrite]}
+                style: {type: string}
+                purpose: {type: string, enum: [general, assessment], default: general}
+      responses:
+        '200': {description: Raw, cleaned text and warnings}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '422': {$ref: '#/components/responses/Unprocessable'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+        '503': {$ref: '#/components/responses/Unavailable'}
+        '504': {$ref: '#/components/responses/GatewayTimeout'}
+        default: {$ref: '#/components/responses/Error'}
+  /v1/audio/speech:
+    post:
+      x-voxkite-scopes: [inference]
+      description: P5 only; WAV output
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [input, model, voice]
+              properties:
+                input: {type: string}
+                model: {type: string}
+                voice: {type: string}
+                speed: {type: number, default: 1}
+                response_format: {type: string, enum: [wav], default: wav}
+      responses:
+        '200':
+          description: Synthesized audio
+          content:
+            audio/wav:
+              schema: {type: string, format: binary}
+        '400': {$ref: '#/components/responses/Error'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+        '503': {$ref: '#/components/responses/Unavailable'}
+        '504': {$ref: '#/components/responses/GatewayTimeout'}
+        default: {$ref: '#/components/responses/Error'}
+  /v1/system/resources:
+    get:
+      x-voxkite-scopes: [admin]
+      responses:
+        '200': {description: Current resource budgets, audio budget accounting and metrics}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        default: {$ref: '#/components/responses/Error'}
+  /metrics:
+    get:
+      x-voxkite-scopes: [admin]
+      responses:
+        '200': {description: Prometheus exposition}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        default: {$ref: '#/components/responses/Error'}
+components:
+  securitySchemes:
+    bearer: {type: http, scheme: bearer}
+  parameters:
+    ModelID: {name: id, in: path, required: true, schema: {type: string}}
+  headers:
+    RetryAfter:
+      description: Seconds to wait before retrying; omitted when the server cannot determine a value
+      schema: {type: integer, minimum: 0}
+  responses:
+    OpenAIError:
+      description: OpenAI-compatible error with the original HTTP status
+      headers:
+        X-Request-Id:
+          schema: {type: string}
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [error]
+            properties:
+              error:
+                type: object
+                required: [message, type, param, code]
+                properties:
+                  message: {type: string}
+                  type: {type: string}
+                  param: {type: string, nullable: true}
+                  code: {type: string}
+    Error:
+      description: Typed error
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/ErrorEnvelope'}
+    Unauthorized:
+      description: Missing or invalid bearer token (UNAUTHENTICATED)
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/ErrorEnvelope'}
+    Forbidden:
+      description: Token lacks the required scope (FORBIDDEN)
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/ErrorEnvelope'}
+    Conflict:
+      description: Model not ready or active lease conflict (MODEL_NOT_READY)
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/ErrorEnvelope'}
+    TooLarge:
+      description: Body exceeds server.max_upload_bytes (RESOURCE_EXHAUSTED)
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/ErrorEnvelope'}
+    UnsupportedMedia:
+      description: Unsupported Content-Type or WAV format (UNSUPPORTED)
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/ErrorEnvelope'}
+    Unprocessable:
+      description: Unsupported capability or assessment policy violation (UNSUPPORTED, ASSESSMENT_POLICY)
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/ErrorEnvelope'}
+    TooManyRequests:
+      description: Backpressure or resource exhaustion (BACKPRESSURE, RESOURCE_EXHAUSTED)
+      headers:
+        Retry-After: {$ref: '#/components/headers/RetryAfter'}
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/ErrorEnvelope'}
+    Unavailable:
+      description: Worker lost or runtime unavailable (WORKER_LOST, UNAVAILABLE)
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/ErrorEnvelope'}
+    GatewayTimeout:
+      description: Deadline exceeded (DEADLINE_EXCEEDED)
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/ErrorEnvelope'}
+    Misdirected:
+      description: Host header is not in server.allowed_hosts
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/ErrorEnvelope'}
+    Operation:
+      description: Accepted asynchronous operation
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [operation_id]
+            properties:
+              operation_id: {type: string}
+  schemas:
+    OpenAIModel:
+      type: object
+      required: [id, object, created, owned_by]
+      properties:
+        id: {type: string, example: sensevoice-int8}
+        object: {type: string, enum: [model]}
+        created: {type: integer, format: int64, description: Zero when catalog registration time is unavailable}
+        owned_by: {type: string, enum: [voxkite]}
+    Text:
+      type: object
+      description: Selected text only. With purpose=assessment the selected text is the raw text.
+      required: [text]
+      additionalProperties: false
+      properties:
+        text: {type: string}
+    Segment:
+      type: object
+      required: [segment_id, revision, start_sample, end_sample, text]
+      properties:
+        segment_id: {type: integer, format: int64}
+        revision: {type: integer, minimum: 1}
+        start_sample: {type: integer, format: int64, minimum: 0}
+        end_sample: {type: integer, format: int64, minimum: 0}
+        text: {type: string}
+        language: {type: string}
+    Transcript:
+      type: object
+      required: [raw_text, selected_text, mode, purpose, segments, warnings]
+      properties:
+        raw_text: {type: string}
+        selected_text: {type: string}
+        normalized_text: {type: string}
+        rewritten_text: {type: string}
+        mode: {type: string, enum: [raw, fast, smart, rewrite]}
+        purpose: {type: string, enum: [general, assessment]}
+        segments:
+          type: array
+          items: {$ref: '#/components/schemas/Segment'}
+        warnings:
+          type: array
+          items: {type: string}
+    ErrorEnvelope:
+      type: object
+      required: [error]
+      properties:
+        error:
+          type: object
+          required: [code, message, retryable, request_id]
+          properties:
+            code: {type: string}
+            message: {type: string}
+            retryable: {type: boolean}
+            request_id: {type: string}

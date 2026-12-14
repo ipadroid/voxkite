@@ -1,0 +1,25 @@
+:root { font-family: system-ui, sans-serif; color: #172033; background: #f5f7fa; }
+body { margin: 0; }
+main { max-width: 52rem; margin: 2rem auto; padding: 0 1rem 3rem; }
+section { background: #fff; border: 1px solid #d9e0ea; border-radius: .75rem; padding: 1rem 1.25rem; margin-top: 1rem; }
+form, .field { display: grid; gap: .5rem; margin-top: .5rem; }
+.grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(12rem, 1fr)); gap: .75rem; }
+input, button, select, textarea { font: inherit; padding: .65rem; }
+input, select, textarea { min-width: 0; width: 100%; box-sizing: border-box; }
+textarea { resize: vertical; }
+.actions { display: flex; flex-wrap: wrap; gap: .5rem; margin-top: .75rem; }
+button { cursor: pointer; }
+button:disabled { cursor: default; }
+:focus-visible { outline: 3px solid #005fcc; outline-offset: 2px; }
+.hint { color: #44506a; font-size: .92rem; }
+.result { white-space: pre-wrap; overflow-wrap: anywhere; background: #f0f3f8; border-radius: .5rem; padding: .65rem; min-height: 1.4em; }
+pre.result { overflow: auto; max-height: 24rem; }
+audio { width: 100%; margin-top: .5rem; }
+summary { cursor: pointer; margin-top: .75rem; }
+h1 { font-size: 1.7rem; }
+h2 { font-size: 1.25rem; margin-top: 0; }
+h3 { font-size: 1rem; margin-bottom: .35rem; }
+@media (max-width: 36rem) {
+  main { margin-top: 1rem; }
+  section { padding: .85rem; }
+}

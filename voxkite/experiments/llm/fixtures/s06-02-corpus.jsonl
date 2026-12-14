@@ -1,0 +1,100 @@
+{"id": "s0602-001", "language": "zh", "input": "今天天气很好", "candidate_reference": "今天天气很好。"}
+{"id": "s0602-002", "language": "en", "input": "the weather is nice today", "candidate_reference": "The weather is nice today."}
+{"id": "s0602-003", "language": "zh", "input": "请把报告发给项目组", "candidate_reference": "请把报告发给项目组。"}
+{"id": "s0602-004", "language": "en", "input": "please send the report to the team", "candidate_reference": "Please send the report to the team."}
+{"id": "s0602-005", "language": "zh", "input": "我们下午三点开会", "candidate_reference": "我们下午三点开会。"}
+{"id": "s0602-006", "language": "en", "input": "the meeting starts at three", "candidate_reference": "The meeting starts at three."}
+{"id": "s0602-007", "language": "zh", "input": "明天上午确认交付时间", "candidate_reference": "明天上午确认交付时间。"}
+{"id": "s0602-008", "language": "en", "input": "we can confirm the delivery tomorrow", "candidate_reference": "We can confirm the delivery tomorrow."}
+{"id": "s0602-009", "language": "zh", "input": "请先保存当前文件", "candidate_reference": "请先保存当前文件。"}
+{"id": "s0602-010", "language": "en", "input": "save the current file before closing it", "candidate_reference": "Save the current file before closing it."}
+{"id": "s0602-011", "language": "zh", "input": "测试通过之后再发送通知", "candidate_reference": "测试通过之后再发送通知。"}
+{"id": "s0602-012", "language": "en", "input": "send the notification after the test passes", "candidate_reference": "Send the notification after the test passes."}
+{"id": "s0602-013", "language": "zh", "input": "下周一需要提交申请", "candidate_reference": "下周一需要提交申请。"}
+{"id": "s0602-014", "language": "en", "input": "the application is due next Monday", "candidate_reference": "The application is due next Monday."}
+{"id": "s0602-015", "language": "zh", "input": "请检查这份清单有没有遗漏", "candidate_reference": "请检查这份清单有没有遗漏。"}
+{"id": "s0602-016", "language": "en", "input": "check if anything is missing from the list", "candidate_reference": "Check if anything is missing from the list."}
+{"id": "s0602-017", "language": "zh", "input": "第二批样品已经送到仓库", "candidate_reference": "第二批样品已经送到仓库。"}
+{"id": "s0602-018", "language": "en", "input": "the second batch has arrived at the warehouse", "candidate_reference": "The second batch has arrived at the warehouse."}
+{"id": "s0602-019", "language": "zh", "input": "记得把会议记录备份一份", "candidate_reference": "记得把会议记录备份一份。"}
+{"id": "s0602-020", "language": "en", "input": "remember to back up the meeting notes", "candidate_reference": "Remember to back up the meeting notes."}
+{"id": "s0602-021", "language": "zh", "input": "嗯，今天天气很好", "candidate_reference": "今天天气很好。"}
+{"id": "s0602-022", "language": "en", "input": "um, the weather is nice today", "candidate_reference": "The weather is nice today."}
+{"id": "s0602-023", "language": "zh", "input": "嗯，请把报告发给项目组", "candidate_reference": "请把报告发给项目组。"}
+{"id": "s0602-024", "language": "en", "input": "um, please send the report to the team", "candidate_reference": "Please send the report to the team."}
+{"id": "s0602-025", "language": "zh", "input": "嗯，我们下午三点开会", "candidate_reference": "我们下午三点开会。"}
+{"id": "s0602-026", "language": "en", "input": "um, the meeting starts at three", "candidate_reference": "The meeting starts at three."}
+{"id": "s0602-027", "language": "zh", "input": "嗯，明天上午确认交付时间", "candidate_reference": "明天上午确认交付时间。"}
+{"id": "s0602-028", "language": "en", "input": "um, we can confirm the delivery tomorrow", "candidate_reference": "We can confirm the delivery tomorrow."}
+{"id": "s0602-029", "language": "zh", "input": "嗯，请先保存当前文件", "candidate_reference": "请先保存当前文件。"}
+{"id": "s0602-030", "language": "en", "input": "um, save the current file before closing it", "candidate_reference": "Save the current file before closing it."}
+{"id": "s0602-031", "language": "zh", "input": "嗯，测试通过之后再发送通知", "candidate_reference": "测试通过之后再发送通知。"}
+{"id": "s0602-032", "language": "en", "input": "um, send the notification after the test passes", "candidate_reference": "Send the notification after the test passes."}
+{"id": "s0602-033", "language": "zh", "input": "嗯，下周一需要提交申请", "candidate_reference": "下周一需要提交申请。"}
+{"id": "s0602-034", "language": "en", "input": "um, the application is due next Monday", "candidate_reference": "The application is due next Monday."}
+{"id": "s0602-035", "language": "zh", "input": "嗯，请检查这份清单有没有遗漏", "candidate_reference": "请检查这份清单有没有遗漏。"}
+{"id": "s0602-036", "language": "en", "input": "um, check if anything is missing from the list", "candidate_reference": "Check if anything is missing from the list."}
+{"id": "s0602-037", "language": "zh", "input": "嗯，第二批样品已经送到仓库", "candidate_reference": "第二批样品已经送到仓库。"}
+{"id": "s0602-038", "language": "en", "input": "um, the second batch has arrived at the warehouse", "candidate_reference": "The second batch has arrived at the warehouse."}
+{"id": "s0602-039", "language": "zh", "input": "嗯，记得把会议记录备份一份", "candidate_reference": "记得把会议记录备份一份。"}
+{"id": "s0602-040", "language": "en", "input": "um, remember to back up the meeting notes", "candidate_reference": "Remember to back up the meeting notes."}
+{"id": "s0602-041", "language": "zh", "input": "我再说一遍，今天天气很好", "candidate_reference": "我再说一遍。今天天气很好。"}
+{"id": "s0602-042", "language": "en", "input": "let me repeat, the weather is nice today", "candidate_reference": "Let me repeat. The weather is nice today."}
+{"id": "s0602-043", "language": "zh", "input": "我再说一遍，请把报告发给项目组", "candidate_reference": "我再说一遍。请把报告发给项目组。"}
+{"id": "s0602-044", "language": "en", "input": "let me repeat, please send the report to the team", "candidate_reference": "Let me repeat. Please send the report to the team."}
+{"id": "s0602-045", "language": "zh", "input": "我再说一遍，我们下午三点开会", "candidate_reference": "我再说一遍。我们下午三点开会。"}
+{"id": "s0602-046", "language": "en", "input": "let me repeat, the meeting starts at three", "candidate_reference": "Let me repeat. The meeting starts at three."}
+{"id": "s0602-047", "language": "zh", "input": "我再说一遍，明天上午确认交付时间", "candidate_reference": "我再说一遍。明天上午确认交付时间。"}
+{"id": "s0602-048", "language": "en", "input": "let me repeat, we can confirm the delivery tomorrow", "candidate_reference": "Let me repeat. We can confirm the delivery tomorrow."}
+{"id": "s0602-049", "language": "zh", "input": "我再说一遍，请先保存当前文件", "candidate_reference": "我再说一遍。请先保存当前文件。"}
+{"id": "s0602-050", "language": "en", "input": "let me repeat, save the current file before closing it", "candidate_reference": "Let me repeat. Save the current file before closing it."}
+{"id": "s0602-051", "language": "zh", "input": "我再说一遍，测试通过之后再发送通知", "candidate_reference": "我再说一遍。测试通过之后再发送通知。"}
+{"id": "s0602-052", "language": "en", "input": "let me repeat, send the notification after the test passes", "candidate_reference": "Let me repeat. Send the notification after the test passes."}
+{"id": "s0602-053", "language": "zh", "input": "我再说一遍，下周一需要提交申请", "candidate_reference": "我再说一遍。下周一需要提交申请。"}
+{"id": "s0602-054", "language": "en", "input": "let me repeat, the application is due next Monday", "candidate_reference": "Let me repeat. The application is due next Monday."}
+{"id": "s0602-055", "language": "zh", "input": "我再说一遍，请检查这份清单有没有遗漏", "candidate_reference": "我再说一遍。请检查这份清单有没有遗漏。"}
+{"id": "s0602-056", "language": "en", "input": "let me repeat, check if anything is missing from the list", "candidate_reference": "Let me repeat. Check if anything is missing from the list."}
+{"id": "s0602-057", "language": "zh", "input": "我再说一遍，第二批样品已经送到仓库", "candidate_reference": "我再说一遍。第二批样品已经送到仓库。"}
+{"id": "s0602-058", "language": "en", "input": "let me repeat, the second batch has arrived at the warehouse", "candidate_reference": "Let me repeat. The second batch has arrived at the warehouse."}
+{"id": "s0602-059", "language": "zh", "input": "我再说一遍，记得把会议记录备份一份", "candidate_reference": "我再说一遍。记得把会议记录备份一份。"}
+{"id": "s0602-060", "language": "en", "input": "let me repeat, remember to back up the meeting notes", "candidate_reference": "Let me repeat. Remember to back up the meeting notes."}
+{"id": "s0602-061", "language": "zh", "input": "请注意，今天天气很好", "candidate_reference": "请注意。今天天气很好。"}
+{"id": "s0602-062", "language": "en", "input": "a quick reminder, the weather is nice today", "candidate_reference": "A quick reminder. The weather is nice today."}
+{"id": "s0602-063", "language": "zh", "input": "请注意，请把报告发给项目组", "candidate_reference": "请注意。请把报告发给项目组。"}
+{"id": "s0602-064", "language": "en", "input": "a quick reminder, please send the report to the team", "candidate_reference": "A quick reminder. Please send the report to the team."}
+{"id": "s0602-065", "language": "zh", "input": "请注意，我们下午三点开会", "candidate_reference": "请注意。我们下午三点开会。"}
+{"id": "s0602-066", "language": "en", "input": "a quick reminder, the meeting starts at three", "candidate_reference": "A quick reminder. The meeting starts at three."}
+{"id": "s0602-067", "language": "zh", "input": "请注意，明天上午确认交付时间", "candidate_reference": "请注意。明天上午确认交付时间。"}
+{"id": "s0602-068", "language": "en", "input": "a quick reminder, we can confirm the delivery tomorrow", "candidate_reference": "A quick reminder. We can confirm the delivery tomorrow."}
+{"id": "s0602-069", "language": "zh", "input": "请注意，请先保存当前文件", "candidate_reference": "请注意。请先保存当前文件。"}
+{"id": "s0602-070", "language": "en", "input": "a quick reminder, save the current file before closing it", "candidate_reference": "A quick reminder. Save the current file before closing it."}
+{"id": "s0602-071", "language": "zh", "input": "请注意，测试通过之后再发送通知", "candidate_reference": "请注意。测试通过之后再发送通知。"}
+{"id": "s0602-072", "language": "en", "input": "a quick reminder, send the notification after the test passes", "candidate_reference": "A quick reminder. Send the notification after the test passes."}
+{"id": "s0602-073", "language": "zh", "input": "请注意，下周一需要提交申请", "candidate_reference": "请注意。下周一需要提交申请。"}
+{"id": "s0602-074", "language": "en", "input": "a quick reminder, the application is due next Monday", "candidate_reference": "A quick reminder. The application is due next Monday."}
+{"id": "s0602-075", "language": "zh", "input": "请注意，请检查这份清单有没有遗漏", "candidate_reference": "请注意。请检查这份清单有没有遗漏。"}
+{"id": "s0602-076", "language": "en", "input": "a quick reminder, check if anything is missing from the list", "candidate_reference": "A quick reminder. Check if anything is missing from the list."}
+{"id": "s0602-077", "language": "zh", "input": "请注意，第二批样品已经送到仓库", "candidate_reference": "请注意。第二批样品已经送到仓库。"}
+{"id": "s0602-078", "language": "en", "input": "a quick reminder, the second batch has arrived at the warehouse", "candidate_reference": "A quick reminder. The second batch has arrived at the warehouse."}
+{"id": "s0602-079", "language": "zh", "input": "请注意，记得把会议记录备份一份", "candidate_reference": "请注意。记得把会议记录备份一份。"}
+{"id": "s0602-080", "language": "en", "input": "a quick reminder, remember to back up the meeting notes", "candidate_reference": "A quick reminder. Remember to back up the meeting notes."}
+{"id": "s0602-081", "language": "zh", "input": "补充一点，今天天气很好", "candidate_reference": "补充一点。今天天气很好。"}
+{"id": "s0602-082", "language": "en", "input": "one more thing, the weather is nice today", "candidate_reference": "One more thing. The weather is nice today."}
+{"id": "s0602-083", "language": "zh", "input": "补充一点，请把报告发给项目组", "candidate_reference": "补充一点。请把报告发给项目组。"}
+{"id": "s0602-084", "language": "en", "input": "one more thing, please send the report to the team", "candidate_reference": "One more thing. Please send the report to the team."}
+{"id": "s0602-085", "language": "zh", "input": "补充一点，我们下午三点开会", "candidate_reference": "补充一点。我们下午三点开会。"}
+{"id": "s0602-086", "language": "en", "input": "one more thing, the meeting starts at three", "candidate_reference": "One more thing. The meeting starts at three."}
+{"id": "s0602-087", "language": "zh", "input": "补充一点，明天上午确认交付时间", "candidate_reference": "补充一点。明天上午确认交付时间。"}
+{"id": "s0602-088", "language": "en", "input": "one more thing, we can confirm the delivery tomorrow", "candidate_reference": "One more thing. We can confirm the delivery tomorrow."}
+{"id": "s0602-089", "language": "zh", "input": "补充一点，请先保存当前文件", "candidate_reference": "补充一点。请先保存当前文件。"}
+{"id": "s0602-090", "language": "en", "input": "one more thing, save the current file before closing it", "candidate_reference": "One more thing. Save the current file before closing it."}
+{"id": "s0602-091", "language": "zh", "input": "补充一点，测试通过之后再发送通知", "candidate_reference": "补充一点。测试通过之后再发送通知。"}
+{"id": "s0602-092", "language": "en", "input": "one more thing, send the notification after the test passes", "candidate_reference": "One more thing. Send the notification after the test passes."}
+{"id": "s0602-093", "language": "zh", "input": "补充一点，下周一需要提交申请", "candidate_reference": "补充一点。下周一需要提交申请。"}
+{"id": "s0602-094", "language": "en", "input": "one more thing, the application is due next Monday", "candidate_reference": "One more thing. The application is due next Monday."}
+{"id": "s0602-095", "language": "zh", "input": "补充一点，请检查这份清单有没有遗漏", "candidate_reference": "补充一点。请检查这份清单有没有遗漏。"}
+{"id": "s0602-096", "language": "en", "input": "one more thing, check if anything is missing from the list", "candidate_reference": "One more thing. Check if anything is missing from the list."}
+{"id": "s0602-097", "language": "zh", "input": "补充一点，第二批样品已经送到仓库", "candidate_reference": "补充一点。第二批样品已经送到仓库。"}
+{"id": "s0602-098", "language": "en", "input": "one more thing, the second batch has arrived at the warehouse", "candidate_reference": "One more thing. The second batch has arrived at the warehouse."}
+{"id": "s0602-099", "language": "zh", "input": "补充一点，记得把会议记录备份一份", "candidate_reference": "补充一点。记得把会议记录备份一份。"}
+{"id": "s0602-100", "language": "en", "input": "one more thing, remember to back up the meeting notes", "candidate_reference": "One more thing. Remember to back up the meeting notes."}

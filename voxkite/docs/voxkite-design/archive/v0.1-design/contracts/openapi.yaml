@@ -1,0 +1,247 @@
+openapi: 3.0.3
+info:
+  title: Voxkite API
+  version: 0.1.0-design
+  description: Draft. P3 REST subset; WebSocket contract is specified in wire.md and docs/API.md. P4/P5 endpoints are not implemented in P3.
+servers:
+  - url: http://127.0.0.1:18080
+security:
+  - bearer: []
+paths:
+  /healthz:
+    get:
+      security: []
+      responses:
+        '200': {description: Process alive}
+  /readyz:
+    get:
+      security: []
+      responses:
+        '200': {description: Ready for admission}
+        '503': {description: Unavailable}
+  /v1/audio/transcriptions:
+    post:
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [file, model]
+              properties:
+                file: {type: string, format: binary, description: RIFF WAV PCM16 only in v1}
+                model: {type: string, example: sensevoice-int8}
+                language: {type: string, default: auto}
+                response_format: {type: string, enum: [json, text, voxkite_verbose], default: json}
+                mode: {type: string, enum: [raw, fast, smart, rewrite], default: fast, description: smart/rewrite require P4 and explicit enablement}
+      responses:
+        '200':
+          description: Selected transcript; verbose includes immutable raw
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - {$ref: '#/components/schemas/Text'}
+                  - {$ref: '#/components/schemas/Transcript'}
+            text/plain:
+              schema: {type: string}
+        '400': {$ref: '#/components/responses/Error'}
+        '413': {$ref: '#/components/responses/Error'}
+        '429': {$ref: '#/components/responses/Error'}
+        default: {$ref: '#/components/responses/Error'}
+  /v1/realtime/tickets:
+    post:
+      responses:
+        '201':
+          description: One-time browser ticket, expires after 30 seconds
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [ticket, expires_in]
+                properties:
+                  ticket: {type: string}
+                  expires_in: {type: integer, example: 30}
+        default: {$ref: '#/components/responses/Error'}
+  /v1/realtime:
+    get:
+      description: WS upgrade; bearer header or browser ticket in negotiated subprotocol. See wire.md.
+      responses:
+        '101': {description: Switching protocols}
+        default: {$ref: '#/components/responses/Error'}
+  /v1/models:
+    get:
+      responses:
+        '200': {description: Model catalog and capability view}
+        default: {$ref: '#/components/responses/Error'}
+  /v1/models/{id}/status:
+    parameters:
+      - {$ref: '#/components/parameters/ModelID'}
+    get:
+      description: Admin scope
+      responses:
+        '200': {description: Model residency and cache status}
+        default: {$ref: '#/components/responses/Error'}
+  /v1/models/{id}/download:
+    parameters:
+      - {$ref: '#/components/parameters/ModelID'}
+    post:
+      description: Admin scope; trusted catalog only
+      responses:
+        '202': {$ref: '#/components/responses/Operation'}
+        default: {$ref: '#/components/responses/Error'}
+  /v1/models/{id}/load:
+    parameters:
+      - {$ref: '#/components/parameters/ModelID'}
+    post:
+      description: Admin scope
+      responses:
+        '202': {$ref: '#/components/responses/Operation'}
+        default: {$ref: '#/components/responses/Error'}
+  /v1/models/{id}/unload:
+    parameters:
+      - {$ref: '#/components/parameters/ModelID'}
+    post:
+      description: Admin scope; active lease returns conflict
+      responses:
+        '202': {$ref: '#/components/responses/Operation'}
+        default: {$ref: '#/components/responses/Error'}
+  /v1/operations/{id}:
+    get:
+      description: Admin scope
+      parameters:
+        - {name: id, in: path, required: true, schema: {type: string}}
+      responses:
+        '200': {description: Operation status pending/running/completed/failed/canceled}
+        default: {$ref: '#/components/responses/Error'}
+  /v1/text/normalize:
+    post:
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [text]
+              properties:
+                text: {type: string}
+                vocabulary_id: {type: string}
+      responses:
+        '200': {description: Original and normalized text with optional rule diff}
+        default: {$ref: '#/components/responses/Error'}
+  /v1/text/rewrite:
+    post:
+      description: P4 only; explicitly enabled provider
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [text, mode]
+              properties:
+                text: {type: string}
+                mode: {type: string, enum: [smart, rewrite]}
+                style: {type: string}
+      responses:
+        '200': {description: Raw, cleaned text and warnings}
+        default: {$ref: '#/components/responses/Error'}
+  /v1/audio/speech:
+    post:
+      description: P5 only; WAV output
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [input, model, voice]
+              properties:
+                input: {type: string}
+                model: {type: string}
+                voice: {type: string}
+                speed: {type: number, default: 1}
+                response_format: {type: string, enum: [wav], default: wav}
+      responses:
+        '200':
+          description: Synthesized audio
+          content:
+            audio/wav:
+              schema: {type: string, format: binary}
+        default: {$ref: '#/components/responses/Error'}
+  /v1/system/resources:
+    get:
+      description: Admin scope
+      responses:
+        '200': {description: Current resource budgets and metrics}
+        default: {$ref: '#/components/responses/Error'}
+  /metrics:
+    get:
+      description: Admin scope
+      responses:
+        '200': {description: Prometheus exposition}
+        default: {$ref: '#/components/responses/Error'}
+components:
+  securitySchemes:
+    bearer: {type: http, scheme: bearer}
+  parameters:
+    ModelID: {name: id, in: path, required: true, schema: {type: string}}
+  responses:
+    Error:
+      description: Typed error
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/ErrorEnvelope'}
+    Operation:
+      description: Accepted asynchronous operation
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [operation_id]
+            properties:
+              operation_id: {type: string}
+  schemas:
+    Text:
+      type: object
+      required: [text]
+      additionalProperties: false
+      properties:
+        text: {type: string}
+    Segment:
+      type: object
+      required: [segment_id, revision, start_sample, end_sample, text]
+      properties:
+        segment_id: {type: integer, format: int64}
+        revision: {type: integer, minimum: 1}
+        start_sample: {type: integer, format: int64, minimum: 0}
+        end_sample: {type: integer, format: int64, minimum: 0}
+        text: {type: string}
+        language: {type: string}
+    Transcript:
+      type: object
+      required: [raw_text, selected_text, mode, segments, warnings]
+      properties:
+        raw_text: {type: string}
+        selected_text: {type: string}
+        normalized_text: {type: string}
+        rewritten_text: {type: string}
+        mode: {type: string, enum: [raw, fast, smart, rewrite]}
+        segments:
+          type: array
+          items: {$ref: '#/components/schemas/Segment'}
+        warnings:
+          type: array
+          items: {type: string}
+    ErrorEnvelope:
+      type: object
+      required: [error]
+      properties:
+        error:
+          type: object
+          required: [code, message, retryable, request_id]
+          properties:
+            code: {type: string}
+            message: {type: string}
+            retryable: {type: boolean}
+            request_id: {type: string}

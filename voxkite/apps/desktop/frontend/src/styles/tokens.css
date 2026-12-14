@@ -1,0 +1,29 @@
+:root {
+  --bg: #F7F8FA;
+  --side: #EFF2F5;
+  --paper: #FFFFFF;
+  --line: #E0E5EA;
+  --ink: #17252E;
+  --muted: #677582;
+  --accent: #2458D6;
+  --accent-light: #EDF2FF;
+  --green: #137C54;
+  --green-light: #ECFDF5;
+  --warn: #A45B10;
+  --warn-light: #FEF3C7;
+  --danger: #B54242;
+  --danger-light: #FEF2F2;
+  --radius-card: 12px;
+  --radius-control: 7px;
+  --sidebar-width: 218px;
+  /* 三档字号按正文根字号比例缩放：大字号时辅助/标题与正文同步放大，避免固定像素失衡 */
+  --text-body: var(--text-sm);
+  --text-aux: var(--text-xs);
+  --text-title: var(--text-base);
+}
+
+@media (max-width: 1100px) {
+  :root {
+    --sidebar-width: 188px;
+  }
+}

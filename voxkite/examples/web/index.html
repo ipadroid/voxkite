@@ -1,0 +1,230 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Voxkite 本地功能测试</title>
+  <link rel="stylesheet" href="./demo.css">
+  <script type="module" src="./demo.mjs"></script>
+</head>
+<body>
+  <main>
+    <header>
+      <h1>Voxkite 本地功能测试</h1>
+      <p>本页只连接同一服务（同源）的本地接口。令牌只留在页面内存中，不写入本地存储、不出现在地址里；刷新页面后需重新填写。所有结果都来自你本机启动的服务，mock 结果是合成文本，不是识别。</p>
+    </header>
+
+    <section aria-labelledby="connection-title">
+      <h2 id="connection-title">1. 连接与令牌</h2>
+      <p id="connectionStatus" role="status" aria-live="polite">尚未检查连接。</p>
+      <div class="field">
+        <label for="token">Inference 令牌（凭据文件里 inference 的值）</label>
+        <input id="token" type="password" autocomplete="off" placeholder="粘贴 inference 令牌；填入后会从输入框清除并只留在内存">
+      </div>
+      <p id="tokenStatus" role="status" aria-live="polite">令牌通过本机服务的 HTTP 请求发送，请不要把凭据文件或令牌发给他人。</p>
+      <div class="actions">
+        <button id="checkConnection" type="button">检查连接</button>
+        <button id="refreshModels" type="button">刷新模型列表</button>
+        <button id="clearToken" type="button">清除令牌</button>
+      </div>
+      <p id="modelsStatus" role="status" aria-live="polite">模型下拉在填写令牌后点“刷新模型列表”加载：只列本机已安装并可用的模型，不会下载。</p>
+      <p class="hint">找不到令牌？看启动服务时 <code>--token-file</code> 指向的 <code>credentials.json</code>，取 <code>inference</code> 字段；文件不存在时服务首次启动会自动创建它。浏览器打不开连接时，先看本页顶部状态，再用命令行 <code>curl http://127.0.0.1:18080/healthz</code> 确认服务存活。</p>
+    </section>
+
+    <section aria-labelledby="mic-title">
+      <h2 id="mic-title">2. 麦克风转写（实时）</h2>
+      <form id="form">
+        <div class="field">
+          <label for="model">ASR 模型</label>
+          <select id="model"><option value="" disabled selected>填写令牌后刷新模型列表</option></select>
+        </div>
+        <p class="hint">下拉只列已安装模型（mock 模式是 <code>mock-asr</code>，合成文本不是识别）。开始录音使用此处所选模型，新会话即切换。页面会请求麦克风权限，说完点“结束”。</p>
+        <div class="actions">
+          <button id="start" type="button">开始</button>
+          <button id="finish" type="button" disabled>结束</button>
+          <button id="cancel" type="button" disabled>取消</button>
+        </div>
+      </form>
+      <p id="status" role="status" aria-live="polite">就绪。</p>
+      <div id="liveTranscript" class="result" hidden></div>
+      <h3>原文（raw）</h3>
+      <div id="output" class="result"></div>
+    </section>
+
+    <section aria-labelledby="wav-title">
+      <h2 id="wav-title">3. WAV 文件转写</h2>
+      <div class="field">
+        <label for="wavFile">选择 WAV 文件（RIFF、PCM16；也可以是已有模型目录 test_wavs 里的样本）</label>
+        <input id="wavFile" type="file" accept=".wav,audio/wav">
+      </div>
+      <p id="wavFileName" role="status" aria-live="polite">尚未选择文件。</p>
+      <div class="grid">
+        <div class="field">
+          <label for="wavModel">ASR 模型</label>
+          <select id="wavModel"><option value="" disabled selected>填写令牌后刷新模型列表</option></select>
+        </div>
+        <div class="field">
+          <label for="wavLanguage">语言</label>
+          <select id="wavLanguage">
+            <option value="auto" selected>auto（自动）</option>
+            <option value="zh">zh</option>
+            <option value="en">en</option>
+            <option value="ja">ja</option>
+            <option value="ko">ko</option>
+            <option value="yue">yue</option>
+          </select>
+        </div>
+        <div class="field">
+          <label for="wavMode">文本模式</label>
+          <select id="wavMode">
+            <option value="raw" selected>raw（原文）</option>
+            <option value="fast">fast（规范化）</option>
+            <option value="smart">smart</option>
+            <option value="rewrite">rewrite（需改写可用）</option>
+          </select>
+        </div>
+        <div class="field">
+          <label for="wavPurpose">用途</label>
+          <select id="wavPurpose">
+            <option value="general" selected>general</option>
+            <option value="assessment">assessment（强制 raw）</option>
+          </select>
+        </div>
+      </div>
+      <div class="actions">
+        <button id="wavTranscribe" type="button">转写 WAV</button>
+      </div>
+      <p id="wavStatus" role="status" aria-live="polite"></p>
+      <h3>原文（raw_text）</h3>
+      <div id="wavRaw" class="result"></div>
+      <h3>选中文本（selected_text）</h3>
+      <div id="wavSelected" class="result"></div>
+      <h3>warnings</h3>
+      <div id="wavWarnings" class="result">无</div>
+    </section>
+
+    <section aria-labelledby="tts-title">
+      <h2 id="tts-title">4. 语音合成（TTS）</h2>
+      <p class="hint">需要服务配置开启 <code>tts.enabled</code> 并已安装 Kokoro 模型；未启用时这里会显示后端错误和开启方法。</p>
+      <div class="field">
+        <label for="ttsText">要合成的文本</label>
+        <textarea id="ttsText" rows="3">你好，这是本地合成测试。</textarea>
+      </div>
+      <div class="grid">
+        <div class="field">
+          <label for="ttsModel">TTS 模型</label>
+          <select id="ttsModel"><option value="" disabled selected>填写令牌后刷新模型列表</option></select>
+        </div>
+        <div class="field">
+          <label for="ttsVoice">voice（声线）</label>
+          <select id="ttsVoice"><option value="" disabled selected>选择 TTS 模型后加载</option></select>
+        </div>
+        <div class="field">
+          <label for="ttsSpeed">语速 speed（可空，建议 0.5–2）</label>
+          <input id="ttsSpeed" type="number" min="0" step="0.1" placeholder="默认 1">
+        </div>
+      </div>
+      <div class="actions">
+        <button id="ttsSubmit" type="button">合成并播放</button>
+      </div>
+      <p id="ttsStatus" role="status" aria-live="polite"></p>
+      <audio id="ttsAudio" controls hidden></audio>
+    </section>
+
+    <section aria-labelledby="rewrite-title">
+      <h2 id="rewrite-title">5. 文本改写（Rewrite）</h2>
+      <p class="hint">独立改写接口；需要服务配置开启 <code>text.cleanup.enabled</code> 并已安装 LLM 模型。后端改写失败时会回退到原文并在下方 warnings 里说明。</p>
+      <div class="field">
+        <label for="rewriteTextInput">原文</label>
+        <textarea id="rewriteTextInput" rows="3">今天 天气 很 好</textarea>
+      </div>
+      <div class="grid">
+        <div class="field">
+          <label for="rewriteMode">模式</label>
+          <select id="rewriteMode">
+            <option value="smart" selected>smart</option>
+            <option value="rewrite">rewrite</option>
+          </select>
+        </div>
+        <div class="field">
+          <label for="rewriteStyle">风格（仅 rewrite 模式有意义）</label>
+          <select id="rewriteStyle">
+            <option value="" selected>不指定</option>
+            <option value="concise">concise（简洁）</option>
+            <option value="formal">formal（正式）</option>
+            <option value="casual">casual（口语）</option>
+          </select>
+        </div>
+      </div>
+      <div class="actions">
+        <button id="rewriteSubmit" type="button">改写</button>
+      </div>
+      <p id="rewriteStatus" role="status" aria-live="polite"></p>
+      <h3>原文（raw_text）</h3>
+      <div id="rewriteRaw" class="result"></div>
+      <h3>规范化（normalized_text）</h3>
+      <div id="rewriteNormalized" class="result"></div>
+      <h3>结果（selected_text）</h3>
+      <div id="rewriteSelected" class="result"></div>
+      <h3>warnings（含回退原因）</h3>
+      <div id="rewriteWarnings" class="result">无</div>
+    </section>
+
+    <section aria-labelledby="embedding-title">
+      <h2 id="embedding-title">6. 文本向量（Embedding）</h2>
+      <p class="hint">需要服务配置开启 <code>embedding.enabled</code> 并已安装 embedding 模型；一行一条输入。完整向量只在当前页面展开显示，不会保存。</p>
+      <div class="grid">
+        <div class="field">
+          <label for="embeddingModel">Embedding 模型</label>
+          <select id="embeddingModel"><option value="" disabled selected>填写令牌后刷新模型列表</option></select>
+        </div>
+        <div class="field">
+          <label for="embeddingProfile">配置（profile）</label>
+          <select id="embeddingProfile">
+            <option value="raw-v1" selected>raw-v1</option>
+            <option value="retrieval-query-v1">retrieval-query-v1</option>
+            <option value="retrieval-document-v1">retrieval-document-v1</option>
+          </select>
+        </div>
+        <div class="field">
+          <label for="embeddingDimensions">维度（可空 = 原生维度）</label>
+          <input id="embeddingDimensions" type="number" min="0" step="1" placeholder="默认原生维度">
+        </div>
+      </div>
+      <div class="field">
+        <label for="embeddingInput">输入文本（一行一条）</label>
+        <textarea id="embeddingInput" rows="3">你好，世界。
+A small synthetic sentence.</textarea>
+      </div>
+      <div class="actions">
+        <button id="embeddingSubmit" type="button">编码</button>
+      </div>
+      <p id="embeddingStatus" role="status" aria-live="polite"></p>
+      <h3>摘要（维度 / 向量空间 / 小样）</h3>
+      <div id="embeddingSummary" class="result"></div>
+      <details>
+        <summary>查看完整响应（JSON）</summary>
+        <pre id="embeddingFull" class="result"></pre>
+      </details>
+    </section>
+    <section aria-labelledby="llm-title">
+      <h2 id="llm-title">7. 文本生成（LLM）</h2>
+      <p class="hint">直接调用所选的本机生成模型回答任意问题，不走改写管线，也不是云端接口。一次只运行一个模型，切换会自动关闭上一个生成服务；回答下方标明实际模型与耗时。</p>
+      <div class="field">
+        <label for="llmModel">生成 LLM 模型</label>
+        <select id="llmModel"><option value="" disabled selected>填写令牌后刷新模型列表</option></select>
+      </div>
+      <div class="field">
+        <label for="llmPrompt">问题（prompt）</label>
+        <textarea id="llmPrompt" rows="3">请用一句话介绍自己是哪个模型。</textarea>
+      </div>
+      <div class="actions">
+        <button id="llmSubmit" type="button">生成</button>
+      </div>
+      <p id="llmStatus" role="status" aria-live="polite">填写令牌并刷新模型列表后选择模型。</p>
+      <h3>回答</h3>
+      <div id="llmOutput" class="result"></div>
+    </section>
+  </main>
+</body>
+</html>

@@ -1,0 +1,57 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512" fill="none">
+  <defs>
+    <!-- Unified Kite-Family Squircle Background -->
+    <linearGradient id="vk-bg" x1="464" y1="48" x2="48" y2="464" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#06E2D8" />
+      <stop offset="48%" stop-color="#2563FF" />
+      <stop offset="100%" stop-color="#6D28D9" />
+    </linearGradient>
+
+    <!-- Tactile Origami Paper Facet Gradients -->
+    <linearGradient id="paper-tl" x1="200" y1="72" x2="310" y2="215" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFFFFF" />
+      <stop offset="100%" stop-color="#E2E8F0" />
+    </linearGradient>
+    <linearGradient id="paper-tr" x1="428" y1="62" x2="295" y2="215" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFFFFF" />
+      <stop offset="100%" stop-color="#F1F5F9" />
+    </linearGradient>
+    <linearGradient id="paper-bl" x1="64" y1="452" x2="295" y2="215" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#F8FAFC" />
+      <stop offset="100%" stop-color="#E2E8F0" />
+    </linearGradient>
+    <linearGradient id="paper-br" x1="428" y1="278" x2="64" y2="452" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#E2E8F0" />
+      <stop offset="100%" stop-color="#CBD5E1" />
+    </linearGradient>
+
+    <mask id="vk-pure-kite-mask">
+      <rect x="0" y="0" width="512" height="512" fill="#FFFFFF" />
+      <g transform="translate(295, 205) rotate(43)">
+        <line x1="0" y1="-215" x2="0" y2="355" stroke="#000000" stroke-width="6.5" />
+        <line x1="-185" y1="0" x2="-80" y2="0" stroke="#000000" stroke-width="10" stroke-linecap="round" />
+        <line x1="80" y1="0" x2="185" y2="0" stroke="#000000" stroke-width="10" stroke-linecap="round" />
+        <rect x="-64" y="-42" width="18" height="60" rx="9" fill="#000000" />
+        <rect x="-36" y="-74" width="18" height="146" rx="9" fill="#000000" />
+        <rect x="-9" y="-122" width="18" height="260" rx="9" fill="#000000" />
+        <rect x="19" y="-80" width="18" height="142" rx="9" fill="#000000" />
+        <rect x="47" y="-32" width="18" height="58" rx="9" fill="#000000" />
+      </g>
+    </mask>
+
+    <filter id="vk-origami-shadow" x="-15%" y="-15%" width="135%" height="135%">
+      <feDropShadow dx="-4" dy="10" stdDeviation="12" flood-color="#0B1B4D" flood-opacity="0.32" />
+    </filter>
+  </defs>
+
+  <!-- Apple macOS Squircle Background -->
+  <rect x="24" y="24" width="464" height="464" rx="108" fill="url(#vk-bg)" />
+
+  <!-- Pure Sharp Diagonal Kite with Extended Tail & Soundwave Cross -->
+  <g filter="url(#vk-origami-shadow)" mask="url(#vk-pure-kite-mask)">
+    <polygon points="200,72 428,62 295,205" fill="url(#paper-tl)" />
+    <polygon points="428,62 428,278 295,205" fill="url(#paper-tr)" />
+    <polygon points="200,72 295,205 64,452" fill="url(#paper-bl)" />
+    <polygon points="295,205 428,278 64,452" fill="url(#paper-br)" />
+  </g>
+</svg>

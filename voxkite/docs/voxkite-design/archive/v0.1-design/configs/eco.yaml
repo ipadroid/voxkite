@@ -1,0 +1,64 @@
+# 拟定配置；G02/G07 实现 schema/validation。所有数值待基准校准。
+runtime:
+  mode: worker
+  worker_path: ./voxkite-worker # 解析为绝对受信路径后使用
+  handshake_timeout: 10s
+  heartbeat_interval: 5s
+  heartbeat_misses: 3
+  cancel_grace: 2s
+  shutdown_grace: 5s
+asr:
+  provider: sherpa
+  model: sensevoice-int8
+  device: cpu
+  threads: 1
+  language: auto
+  itn: true
+vad:
+  provider: silero
+  threads: 1
+  enter_threshold: 0.5
+  exit_threshold: 0.35
+  min_speech: 250ms
+  silence_end: 600ms
+  pre_roll: 400ms
+  max_segment: 30s
+  preview: false
+resources:
+  profile: eco
+  heavy_slots: 1
+  max_sessions: 4
+  max_pending_segments: 8
+  max_session_audio: 60s
+  max_audio_buffer_bytes: 16777216
+  max_session_duration: 10m
+  model_idle_timeout: 180s
+  decode_timeout: 15s
+  slow_consumer_timeout: 2s
+text:
+  mode: fast
+  vocabulary: []
+  cleanup:
+    enabled: false
+    provider: llamacpp
+    endpoint: http://127.0.0.1:8088
+    timeout: 3s
+    threads: 1
+    ctx_size: 1024
+    allow_cloud: false
+tts:
+  enabled: false
+  provider: sherpa
+  model: kokoro
+  threads: 1
+server:
+  host: 127.0.0.1
+  port: 18080
+  max_upload_bytes: 33554432
+  allowed_origins: []
+  auth: required
+  # token_file: generated owner-only path; never commit secret
+privacy:
+  persist_audio: false
+  persist_transcript: false
+  telemetry: false

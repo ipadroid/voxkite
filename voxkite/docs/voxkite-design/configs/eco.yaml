@@ -1,0 +1,102 @@
+# Voxkite 拟定配置（eco profile）；G02/G07 实现 schema/validation。
+# 所有数值均为待验证初值，由 G00B 基准校准，不得视为实测最优值。
+runtime:
+  mode: worker                    # embedded | worker | remote
+  worker_path: ./voxkite-worker   # 解析为绝对受信路径后使用
+  transport: uds                  # uds | namedpipe | stdio（stdio 仅开发/测试）
+  transport_path: ""              # 空 = 自动选择用户级运行目录（目录 0700，socket 0600）
+  handshake_timeout: 10s
+  heartbeat_interval: 5s
+  heartbeat_misses: 3
+  cancel_grace: 2s
+  shutdown_grace: 5s
+asr:
+  provider: sherpa
+  model: sensevoice-int8
+  device: cpu
+  threads: 1
+  language: auto
+  itn: true
+vad:
+  provider: silero
+  threads: 1
+  segmentation: auto              # auto | native | custom；auto 按 VADCapabilities 解析，session 内不可切换
+  enter_threshold: 0.5            # 仅 custom 分段且 provider 支持相应能力时有效
+  exit_threshold: 0.35
+  min_speech: 250ms
+  silence_end: 600ms
+  pre_roll: 400ms
+  max_segment: 30s
+  preview: false
+resources:
+  profile: eco
+  heavy_slots: 1                  # v1 固定为 1；>1 需单独验证与 ADR
+  max_sessions: 4
+  max_pending_segments: 8
+  max_session_pending_segments: 2
+  max_session_audio_bytes: 4800000  # 每会话上限：ring 1.92MB + 入口副本 0.96MB + 2 个 pending 段 1.92MB
+  audio_budget_bytes: 33554432    # 全局音频预算 32MiB：ring + pending + in-flight + 必要副本
+  max_session_buffer: 30s         # 单会话 ring 上限 = max_segment（含 pre-roll）；16k float32 约 1.92MB
+  max_session_duration: 10m
+  session_idle_timeout: 30s
+  model_idle_timeout: 180s
+  slow_consumer_timeout: 2s
+  provider_copy_factor: 1.0       # native 内部副本系数（× in-flight 解码输入），G00B 实测后校准
+timeouts:
+  # 动态超时：deadline = base + per_* × 音频秒数，上限 max。定义与理由见 docs/SCHEDULER.md。
+  queue_wait: {base: 5s, per_ahead_audio_second: 1s, max: 300s}
+  model_load: {base: 10s, max: 60s}
+  warmup: 10s
+  decode: {base: 2s, per_audio_second: 1.5s, max: 60s}
+  finish_drain: {base: 2s, per_audio_second: 1.5s, max: 15m}
+adaptive:
+  enabled: true
+  rtf_degraded: 0.8
+  rtf_overloaded: 1.0
+  rtf_recover: 0.7
+  pending_audio_degraded: 15s
+  pending_audio_overloaded: 30s
+  queue_age_degraded: 3s
+  queue_age_overloaded: 8s
+  buffer_util_degraded: 0.6
+  buffer_util_overloaded: 0.85
+  pending_audio_recover_normal: 5s      # DEGRADED → NORMAL 的恢复水位
+  pending_audio_recover_degraded: 10s   # OVERLOADED → DEGRADED 的恢复水位
+  queue_age_recover_normal: 1s
+  queue_age_recover_degraded: 2s
+  buffer_util_recover_normal: 0.4
+  buffer_util_recover_degraded: 0.5
+  recover_consecutive: 3
+  min_dwell: 5s
+text:
+  mode: fast                      # 仅 general 用途；assessment 用途强制 raw，不可配置
+  vocabulary: []
+  cleanup:
+    enabled: false
+    provider: llamacpp
+    endpoint: http://127.0.0.1:8088
+    timeout: 3s
+    threads: 1
+    ctx_size: 1024
+    allow_cloud: false
+tts:
+  enabled: false
+  provider: sherpa
+  model: kokoro
+  threads: 1
+server:
+  host: 127.0.0.1
+  port: 18080
+  allowed_hosts: ["127.0.0.1:18080", "localhost:18080", "[::1]:18080"]  # Host 校验，防 DNS rebinding
+  allowed_origins: []             # 空 = 拒绝所有浏览器来源（WS 与 CORS）；不支持通配符；Origin null 永不接受
+  max_upload_bytes: 33554432      # HTTP body 上限，与 max_audio_duration 相互独立
+  max_audio_duration: 10m         # 解码后音频时长上限
+  auth: required
+  # token_file: generated owner-only path; never commit secret
+models:
+  catalog: models/catalog.json
+  allow_unverified: false         # verification != verified 的条目默认拒绝自动下载与分发
+privacy:
+  persist_audio: false
+  persist_transcript: false
+  telemetry: false

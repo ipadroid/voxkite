@@ -1,0 +1,38 @@
+# HELP voxkite_escaped_total Voxkite metric voxkite_escaped_total.
+# TYPE voxkite_escaped_total counter
+voxkite_escaped_total{note="a\"b\\c\nd"} 1
+# HELP voxkite_inference_seconds Voxkite metric voxkite_inference_seconds.
+# TYPE voxkite_inference_seconds histogram
+voxkite_inference_seconds_bucket{model="tiny",le="0.005"} 0
+voxkite_inference_seconds_bucket{model="tiny",le="0.01"} 0
+voxkite_inference_seconds_bucket{model="tiny",le="0.025"} 0
+voxkite_inference_seconds_bucket{model="tiny",le="0.05"} 0
+voxkite_inference_seconds_bucket{model="tiny",le="0.1"} 0
+voxkite_inference_seconds_bucket{model="tiny",le="0.25"} 1
+voxkite_inference_seconds_bucket{model="tiny",le="0.5"} 1
+voxkite_inference_seconds_bucket{model="tiny",le="1"} 2
+voxkite_inference_seconds_bucket{model="tiny",le="2.5"} 2
+voxkite_inference_seconds_bucket{model="tiny",le="5"} 2
+voxkite_inference_seconds_bucket{model="tiny",le="10"} 2
+voxkite_inference_seconds_bucket{model="tiny",le="30"} 2
+voxkite_inference_seconds_bucket{model="tiny",le="60"} 2
+voxkite_inference_seconds_bucket{model="tiny",le="300"} 2
+voxkite_inference_seconds_bucket{model="tiny",le="+Inf"} 2
+voxkite_inference_seconds_sum{model="tiny"} 1
+voxkite_inference_seconds_count{model="tiny"} 2
+# HELP voxkite_metrics_forbidden_label_total Voxkite metric voxkite_metrics_forbidden_label_total.
+# TYPE voxkite_metrics_forbidden_label_total counter
+voxkite_metrics_forbidden_label_total 0
+# HELP voxkite_metrics_invalid_total Voxkite metric voxkite_metrics_invalid_total.
+# TYPE voxkite_metrics_invalid_total counter
+voxkite_metrics_invalid_total 0
+# HELP voxkite_metrics_series_overflow_total Voxkite metric voxkite_metrics_series_overflow_total.
+# TYPE voxkite_metrics_series_overflow_total counter
+voxkite_metrics_series_overflow_total 0
+# HELP voxkite_queue_depth Voxkite metric voxkite_queue_depth.
+# TYPE voxkite_queue_depth gauge
+voxkite_queue_depth 3
+# HELP voxkite_requests_total Voxkite metric voxkite_requests_total.
+# TYPE voxkite_requests_total counter
+voxkite_requests_total{code="200"} 1
+voxkite_requests_total{code="500"} 2

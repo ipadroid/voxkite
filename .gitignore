@@ -1,0 +1,39 @@
+# OS / editor
+.DS_Store
+*.swp
+
+# Original design archive: kept on disk, not in git
+*.zip
+
+# Frozen PRD baseline: kept on disk, not in git
+/prd/
+
+# Build output
+/voxkite/bin/
+/voxkite/dist/
+
+# Models, audio and other large or private data are never committed
+/voxkite/models/**
+!/voxkite/models/catalog.json
+/voxkite/experiments/**/models/
+/voxkite/experiments/**/*.onnx
+/voxkite/experiments/**/*.tar.bz2
+/voxkite/experiments/**/*.tar.gz
+/voxkite/benchmarks/results/
+*.wav
+*.pcm
+*.raw
+*.flac
+
+# Secrets
+.env
+.env.*
+*.pem
+*.key
+*.p12
+
+# Local worktrees
+/.worktrees/
+
+# Local recovery artifacts (git bundles), never pushed
+/cleanup-recovery/

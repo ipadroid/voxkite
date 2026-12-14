@@ -1,0 +1,31 @@
+name: ci
+
+on:
+  push:
+    tags: ['v*']
+
+jobs:
+  pure-go:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: voxkite
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: voxkite/go.mod
+      - name: gofmt
+        run: |
+          out="$(gofmt -l .)"
+          if [ -n "$out" ]; then echo "gofmt needed:"; echo "$out"; exit 1; fi
+      - name: vet
+        run: go vet ./...
+      - name: build
+        run: go build ./...
+      - name: test without cgo
+        env:
+          CGO_ENABLED: "0"
+        run: go test ./...
+      - name: test with race detector
+        run: go test -race ./...

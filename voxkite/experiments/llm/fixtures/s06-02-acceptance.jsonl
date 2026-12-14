@@ -1,0 +1,20 @@
+{"id": "s0602-001", "language": "zh", "input": "今天天气很好", "candidate_reference": "今天天气很好。"}
+{"id": "s0602-002", "language": "en", "input": "the weather is nice today", "candidate_reference": "The weather is nice today."}
+{"id": "s0602-003", "language": "zh", "input": "请把报告发给项目组", "candidate_reference": "请把报告发给项目组。"}
+{"id": "s0602-004", "language": "en", "input": "please send the report to the team", "candidate_reference": "Please send the report to the team."}
+{"id": "s0602-005", "language": "zh", "input": "我们下午三点开会", "candidate_reference": "我们下午三点开会。"}
+{"id": "s0602-006", "language": "en", "input": "the meeting starts at three", "candidate_reference": "The meeting starts at three."}
+{"id": "s0602-007", "language": "zh", "input": "明天上午确认交付时间", "candidate_reference": "明天上午确认交付时间。"}
+{"id": "s0602-008", "language": "en", "input": "we can confirm the delivery tomorrow", "candidate_reference": "We can confirm the delivery tomorrow."}
+{"id": "s0602-009", "language": "zh", "input": "请先保存当前文件", "candidate_reference": "请先保存当前文件。"}
+{"id": "s0602-010", "language": "en", "input": "save the current file before closing it", "candidate_reference": "Save the current file before closing it."}
+{"id": "s0602-011", "language": "zh", "input": "测试通过之后再发送通知", "candidate_reference": "测试通过之后再发送通知。"}
+{"id": "s0602-012", "language": "en", "input": "send the notification after the test passes", "candidate_reference": "Send the notification after the test passes."}
+{"id": "s0602-013", "language": "zh", "input": "下周一需要提交申请", "candidate_reference": "下周一需要提交申请。"}
+{"id": "s0602-014", "language": "en", "input": "the application is due next Monday", "candidate_reference": "The application is due next Monday."}
+{"id": "s0602-015", "language": "zh", "input": "请检查这份清单有没有遗漏", "candidate_reference": "请检查这份清单有没有遗漏。"}
+{"id": "s0602-016", "language": "en", "input": "check if anything is missing from the list", "candidate_reference": "Check if anything is missing from the list."}
+{"id": "s0602-017", "language": "zh", "input": "第二批样品已经送到仓库", "candidate_reference": "第二批样品已经送到仓库。"}
+{"id": "s0602-018", "language": "en", "input": "the second batch has arrived at the warehouse", "candidate_reference": "The second batch has arrived at the warehouse."}
+{"id": "s0602-019", "language": "zh", "input": "记得把会议记录备份一份", "candidate_reference": "记得把会议记录备份一份。"}
+{"id": "s0602-020", "language": "en", "input": "remember to back up the meeting notes", "candidate_reference": "Remember to back up the meeting notes."}

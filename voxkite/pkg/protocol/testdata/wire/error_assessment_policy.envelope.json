@@ -1,0 +1,1 @@
+{"v":1,"type":"error","session_id":"3f79acbc-1d79-4d5b-9778-3f1e4f566e11","seq":8,"payload":{"error":{"code":"ASSESSMENT_POLICY","message":"assessment sessions must use mode=raw","retryable":false,"request_id":"req-2"},"terminal":false}}
