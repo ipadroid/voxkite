@@ -512,7 +512,7 @@ const permissionRows = computed(() => [
       </button>
     </div>
 
-    <div class="mx-auto w-full max-w-[584px] space-y-4" data-testid="settings-groups" :inert="prefStore.prefsSaving">
+    <div class="w-full space-y-4" data-testid="settings-groups" :inert="prefStore.prefsSaving">
       <div
         v-if="activeTab === 'general'"
         id="settings-panel-general"
@@ -1210,6 +1210,7 @@ const permissionRows = computed(() => [
 }
 
 .settings-row__label {
+  max-width: 760px;
   flex: 1 1 15rem;
   min-width: 0;
   overflow-wrap: anywhere;

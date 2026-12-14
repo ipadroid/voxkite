@@ -623,7 +623,7 @@ describe('Voxkite Desktop V2 D09 (UI07/UI12/UI13)', () => {
     }
   })
 
-  it('B8/C 设置页改为居中限宽单列分组白卡：每行统一标签/短说明/右侧控件列，语言与外观各一行且无嵌套灰卡', async () => {
+  it('B8/C 设置页沿用工作区宽度与单列分组白卡：每行统一标签/短说明/右侧控件列，语言与外观各一行且无嵌套灰卡', async () => {
     setPreferenceBridge(createMockPrefBridge())
     const router = createRouter({ history: createMemoryHistory(), routes })
     await router.push('/settings')
@@ -634,8 +634,8 @@ describe('Voxkite Desktop V2 D09 (UI07/UI12/UI13)', () => {
     await flushPromises()
 
     const groups = wrapper.get('[data-testid="settings-groups"]')
-    expect(groups.classes()).toContain('mx-auto')
-    expect(groups.classes().some((c) => c.startsWith('max-w-'))).toBe(true)
+    expect(groups.classes()).toContain('w-full')
+    expect(groups.classes().some((c) => c.startsWith('max-w-'))).toBe(false)
     // 不再等高双列宫格，也不再嵌套灰底小卡/灰底提示框（逐页签核验当前面板）
     expect(groups.html()).not.toContain('lg:grid-cols-2')
     expect(groups.html()).not.toContain('sm:grid-cols-2')

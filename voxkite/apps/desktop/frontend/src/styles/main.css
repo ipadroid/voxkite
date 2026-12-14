@@ -137,19 +137,16 @@
   user-select: auto;
 }
 
-.workspace-canvas { width: 100%; max-width: 684px; min-width: 0; container-type: inline-size; }
-.workspace-canvas[data-page="home"] { max-width: 764px; }
-.workspace-canvas[data-page="settings"] { max-width: 584px; }
-.home-hero {
-  position: relative;
-  border-color: var(--accent-line);
-  background: radial-gradient(ellipse at 96% 12%, var(--hero-tint), var(--accent-light) 50%, var(--paper) 94%);
+/* Page edges follow the window. Only prose and individual form controls are width-limited. */
+.workspace-scroll { padding-inline: 24px; }
+@media (max-width: 1100px) { .workspace-scroll { padding-inline: 16px; } }
+@media (min-width: 1500px) { .workspace-scroll { padding-inline: 32px; } }
+.workspace-canvas {
+  width: 100%;
+  max-width: 1440px;
+  min-width: 0;
+  container-type: inline-size;
+  overflow-wrap: anywhere;
 }
-.home-meter {
-  min-width: 134px;
-  min-height: 60px;
-  border: 1px solid var(--accent-line);
-  border-radius: var(--radius-control);
-  background: repeating-linear-gradient(0deg, transparent 0 14px, var(--line) 15px), repeating-linear-gradient(90deg, transparent 0 19px, var(--line) 20px), var(--bg);
-}
-@container (max-width: 630px) { .home-meter { display: none; } }
+.workspace-canvas :is(header p, .v-card p:not(.whitespace-pre-wrap)) { max-inline-size: 760px; }
+.workspace-canvas :is(button, input, select, textarea) { max-inline-size: 100%; }

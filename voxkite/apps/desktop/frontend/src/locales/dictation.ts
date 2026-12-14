@@ -6,9 +6,10 @@ export const dictationMessages = {
       general: '常规设置',
       dictionary: '个人词典',
       history: '输入历史',
-      profiles: '应用 Profile',
+      profiles: '应用配置',
       learning: '词汇学习与上下文'
     },
+    options: { mode: '文字处理', hud: '悬浮窗', unknown: '待确认', refresh: '重新检查' },
     hotkeySection: {
       title: '快捷键',
       desc: '录音时按 Esc 取消。录入新快捷键后点“保存快捷键”才会生效。',
@@ -95,6 +96,7 @@ export const dictationMessages = {
       profiles: 'App Profiles',
       learning: 'Learning & Context'
     },
+    options: { mode: 'Text processing', hud: 'Overlay', unknown: 'Not checked', refresh: 'Check again' },
     hotkeySection: {
       title: 'Shortcuts',
       desc: 'Press Esc to cancel while recording. Press Save after recording a new shortcut.',

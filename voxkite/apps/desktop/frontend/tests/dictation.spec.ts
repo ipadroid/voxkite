@@ -273,6 +273,29 @@ describe('UI05 DictationPage & UI11 DictationHud', () => {
     expect(wrapper.find('[data-testid="toggle-recorder"]').exists()).toBe(true)
   })
 
+  it('changes only the General subpanel, keeps the trial alive and cleans it up on a primary tab switch', async () => {
+    const { pinia, i18n, speechBridge } = setupTestDeps()
+    const page = mount(DictationPage, { global: { plugins: [pinia, i18n] } })
+    await flushPromises()
+    const trial = page.get('[data-testid="trial-result"]').element
+    await page.get('[data-testid="trial-start-btn"]').trigger('click')
+    await flushPromises()
+    for (const id of ['permissions', 'mode', 'hud', 'hotkeys']) {
+      const tab = page.get('[data-testid="dictation-subtab-' + id + '"]')
+      await tab.trigger('click')
+      expect(tab.attributes('aria-selected')).toBe('true')
+      expect(page.get('[data-testid="trial-result"]').element).toBe(trial)
+      expect(page.find('[data-testid="trial-stop-btn"]').exists()).toBe(true)
+      expect(page.find('[data-testid="save-hotkey-btn"]').exists()).toBe(id === 'hotkeys')
+      expect(page.find('[data-style]').exists()).toBe(id === 'hud')
+      expect(page.find('[data-testid="dictationModel"]').exists()).toBe(true)
+    }
+    expect(speechBridge.cancelRealtime).not.toHaveBeenCalled()
+    await page.get('[data-testid="tab-history"]').trigger('click')
+    expect(speechBridge.cancelRealtime).toHaveBeenCalledTimes(1)
+    page.unmount()
+  })
+
   it('detects hotkey duplicate conflict and blocks saving', async () => {
     const { pinia, i18n, dictationBridge } = setupTestDeps()
     const wrapper = mount(DictationPage, {
@@ -673,6 +696,7 @@ it('悬浮窗默认极简胶囊，独立保存和预览，失败保留原选择'
   dictationBridge.setHudStyle = vi.fn().mockResolvedValueOnce(undefined).mockRejectedValueOnce(new Error('disk'))
   const page = mount(DictationPage, { global: { plugins: [pinia, i18n] } })
   await flushPromises()
+  await page.get('[data-testid="dictation-subtab-hud"]').trigger('click')
   expect(page.findAll('[data-style]')).toHaveLength(4)
   expect(page.get('[data-style="capsule"]').attributes('aria-pressed')).toBe('true')
   await page.get('[data-style="ink"]').trigger('click')

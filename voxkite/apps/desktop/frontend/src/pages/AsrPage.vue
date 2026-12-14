@@ -17,6 +17,7 @@ import BatchTranscriptionPanel from '@/components/BatchTranscriptionPanel.vue'
 import CaptionStylePanel from '@/components/CaptionStylePanel.vue'
 import DevicePicker from '@/components/DevicePicker.vue'
 import PageHeader from '@/components/PageHeader.vue'
+import SectionTabs from '@/components/SectionTabs.vue'
 import StatusIndicator from '@/components/StatusIndicator.vue'
 import TranscriptView from '@/components/TranscriptView.vue'
 import WaveformView from '@/components/WaveformView.vue'
@@ -33,12 +34,27 @@ const runtimeStore = useRuntimeStore()
 const modelsStore = useModelsStore()
 const speechStore = useSpeechStore()
 
-const modes: Array<{ value: SpeechMode; label: string }> = [
-  { value: 'raw', label: '原始识别' },
-  { value: 'fast', label: '快速纠错' },
-  { value: 'smart', label: '智能纠错' },
-  { value: 'rewrite', label: '智能润色' }
-]
+const modes = computed<Array<{ value: SpeechMode; label: string }>>(() => [
+  { value: 'raw', label: asrMsg.value.modeRaw },
+  { value: 'fast', label: asrMsg.value.modeFast },
+  { value: 'smart', label: asrMsg.value.modeSmart },
+  { value: 'rewrite', label: asrMsg.value.modeRewrite }
+])
+
+type AsrTab = 'realtime' | 'batch' | 'settings'
+const tabs = computed(() => [
+  { id: 'realtime', label: asrMsg.value.tabRealtime },
+  { id: 'batch', label: asrMsg.value.tabBatch },
+  { id: 'settings', label: asrMsg.value.tabSettings }
+] as const)
+// Settings is a view, not a third transcription session or a service protocol value.
+const settingsOpen = ref(false)
+const tab = computed<AsrTab>(() => settingsOpen.value ? 'settings'
+  : speechStore.activeTab === 'realtime' ? 'realtime' : 'batch')
+const microphone = computed(() => speechStore.devices.find(d => d.id === speechStore.selectedDeviceId)?.name
+  || (locale.value === 'en' ? 'System input' : '系统默认输入'))
+const languageLabel = computed(() => speechStore.language === 'en' ? asrMsg.value.languageEn
+  : speechStore.language === 'zh' ? asrMsg.value.languageZh : asrMsg.value.languageAuto)
 
 const asrCapability = computed(() => runtimeStore.snapshot.capabilities.asr)
 const isModelMissing = computed(() => asrCapability.value.status === 'missing')
@@ -71,7 +87,7 @@ const captionStartTitle = computed(() =>
 const isRealtimeBusy = computed(() =>
   ['starting', 'recording', 'finalizing'].includes(speechStore.realtimeState)
 )
-const isFileTab = computed(() => speechStore.activeTab !== 'realtime')
+
 
 const waveformStatusText = computed(() => {
   switch (speechStore.realtimeState) {
@@ -101,10 +117,9 @@ const resultStatusLabel = computed(() => {
 
 function retryLastAction() {
   speechStore.lastError = null
-  if (speechStore.activeTab === 'realtime') {
-    if (speechStore.captions && speechStore.realtimeState === 'error') void speechStore.startRealtime(true)
-    else void speechStore.loadDevices()
-  }
+  if (tab.value === 'realtime' && speechStore.captions && speechStore.realtimeState === 'error') {
+    void speechStore.startRealtime(true)
+  } else void speechStore.loadDevices()
 }
 
 const blockedNavigation = ref(false)
@@ -127,13 +142,39 @@ async function canLeaveRealtime() {
   return stopped
 }
 
-async function openBatch() {
-  if (await canLeaveRealtime()) speechStore.activeTab = 'batch'
+const switching = ref(false)
+async function openTab(next: AsrTab) {
+  if (next === tab.value || switching.value) return
+  // A pending microphone test can acquire the device after the click. Await it
+  // and confirm release before unmounting the panel that owns the Stop button.
+  if (tab.value === 'settings') {
+    switching.value = true
+    const stopped = await speechStore.finishMicTest().finally(() => { switching.value = false })
+    if (!stopped) {
+      blockedNavigation.value = true
+      await nextTick()
+      navigationNotice.value?.focus()
+      return
+    }
+  }
+  blockedNavigation.value = false
+  settingsOpen.value = next === 'settings'
+  if (next !== 'settings') speechStore.activeTab = next
+}
+
+async function stopAndShowResult() {
+  if (speechStore.realtimeState !== 'recording') return
+  await openTab('realtime')
+  await speechStore.stopRealtime()
 }
 
 onBeforeRouteLeave(canLeaveRealtime)
 
 onMounted(() => {
+  const requested = router.currentRoute.value.query.tab
+  if (requested === 'batch' || requested === 'file') speechStore.activeTab = 'batch'
+  else if (requested === 'realtime') speechStore.activeTab = 'realtime'
+  else if (requested === 'settings') settingsOpen.value = true
   speechStore.initEventListeners()
   void speechStore.loadDevices()
   if (!modelsStore.models.length) void modelsStore.refreshCatalog()
@@ -203,130 +244,115 @@ onUnmounted(() => {
       </button>
     </div>
 
-    <!-- 双 Tab 切换栏（实时录音 / 文件与批量转写） -->
-    <div class="mb-3 flex flex-wrap gap-x-5 border-b border-[var(--line)]">
-      <button
-        type="button"
-        data-testid="tab-realtime"
-        class="-mb-px border-b-2 pb-2.5 text-sm font-medium transition-colors cursor-pointer"
-        :class="
-          !isFileTab
-            ? 'border-[var(--accent)] text-[var(--accent)] font-semibold'
-            : 'border-transparent text-[var(--muted)] hover:text-[var(--ink)]'
-        "
-        @click="speechStore.activeTab = 'realtime'"
-      >
-        {{ asrMsg.tabRealtime }}
-      </button>
-      <button
-        type="button"
-        data-testid="tab-batch"
-        class="-mb-px border-b-2 pb-2.5 text-sm font-medium transition-colors cursor-pointer"
-        :class="
-          isFileTab
-            ? 'border-[var(--accent)] text-[var(--accent)] font-semibold'
-            : 'border-transparent text-[var(--muted)] hover:text-[var(--ink)]'
-        "
-        @click="openBatch"
-      >
-        {{ asrMsg.tabBatch }}
-      </button>
+    <SectionTabs prefix="tab" :label="t('nav.asr')" :items="tabs" :active="tab" @choose="openTab" />
+
+    <div v-if="tab === 'realtime' || isRealtimeBusy" data-testid="realtime-strip"
+      class="v-card sticky top-0 z-10 mt-3 flex flex-wrap items-center justify-between gap-2 px-3 py-2">
+      <div class="flex flex-wrap items-center gap-2">
+        <button
+          v-if="!isRealtimeBusy"
+          type="button" data-testid="start-captions"
+          :title="captionStartTitle"
+          class="v-btn v-btn-secondary"
+          :disabled="speechStore.permission.microphone === 'denied'"
+          @click="speechStore.startRealtime(true)"
+        >
+          <Captions class="h-4 w-4" />
+          {{ locale === 'en' ? 'Live captions' : '悬浮字幕' }}
+        </button>
+        <button
+          v-if="!isRealtimeBusy"
+          type="button"
+          data-testid="btn-start-realtime"
+          class="v-btn v-btn-primary"
+          :disabled="speechStore.permission.microphone === 'denied'"
+          @click="speechStore.startRealtime()"
+        >
+          <Mic class="h-4 w-4" />
+          {{ locale === 'en' ? 'Start recording' : '开始录音' }}
+        </button>
+        <button
+          v-else
+          type="button"
+          data-testid="btn-stop-realtime"
+          class="v-btn v-btn-primary"
+          :disabled="speechStore.realtimeState === 'finalizing' || speechStore.realtimeState === 'starting'"
+          @click="stopAndShowResult"
+        >
+          <Loader2 v-if="speechStore.realtimeState === 'finalizing'" class="h-4 w-4 animate-spin" />
+          <Square v-else class="h-4 w-4" />
+          {{ speechStore.realtimeState === 'finalizing' ? (locale === 'en' ? 'Finishing…' : '处理中…')
+            : speechStore.realtimeState === 'starting' ? (locale === 'en' ? 'Preparing…' : '准备中…')
+            : (locale === 'en' ? 'Stop recording' : '停止录音') }}
+        </button>
+
+        <button
+          type="button"
+          v-if="isRealtimeBusy"
+          data-testid="btn-cancel-realtime"
+          class="v-btn v-btn-secondary"
+          :disabled="speechStore.realtimeState !== 'recording'"
+          @click="speechStore.cancelRealtime()"
+        >
+          <X class="h-4 w-4" />
+          {{ locale === 'en' ? 'Cancel' : '取消' }}
+        </button>
+        <button v-if="tab !== 'realtime'" type="button" class="v-btn v-btn-secondary"
+          data-testid="return-to-realtime" @click="openTab('realtime')">{{ asrMsg.returnToRecording }}</button>
+      </div>
+      <WaveformView
+        :bars="speechStore.level.bars"
+        :elapsed-seconds="speechStore.elapsedSeconds"
+        :active="speechStore.realtimeState === 'recording' || speechStore.micTesting"
+        :status-text="waveformStatusText"
+      />
     </div>
-
-    <!-- 文件转写使用面板内独立设置（自动 + Fast 默认），不继承下方实时设置 -->
-    <BatchTranscriptionPanel v-if="isFileTab" />
-
-    <!-- 实时录音控制与结果共用一列 -->
-    <div v-else class="space-y-3">
-      <div class="v-card flex flex-wrap items-center justify-between gap-2 px-3 py-2" data-testid="realtime-strip">
-          <div class="flex flex-wrap items-center gap-2">
-            <button
-              v-if="!isRealtimeBusy"
-              type="button" data-testid="start-captions"
-              :title="captionStartTitle"
-              class="v-btn v-btn-secondary"
-              :disabled="speechStore.permission.microphone === 'denied'"
-              @click="speechStore.startRealtime(true)"
-            >
-              <Captions class="h-4 w-4" />
-              {{ locale === 'en' ? 'Live captions' : '悬浮字幕' }}
-            </button>
-            <button
-              v-if="!isRealtimeBusy"
-              type="button"
-              data-testid="btn-start-realtime"
-              class="v-btn v-btn-primary"
-              :disabled="speechStore.permission.microphone === 'denied'"
-              @click="speechStore.startRealtime()"
-            >
-              <Mic class="h-4 w-4" />
-              {{ locale === 'en' ? 'Start recording' : '开始录音' }}
-            </button>
-            <button
-              v-else
-              type="button"
-              data-testid="btn-stop-realtime"
-              class="v-btn v-btn-primary"
-              :disabled="speechStore.realtimeState === 'finalizing' || speechStore.realtimeState === 'starting'"
-              @click="speechStore.stopRealtime()"
-            >
-              <Loader2 v-if="speechStore.realtimeState === 'finalizing'" class="h-4 w-4 animate-spin" />
-              <Square v-else class="h-4 w-4" />
-              {{ speechStore.realtimeState === 'finalizing' ? (locale === 'en' ? 'Finishing…' : '处理中...') : (locale === 'en' ? 'Stop recording' : '停止录音') }}
-            </button>
-
-            <button
-              type="button"
-              data-testid="btn-cancel-realtime"
-              class="v-btn v-btn-secondary"
-              :disabled="speechStore.realtimeState !== 'recording'"
-              @click="speechStore.cancelRealtime()"
-            >
-              <X class="h-4 w-4" />
-              {{ locale === 'en' ? 'Cancel' : '取消' }}
-            </button>
-        </div>
-        <WaveformView
-            :bars="speechStore.level.bars"
-            :elapsed-seconds="speechStore.elapsedSeconds"
-            :active="speechStore.realtimeState === 'recording' || speechStore.micTesting"
-            :status-text="waveformStatusText"
-          />
-
-      </div>
-      <p v-if="blockedNavigation && (isRealtimeBusy || speechStore.micTesting)" ref="navigationNotice"
-        data-testid="asr-navigation-notice" role="alert" tabindex="-1"
-        class="rounded border border-[var(--warn-line)] bg-[var(--warn-light)] px-3 py-2 v-text-aux text-[var(--warn)]">
-        {{ isRealtimeBusy
-          ? (locale === 'en' ? 'Stop recording or wait for it to finish before switching pages.' : '请先停止录音或等它结束，再切换页面。')
-          : (locale === 'en' ? 'Microphone test is still active. Stop it under Transcription settings, then try again.' : '试音仍在运行。请在「转写设置」停止试音后重试。') }}
-      </p>
-      <!-- 结果占据工作区主体 -->
-      <div class="space-y-2">
-        <p v-if="speechStore.actualModel" data-testid="actual-model" class="text-xs text-[var(--muted)]">
-          {{ asrMsg.actualModel }}：{{ speechStore.actualModel }}
+    <p v-if="blockedNavigation && (isRealtimeBusy || speechStore.micTesting)" ref="navigationNotice"
+      data-testid="asr-navigation-notice" role="alert" tabindex="-1"
+      class="rounded border border-[var(--warn-line)] bg-[var(--warn-light)] px-3 py-2 v-text-aux text-[var(--warn)]">
+      {{ isRealtimeBusy
+        ? (locale === 'en' ? 'Stop recording or wait for it to finish before switching pages.' : '请先停止录音或等它结束，再切换页面。')
+        : (locale === 'en' ? 'Microphone test is still active. Stop it under Transcription settings, then try again.' : '试音仍在运行。请在「转写设置」停止试音后重试。') }}
+    </p>
+    <div id="tab-panel" role="tabpanel" :aria-labelledby="'tab-' + tab" class="mt-3">
+      <BatchTranscriptionPanel v-if="tab === 'batch'" />
+      <div v-else-if="tab === 'realtime'" class="space-y-3">
+        <button v-if="!isRealtimeBusy" type="button" data-testid="asr-settings-summary"
+          class="inline-flex max-w-full cursor-pointer flex-wrap items-center gap-x-2 text-xs text-[var(--muted)] hover:text-[var(--accent)]"
+          @click="openTab('settings')">
+          <span>{{ microphone }}</span>
+          <span>· {{ languageLabel }}</span>
+          <span>· {{ modes.find(m => m.value === speechStore.mode)?.label }}</span>
+          <span class="text-[var(--accent)]">{{ asrMsg.tabSettings }} ›</span>
+        </button>
+        <p v-if="speechStore.permission.microphone === 'denied'" role="alert" class="text-xs text-[var(--warn)]">
+          {{ locale === 'en' ? 'Allow microphone access in System Settings.' : '请在系统设置中允许使用麦克风。' }}
         </p>
-        <TranscriptView
-          :has-result="speechStore.hasResult"
-          :display-text="speechStore.displayText"
-          :raw-text="speechStore.rawText"
-          :selected-text="speechStore.selectedText"
-          :segments="speechStore.finalSegments"
-          :partial-segment="speechStore.partialSegment"
-          :view-tab="speechStore.resultViewTab"
-          :status-label="resultStatusLabel"
-          :empty-title="locale === 'en' ? 'Waiting for speech' : '等待实时语音识别'"
-          :empty-subtitle="locale === 'en' ? 'Start recording to see your transcript here.' : '点击开始录音后即可看到识别结果。'"
-          :export-notice="speechStore.exportNotice"
-          :warnings="speechStore.warnings"
-          @update:view-tab="speechStore.resultViewTab = $event"
-          @export-txt="speechStore.exportResultTxt()"
-        />
+        <div class="space-y-2">
+          <p v-if="speechStore.actualModel" data-testid="actual-model" class="text-xs text-[var(--muted)]">
+            {{ asrMsg.actualModel }}：{{ speechStore.actualModel }}
+          </p>
+          <TranscriptView
+            :has-result="speechStore.hasResult"
+            :display-text="speechStore.displayText"
+            :raw-text="speechStore.rawText"
+            :selected-text="speechStore.selectedText"
+            :segments="speechStore.finalSegments"
+            :partial-segment="speechStore.partialSegment"
+            :view-tab="speechStore.resultViewTab"
+            :status-label="resultStatusLabel"
+            :empty-title="locale === 'en' ? 'Waiting for speech' : '等待实时语音识别'"
+            :empty-subtitle="locale === 'en' ? 'Start recording to see your transcript here.' : '点击开始录音后即可看到识别结果。'"
+            :export-notice="speechStore.exportNotice"
+            :warnings="speechStore.warnings"
+            @update:view-tab="speechStore.resultViewTab = $event"
+            @export-txt="speechStore.exportResultTxt()"
+          />
+        </div>
       </div>
-        <!-- 识别设置卡片 -->
-        <details class="v-card space-y-3 px-4 py-3">
-          <summary class="cursor-pointer v-text-body font-semibold text-[var(--ink)]">{{ locale === 'en' ? 'Transcription settings' : '转写设置' }}</summary>
-
+      <section v-else class="v-card space-y-4 p-4">
+        <p class="v-text-aux text-[var(--muted)]">{{ asrMsg.settingsScope }}</p>
+        <div class="asr-settings">
           <DevicePicker
             :devices="speechStore.devices"
             :selected-device-id="speechStore.selectedDeviceId"
@@ -334,7 +360,7 @@ onUnmounted(() => {
             :permission="speechStore.permission"
             :mic-testing="speechStore.micTesting"
             :level="speechStore.level"
-            :disabled="isRealtimeBusy"
+            :disabled="isRealtimeBusy || switching"
             @select="speechStore.selectDevice"
             @refresh="speechStore.loadDevices()"
             @toggle-test="speechStore.toggleMicTest()"
@@ -344,79 +370,88 @@ onUnmounted(() => {
             {{ speechStore.actualModel }} · {{ speechStore.captionMode === 'streaming' ? asrMsg.captionModeStreaming : asrMsg.captionModeSegmented }} · {{ locale === 'en' ? 'Verbatim' : '保留原文' }}
           </p>
           <template v-else>
-          <div>
-            <label for="realtime-model-select" class="mb-1.5 block text-xs font-medium text-[var(--muted)]">{{ asrMsg.realtimeModel }}</label>
-            <select
-              id="realtime-model-select"
-              v-model="speechStore.selectedModel"
-              data-testid="realtime-model"
-              :disabled="isRealtimeBusy"
-              class="w-full rounded-[var(--radius-control)] border border-[var(--line)] bg-[var(--paper)] px-3 py-2 text-sm text-[var(--ink)]"
-            >
-              <option value="">{{ asrMsg.modelAuto }}{{ preferenceStore.preferences.audio.asrModel || asrCapability.modelId ? ' · ' + (preferenceStore.preferences.audio.asrModel || asrCapability.modelId) : '' }}</option>
-              <option v-for="id in realtimeModelOptions" :key="id" :value="id">{{ id }}</option>
-              <option
-                v-if="speechStore.selectedModel && !realtimeModelOptions.includes(speechStore.selectedModel)"
-                :value="speechStore.selectedModel"
-              >
-                {{ speechStore.selectedModel }}
-              </option>
-            </select>
-            <p v-if="realtimeModelOptions.length === 0" class="mt-1.5 text-xs leading-relaxed text-[var(--warn)]">
-              {{ asrMsg.realtimeModelEmpty }}
-            </p>
-            <p v-else class="mt-1.5 text-xs leading-relaxed text-[var(--muted)]">{{ asrMsg.realtimeModelHint }}</p>
-          </div>
-
-          <div>
-            <label class="mb-1.5 block text-xs font-medium text-[var(--muted)]">识别语言</label>
-            <select
-              v-model="speechStore.language"
-              :disabled="isRealtimeBusy"
-              class="w-full rounded-[var(--radius-control)] border border-[var(--line)] bg-[var(--paper)] px-3 py-2 text-sm text-[var(--ink)]"
-            >
-              <option value="">自动识别</option>
-              <option value="zh">中文（普通话）</option>
-              <option value="en">英文（English）</option>
-            </select>
-          </div>
-
-          <div>
-            <label class="mb-1.5 block text-xs font-medium text-[var(--muted)]">文本处理模式</label>
-            <div class="flex flex-wrap gap-2">
-              <button
-                v-for="item in modes"
-                :key="item.value"
-                type="button"
-                :data-testid="`mode-${item.value}`"
+            <div>
+              <label for="realtime-model-select" class="mb-1.5 block text-xs font-medium text-[var(--muted)]">{{ asrMsg.realtimeModel }}</label>
+              <select
+                id="realtime-model-select"
+                v-model="speechStore.selectedModel"
+                data-testid="realtime-model"
                 :disabled="isRealtimeBusy"
-                class="rounded-[var(--radius-control)] border px-3 py-1.5 text-xs font-medium transition-colors"
-                :class="
-                  speechStore.mode === item.value
-                    ? 'border-[var(--accent)] bg-[var(--accent-light)] text-[var(--accent)]'
-                    : 'border-[var(--line)] bg-[var(--paper)] text-[var(--ink)] hover:bg-[var(--bg)]'
-                "
-                @click="speechStore.mode = item.value"
+                class="w-full rounded-[var(--radius-control)] border border-[var(--line)] bg-[var(--paper)] px-3 py-2 text-sm text-[var(--ink)]"
               >
-                {{ item.label }}
-              </button>
+                <option value="">{{ asrMsg.modelAuto }}{{ preferenceStore.preferences.audio.asrModel || asrCapability.modelId ? ' · ' + (preferenceStore.preferences.audio.asrModel || asrCapability.modelId) : '' }}</option>
+                <option v-for="id in realtimeModelOptions" :key="id" :value="id">{{ id }}</option>
+                <option
+                  v-if="speechStore.selectedModel && !realtimeModelOptions.includes(speechStore.selectedModel)"
+                  :value="speechStore.selectedModel"
+                >
+                  {{ speechStore.selectedModel }}
+                </option>
+              </select>
+              <p v-if="realtimeModelOptions.length === 0" class="mt-1.5 text-xs leading-relaxed text-[var(--warn)]">
+                {{ asrMsg.realtimeModelEmpty }}
+              </p>
+              <p v-else class="mt-1.5 text-xs leading-relaxed text-[var(--muted)]">{{ asrMsg.realtimeModelHint }}</p>
             </div>
-            <div class="mt-2.5 rounded-[var(--radius-control)] border border-[var(--accent-line)] bg-[var(--accent-light)] px-3 py-2 text-xs text-[var(--muted)]">
-              默认快速纠错（不调用 LLM）；智能模式仅在最终识别后调用本地 LLM。
+
+            <div>
+              <label for="asr-language" class="mb-1.5 block text-xs font-medium text-[var(--muted)]">{{ asrMsg.realtimeLanguage }}</label>
+              <select
+                id="asr-language"
+                v-model="speechStore.language"
+                :disabled="isRealtimeBusy"
+                class="w-full rounded-[var(--radius-control)] border border-[var(--line)] bg-[var(--paper)] px-3 py-2 text-sm text-[var(--ink)]"
+              >
+                <option value="">{{ asrMsg.languageAuto }}</option>
+                <option value="zh">{{ asrMsg.languageZh }}</option>
+                <option value="en">{{ asrMsg.languageEn }}</option>
+              </select>
             </div>
-          </div>
+
+            <div>
+              <label class="mb-1.5 block text-xs font-medium text-[var(--muted)]">{{ asrMsg.mode }}</label>
+              <div class="flex flex-wrap gap-2">
+                <button
+                  v-for="item in modes"
+                  :key="item.value"
+                  type="button"
+                  :data-testid="`mode-${item.value}`"
+                  :aria-pressed="speechStore.mode === item.value"
+                  :disabled="isRealtimeBusy"
+                  class="rounded-[var(--radius-control)] border px-3 py-1.5 text-xs font-medium transition-colors"
+                  :class="
+                    speechStore.mode === item.value
+                      ? 'border-[var(--accent)] bg-[var(--accent-light)] text-[var(--accent)]'
+                      : 'border-[var(--line)] bg-[var(--paper)] text-[var(--ink)] hover:bg-[var(--bg)]'
+                  "
+                  @click="speechStore.mode = item.value"
+                >
+                  {{ item.label }}
+                </button>
+              </div>
+              <div class="mt-2.5 rounded-[var(--radius-control)] border border-[var(--accent-line)] bg-[var(--accent-light)] px-3 py-2 text-xs text-[var(--muted)]">
+                {{ asrMsg.modeHint }}
+              </div>
+            </div>
           </template>
-          <CaptionStylePanel
-            v-model:mode="speechStore.captionMode"
-            v-model:caption-style="speechStore.captionStyle"
-            v-model:font-size="speechStore.captionFontSize"
-            v-model:opacity="speechStore.captionOpacity"
-            v-model:lines="speechStore.captionLines"
-            :disabled="isRealtimeBusy"
-          />
-
-
-        </details>
+        </div>
+        <CaptionStylePanel
+          v-model:mode="speechStore.captionMode"
+          v-model:caption-style="speechStore.captionStyle"
+          v-model:font-size="speechStore.captionFontSize"
+          v-model:opacity="speechStore.captionOpacity"
+          v-model:lines="speechStore.captionLines"
+          :disabled="isRealtimeBusy"
+        />
+      </section>
     </div>
   </div>
 </template>
+
+<style scoped>
+.asr-settings { display: grid; gap: 1rem; }
+.asr-settings > * { min-width: 0; }
+@container (min-width: 54rem) {
+  .asr-settings { grid-template-columns: repeat(2, minmax(0, 1fr)); column-gap: 2rem; }
+}
+</style>

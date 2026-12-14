@@ -158,12 +158,20 @@ describe('AsrPage UI02 / UI02b', () => {
     const { wrapper, speechStore } = await mountAsrPage()
     await speechStore.startRealtime()
     await wrapper.get('[data-testid="tab-batch"]').trigger('click')
-    expect(speechStore.activeTab).toBe('realtime')
-    expect(wrapper.get('[data-testid="asr-navigation-notice"]').text()).toContain('先停止录音')
-    expect(wrapper.get('[data-testid="btn-stop-realtime"]').exists()).toBe(true)
-    await speechStore.stopRealtime()
-    await wrapper.get('[data-testid="tab-batch"]').trigger('click')
-    await vi.waitFor(() => expect(speechStore.activeTab).toBe('batch'))
+    await flushPromises()
+    expect(speechStore.activeTab).toBe('batch')
+    expect(wrapper.find('[data-testid="btn-batch-add"]').exists()).toBe(true)
+    expect(wrapper.get('[data-testid="realtime-strip"] [data-testid="btn-stop-realtime"]').exists()).toBe(true)
+    await wrapper.get('[data-testid="tab-settings"]').trigger('click')
+    expect(wrapper.get('[data-testid="realtime-model"]').attributes('disabled')).toBeDefined()
+    expect(wrapper.get('[data-testid="mode-smart"]').attributes('disabled')).toBeDefined()
+    expect(wrapper.find('[data-testid="btn-batch-add"]').exists()).toBe(false)
+    expect(mock.bridge.stopRealtime).not.toHaveBeenCalled()
+    await wrapper.get('[data-testid="btn-stop-realtime"]').trigger('click')
+    await flushPromises()
+    expect(mock.bridge.stopRealtime).toHaveBeenCalledTimes(1)
+    expect(speechStore.realtimeState).toBe('completed')
+    expect(wrapper.text()).toContain('你好 Voxkite。')
     wrapper.unmount()
   })
 
@@ -187,14 +195,39 @@ describe('AsrPage UI02 / UI02b', () => {
     vi.mocked(mock.bridge.startMicTest).mockImplementationOnce(() => new Promise<void>((resolve) => { resolveStart = resolve }))
     setSpeechBridge(mock.bridge)
     const { wrapper, speechStore } = await mountAsrPage()
+    await wrapper.get('[data-testid="tab-settings"]').trigger('click')
     const start = speechStore.toggleMicTest()
     await wrapper.get('[data-testid="tab-batch"]').trigger('click')
-    expect(speechStore.activeTab).toBe('realtime')
+    expect(wrapper.get('[data-testid="tab-settings"]').attributes('aria-selected')).toBe('true')
     resolveStart()
     await start
     await vi.waitFor(() => expect(speechStore.activeTab).toBe('batch'))
     expect(mock.bridge.stopMicTest).toHaveBeenCalledTimes(1)
     expect(speechStore.micTesting).toBe(false)
+    wrapper.unmount()
+  })
+
+  it('shows realtime options only in Settings and stops a mic test before returning', async () => {
+    const mock = createMockBridge()
+    setSpeechBridge(mock.bridge)
+    const { wrapper, speechStore } = await mountAsrPage('en')
+    expect(wrapper.find('[data-testid="realtime-model"]').exists()).toBe(false)
+    await wrapper.get('[data-testid="tab-settings"]').trigger('click')
+    expect(wrapper.text()).toContain('Transcription settings')
+    expect(wrapper.text()).toContain('File')
+    expect(wrapper.find('[data-testid="btn-start-realtime"]').exists()).toBe(false)
+    await wrapper.get('[data-testid="test-microphone"]').trigger('click')
+    await flushPromises()
+    expect(speechStore.micTesting).toBe(true)
+    vi.mocked(mock.bridge.stopMicTest).mockRejectedValueOnce(new Error('busy'))
+    await wrapper.get('[data-testid="tab-realtime"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.get('[data-testid="tab-settings"]').attributes('aria-selected')).toBe('true')
+    expect(wrapper.get('[data-testid="asr-navigation-notice"]').text()).toContain('test')
+    await wrapper.get('[data-testid="tab-realtime"]').trigger('click')
+    await flushPromises()
+    expect(speechStore.micTesting).toBe(false)
+    expect(wrapper.get('[data-testid="btn-start-realtime"]').exists()).toBe(true)
     wrapper.unmount()
   })
 
@@ -737,6 +770,8 @@ describe('D03 实时模型选择与悬浮字幕', () => {
     setRuntimeAsrModels(runtimeStore)
     await new Promise((r) => setTimeout(r, 10))
 
+    await wrapper.get('[data-testid="tab-settings"]').trigger('click')
+    await flushPromises()
     const modelSelect = wrapper.get('[data-testid="realtime-model"]')
     const optionValues = modelSelect.findAll('option').map((o) => (o.element as HTMLOptionElement).value)
     expect(optionValues).toContain('sensevoice-int8')
@@ -758,6 +793,8 @@ describe('D03 实时模型选择与悬浮字幕', () => {
       sessionId: 'rt-lock-1',
       model: 'sensevoice-int8'
     } as Awaited<ReturnType<SpeechBridge['startRealtime']>>)
+    await wrapper.get('[data-testid="tab-realtime"]').trigger('click')
+    await flushPromises()
     await wrapper.get('[data-testid="btn-start-realtime"]').trigger('click')
     await flushPromises()
 
@@ -769,11 +806,15 @@ describe('D03 实时模型选择与悬浮字幕', () => {
 
     // 开始后锁定：选择禁用，偏好变化不改本次模型
     expect(speechStore.realtimeState).toBe('recording')
+    await wrapper.get('[data-testid="tab-settings"]').trigger('click')
+    await flushPromises()
     expect((wrapper.get('[data-testid="realtime-model"]').element as HTMLSelectElement).disabled).toBe(true)
     setPrefAsrModel(prefStore, 'parakeet-tdt-0.6b-v3-int8')
     await new Promise((r) => setTimeout(r, 10))
     expect(speechStore.selectedModel).toBe('sensevoice-int8')
 
+    await wrapper.get('[data-testid="tab-realtime"]').trigger('click')
+    await flushPromises()
     // 结果显示实际模型（startRealtime 返回值），不是偏好里的新值
     expect(speechStore.actualModel).toBe('sensevoice-int8')
     expect(wrapper.get('[data-testid="actual-model"]').text()).toContain('sensevoice-int8')
@@ -791,6 +832,7 @@ describe('D03 实时模型选择与悬浮字幕', () => {
     setSpeechBridge(mock.bridge)
     const { wrapper, modelsStore } = await mountAsrPage()
     await flushPromises()
+    await wrapper.get('[data-testid="tab-settings"]').trigger('click')
     ;(modelsStore as unknown as { models: unknown[] }).models = [
       { id: 'sensevoice-int8', task: 'asr', capabilities: ['offline'], installedOnDisk: true },
       { id: 'parakeet-tdt-0.6b-v3-int8', task: 'asr', capabilities: ['offline'], installedOnDisk: false },
@@ -908,6 +950,7 @@ describe('D03 实时模型选择与悬浮字幕', () => {
     const mock = createMockBridge()
     setSpeechBridge(mock.bridge)
     const { wrapper, speechStore } = await mountAsrPage()
+    await wrapper.get('[data-testid="tab-settings"]').trigger('click')
 
     // 首屏折叠：样式控件不渲染，但模式切换与当前模式提示可见
     expect(wrapper.get('[data-testid="caption-panel-toggle"]').attributes('aria-expanded')).toBe('false')
@@ -953,6 +996,7 @@ describe('D03 实时模型选择与悬浮字幕', () => {
     const mock = createMockBridge()
     setSpeechBridge(mock.bridge)
     const { wrapper, speechStore } = await mountAsrPage('en')
+    await wrapper.get('[data-testid="tab-settings"]').trigger('click')
 
     expect(wrapper.get('[data-testid="caption-mode-hint"]').text()).toContain('zipformer-streaming-zh-en')
     expect(wrapper.get('[data-testid="caption-mode-hint"]').text()).toContain('Always')

@@ -110,7 +110,7 @@ async function copyRetainedResult() {
       <SidebarNav />
       <div class="flex min-w-0 flex-1 flex-col">
         <div class="window-drag h-5 shrink-0 sm:h-6" data-testid="window-drag-strip" aria-hidden="true" />
-        <main class="min-h-0 flex-1 overflow-y-auto px-4 pb-5 sm:px-7 sm:pb-6">
+        <main class="workspace-scroll min-h-0 flex-1 overflow-y-auto pb-5 sm:pb-6">
           <div class="workspace-canvas mx-auto" :data-page="route.name" data-testid="workspace-canvas">
             <slot />
           </div>

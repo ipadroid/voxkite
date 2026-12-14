@@ -3,6 +3,8 @@ import { mount, flushPromises } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
 import { createMemoryHistory, createRouter, RouterView } from 'vue-router'
 import App from '@/App.vue'
+import { useRewriteStore } from '@/stores/rewrite'
+import { useDictationStore } from '@/stores/dictation'
 import HomePage from '@/pages/HomePage.vue'
 import ServiceControlDialog from '@/components/ServiceControlDialog.vue'
 import { routes } from '@/router'
@@ -587,6 +589,67 @@ describe('Voxkite Desktop V2 Frontend (D01)', () => {
     const wrapper = mount(HomePage, { global: { plugins: [pinia, router, createDesktopI18n('zh-CN')] } })
     await flushPromises()
     expect(wrapper.get('[data-testid="home-current-mode"]').text()).toContain('全局默认')
+    const status = () => wrapper.get('[data-testid="home-dictation-status"]').text()
+    const asr = useRuntimeStore().snapshot.capabilities.asr
+    const config = useDictationStore()
+    expect(status()).not.toContain('已就绪')
+    asr.status = 'available'
+    asr.modelId = 'sensevoice-int8'
+    config.textMode = 'fast'
+    await flushPromises()
+    expect(status()).not.toContain('已就绪')
+    const runtime = useRuntimeStore()
+    runtime.snapshot.ready = true
+    runtime.snapshot.healthy = true
+    await flushPromises()
+    expect(status()).toContain('已就绪')
+
+    const prefs = usePreferenceStore()
+    const catalog = vi.fn().mockRejectedValueOnce(new Error('catalog unavailable'))
+      .mockResolvedValueOnce([{ task: 'asr', id: 'absent-model', installedOnDisk: false, state: 'not_installed' }])
+    setModelsBridge({ listCatalog: catalog } as never)
+    try {
+      prefs.preferences.audio.dictationModel = 'unverified-model'
+      await flushPromises()
+      expect(status()).not.toContain('已就绪')
+      expect(wrapper.find('[data-testid="home-model-action"]').exists()).toBe(false)
+      prefs.preferences.audio.dictationModel = 'absent-model'
+      await flushPromises()
+      expect(wrapper.find('[data-testid="home-model-action"]').exists()).toBe(true)
+      runtime.snapshot.connState = 'disconnected'
+      await flushPromises()
+      expect(wrapper.find('[data-testid="home-model-action"]').exists()).toBe(false)
+      prefs.preferences.audio.dictationModel = ''
+      runtime.snapshot.connState = 'connected'
+      await flushPromises()
+      expect(status()).toContain('已就绪')
+    } finally {
+      setModelsBridge(wailsModelsBridge)
+    }
+    runtime.snapshot.capabilities.text.status = 'available'
+    config.textMode = 'smart'
+    await flushPromises()
+    useRewriteStore().capabilities.llmStatus = 'missing'
+    await flushPromises()
+    expect(wrapper.find('[data-testid="home-model-action"]').exists()).toBe(true)
+    config.textMode = 'raw'
+    await flushPromises()
+    expect(wrapper.find('[data-testid="home-model-action"]').exists()).toBe(false)
+    expect(status()).toContain('已就绪')
+    const permission = config.permissions!.accessibility
+    permission.granted = false
+    permission.state = 'unknown'
+    await flushPromises()
+    expect(status()).not.toContain('已就绪')
+    expect(wrapper.find('[data-testid="home-permission-action"]').exists()).toBe(false)
+    permission.state = 'denied'
+    await flushPromises()
+    expect(wrapper.find('[data-testid="home-permission-action"]').exists()).toBe(true)
+    asr.status = 'missing'
+    await flushPromises()
+    expect(wrapper.find('[data-testid="home-model-action"]').exists()).toBe(true)
+    asr.status = 'available'
+    await flushPromises()
     await wrapper.get('[data-testid="home-primary-action"]').trigger('click')
     await flushPromises()
     expect(router.currentRoute.value.fullPath).toBe('/dictation?tab=general&focus=try')
