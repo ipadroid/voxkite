@@ -10,42 +10,70 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 )
 
-const maxCatalogUpdateBytes = 4 << 20
+// File and network ingestion share these limits before decoding.
+const (
+	MaxCatalogUpdateBytes    = 4 << 20
+	MaxCatalogSignatureBytes = 512
+)
 
 // PrepareCatalogOverlay verifies exact catalog bytes with a separately pinned
 // Ed25519 public key, validates the delta, then writes an immutable effective
 // catalog for this launch. The signature is hex in updatePath+".sig". An
 // overlay can add model IDs, but cannot replace, remove or reuse bundled IDs.
 func PrepareCatalogOverlay(basePath, updatePath, keyHex, outputDir string) (string, error) {
-	key, err := hex.DecodeString(strings.TrimSpace(keyHex))
-	if err != nil || len(key) != ed25519.PublicKeySize {
-		return "", errors.New("invalid catalog publisher public key")
-	}
-	raw, err := readCatalogUpdate(updatePath, maxCatalogUpdateBytes)
+	raw, err := readCatalogUpdate(updatePath, MaxCatalogUpdateBytes)
 	if err != nil {
 		return "", errors.New("catalog update unavailable or too large")
 	}
-	sigHex, err := readCatalogUpdate(updatePath+".sig", 512)
+	sigHex, err := readCatalogUpdate(updatePath+".sig", MaxCatalogSignatureBytes)
 	if err != nil {
 		return "", errors.New("catalog update signature unavailable")
 	}
+	overlay, err := VerifyCatalogOverlay(basePath, raw, sigHex, keyHex)
+	if err != nil {
+		return "", err
+	}
+	return overlay.WriteSnapshot(outputDir)
+}
+
+// CatalogOverlay is an independently verified, additive update. Its data
+// stays private so callers cannot modify entries after verifying the signature.
+type CatalogOverlay struct {
+	basePath  string
+	merged    *Catalog
+	additions []Entry
+}
+
+// VerifyCatalogOverlay does not write to disk or modify the base catalog.
+func VerifyCatalogOverlay(basePath string, raw, sigHex []byte, keyHex string) (*CatalogOverlay, error) {
+	if len(raw) > MaxCatalogUpdateBytes || len(sigHex) > MaxCatalogSignatureBytes {
+		return nil, errors.New("catalog update too large")
+	}
+	key, err := hex.DecodeString(strings.TrimSpace(keyHex))
+	if err != nil || len(key) != ed25519.PublicKeySize {
+		return nil, errors.New("invalid catalog publisher public key")
+	}
 	sig, err := hex.DecodeString(strings.TrimSpace(string(sigHex)))
 	if err != nil || len(sig) != ed25519.SignatureSize || !ed25519.Verify(ed25519.PublicKey(key), raw, sig) {
-		return "", errors.New("catalog update signature does not match the trusted publisher")
+		return nil, errors.New("catalog update signature does not match the trusted publisher")
+	}
+	if !json.Valid(raw) {
+		return nil, errors.New("invalid catalog document")
 	}
 	update, err := Parse(bytes.NewReader(raw))
 	if err != nil {
-		return "", errors.New("invalid signed catalog update")
+		return nil, errors.New("invalid signed catalog update")
 	}
 	base, err := Load(basePath)
 	if err != nil {
-		return "", errors.New("cannot read bundled catalog")
+		return nil, errors.New("cannot read bundled catalog")
 	}
-	if base.SchemaVersion != 1 || update.SchemaVersion != base.SchemaVersion || len(update.Entries) == 0 || len(update.Entries) > 128 {
-		return "", errors.New("unsupported catalog update format")
+	if base.SchemaVersion != 1 || update.SchemaVersion != base.SchemaVersion || update.Entries == nil || len(update.Entries) > 128 {
+		return nil, errors.New("unsupported catalog update format")
 	}
 	ids := make(map[string]bool, len(base.Entries)+len(update.Entries))
 	for _, entry := range base.Entries {
@@ -53,15 +81,47 @@ func PrepareCatalogOverlay(basePath, updatePath, keyHex, outputDir string) (stri
 	}
 	for _, entry := range update.Entries {
 		if ids[entry.ID] {
-			return "", errors.New("catalog update would replace a model ID")
+			return nil, errors.New("catalog update would replace a model ID")
 		}
 		if err := validateOverlayEntry(entry); err != nil {
-			return "", err
+			return nil, err
 		}
 		ids[entry.ID] = true
 		base.Entries = append(base.Entries, entry)
 	}
-	effective, err := json.Marshal(base)
+	return &CatalogOverlay{basePath: basePath, merged: base, additions: update.Entries}, nil
+}
+
+// Count is the number of additional IDs, excluding bundled models.
+func (o *CatalogOverlay) Count() int {
+	if o == nil {
+		return 0
+	}
+	return len(o.additions)
+}
+
+// Extends rejects an older or rewritten signed delta. Ordering and formatting
+// do not matter; a published model remains immutable across refreshes.
+func (o *CatalogOverlay) Extends(previous *CatalogOverlay) bool {
+	if previous == nil {
+		return true
+	}
+	for _, prior := range previous.additions {
+		next, ok := o.merged.Find(prior.ID, prior.Version)
+		if !ok || !reflect.DeepEqual(next, prior) {
+			return false
+		}
+	}
+	return true
+}
+
+// WriteSnapshot materializes the verified catalog for a single app launch.
+// A signed empty list is a no-op and must not require a restart.
+func (o *CatalogOverlay) WriteSnapshot(outputDir string) (string, error) {
+	if len(o.additions) == 0 {
+		return o.basePath, nil
+	}
+	effective, err := json.Marshal(o.merged)
 	if err != nil {
 		return "", err
 	}

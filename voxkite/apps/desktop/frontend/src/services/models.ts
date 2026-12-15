@@ -13,7 +13,22 @@ import type {
 
 const SERVICE_FQN = 'github.com/ipadroid/voxkite/apps/desktop/services.ModelService'
 
+export interface CatalogSource {
+  url: string
+  defaultUrl: string
+  active: number
+  added: number
+  pending: number
+  external?: boolean
+  manual?: boolean
+  cacheRejected?: boolean
+  restartService?: boolean
+}
+
 export interface ModelsBridge {
+  getCatalogSource?(): Promise<CatalogSource>
+  saveCatalogSource?(url: string): Promise<CatalogSource>
+  refreshCatalog?(): Promise<CatalogSource>
   listCatalog(advanced: boolean): Promise<ModelViewItem[]>
   getModelDetail(id: string): Promise<ModelDetail>
   getModelStatus(id: string): Promise<ModelResidencyInfo>
@@ -45,6 +60,9 @@ async function callGo<T>(method: string, ...args: unknown[]): Promise<T> {
 }
 
 export const wailsModelsBridge: ModelsBridge = {
+  getCatalogSource: () => callGo<CatalogSource>('GetCatalogSource'),
+  saveCatalogSource: (url) => callGo<CatalogSource>('SaveCatalogSource', url),
+  refreshCatalog: () => callGo<CatalogSource>('RefreshCatalog'),
   listCatalog: (advanced) => callGo<ModelViewItem[]>('ListCatalog', advanced),
   getModelDetail: (id) => callGo<ModelDetail>('GetModelDetail', id),
   getModelStatus: (id) => callGo<ModelResidencyInfo>('GetModelStatus', id),

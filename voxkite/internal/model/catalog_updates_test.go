@@ -63,6 +63,14 @@ func TestSignedCatalogOverlay(t *testing.T) {
 			t.Fatalf("effective catalog lacks %q", id)
 		}
 	}
+	t.Run("signed empty delta leaves the base untouched", func(t *testing.T) {
+		sign(Catalog{SchemaVersion: 1, Entries: []Entry{}})
+		got, err := PrepareCatalogOverlay(base, overlay, hex.EncodeToString(key), work)
+		if err != nil || got != base {
+			t.Fatalf("no-op changed base: %q, %v", got, err)
+		}
+		sign(Catalog{SchemaVersion: 1, Entries: []Entry{entry}})
+	})
 	t.Run("data must match signature", func(t *testing.T) {
 		e := entry
 		e.ID = "different-model"

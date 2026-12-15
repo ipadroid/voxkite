@@ -220,6 +220,8 @@ type RuntimeService struct {
 	allowLocalUnverified bool
 	localParakeetActive  bool
 	cfg                  RuntimeConfig
+	catalog              *catalogUpdater
+	managedCatalogPath   string // Launch metadata only. Never use it to load a file.
 
 	opMu sync.Mutex // 串行化启停/连接/重启等生命周期变更事务
 
@@ -247,10 +249,15 @@ type RuntimeService struct {
 
 // NewRuntimeService 构造 RuntimeService 实例。
 func NewRuntimeService(cfg RuntimeConfig) *RuntimeService {
+	return newRuntimeService(cfg, catalogPublisherKey)
+}
+
+func newRuntimeService(cfg RuntimeConfig, publisher string) *RuntimeService {
 	norm := cfg.withDefaults()
-	norm.CatalogPath = resolveCatalogOverlay(norm.CatalogPath, norm.DataDir)
+	catalog := newCatalogUpdater(norm.CatalogPath, norm.DataDir, publisher)
+	norm.CatalogPath = catalog.launchPath()
 	return &RuntimeService{
-		cfg: norm,
+		cfg: norm, catalog: catalog,
 		snapshot: RuntimeSnapshot{
 			Epoch:              1,
 			ConnState:          ConnDisconnected,
@@ -806,6 +813,7 @@ func (s *RuntimeService) bindDiscoveredLocked(found *discoveredDaemon) {
 	}
 	s.client = found.client
 	s.tokenFile = found.tokenFile
+	s.managedCatalogPath = found.catalogPath
 	s.allowLocalUnverified = found.allowLocalUnverified
 	s.localParakeetActive = found.localParakeetActive
 	s.snapshot.Ownership = found.ownership
@@ -974,6 +982,7 @@ func (s *RuntimeService) startManagedLocked(ctx context.Context, externalAccess 
 		client.cleanupModel = defaultCleanupModel(s.GetModelCacheDir())
 	}
 	state := ManagedRuntimeState{
+		CatalogPath:          s.cfg.CatalogPath,
 		CleanupModel:         client.cleanupModel,
 		AllowLocalUnverified: !restricted, LocalParakeetActive: localParakeet,
 		PID:            cmd.Process.Pid,
@@ -992,6 +1001,7 @@ func (s *RuntimeService) startManagedLocked(ctx context.Context, externalAccess 
 	s.mu.Lock()
 	s.client = client
 	s.cmd = cmd
+	s.managedCatalogPath = state.CatalogPath
 	s.cmdDone = cmdDone
 	s.tokenFile = tokenFile
 	if pending := s.pendingPerformance; pending != nil {
