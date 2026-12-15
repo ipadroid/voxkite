@@ -287,6 +287,9 @@ func (s *RuntimeService) SetStatusCallback(cb func(RuntimeSnapshot)) {
 func (s *RuntimeService) SetPreferenceService(p *PreferenceService) {
 	s.mu.Lock()
 	s.cfg.Preferences = p
+	if p != nil {
+		p.runtime = s
+	}
 	if p != nil && p.mgr != nil {
 		s.restrictModelStartup = p.mgr.GetPreferences().Performance.RestrictModelStartup
 		s.cleanupModel = p.mgr.GetPreferences().Audio.LLMModel
@@ -1554,6 +1557,9 @@ func deriveCapabilities(models []ModelResidencyInfo) CapabilitySet {
 	caps := defaultUnknownCapabilities()
 	byTask := map[string][]ModelResidencyInfo{}
 	for _, m := range models {
+		if m.Task == "asr" && !isOfflineASREntry(m) {
+			continue
+		}
 		byTask[m.Task] = append(byTask[m.Task], m)
 	}
 

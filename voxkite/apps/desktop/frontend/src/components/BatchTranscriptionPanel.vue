@@ -16,6 +16,7 @@ import {
 import { classifyProcessing, useBatchStore, type FileTextVariant } from '@/stores/batch'
 import { usePreferenceStore } from '@/stores/preferences'
 import { useRuntimeStore } from '@/stores/runtime'
+import { snapshotOfflineModels } from '@/stores/speech'
 import { useDialogFocus } from '@/composables/useDialogFocus'
 import { asrMessages } from '@/locales/asr'
 import type { BatchItemStatus, BatchQueueItem, SpeechMode, SubtitleFormat } from '@/types/speech'
@@ -148,15 +149,9 @@ const selectedTitle = computed(() => {
   }
 })
 
-const modelOptions = computed(() => {
-  const ids = new Set<string>()
-  const capModel = runtimeStore.snapshot.capabilities.asr.modelId
-  if (capModel) ids.add(capModel)
-  for (const m of runtimeStore.snapshot.models ?? []) {
-    if (m.task === 'asr' && m.id) ids.add(m.id)
-  }
-  return [...ids]
-})
+const modelOptions = computed(() =>
+  snapshotOfflineModels(runtimeStore.snapshot.models, runtimeStore.snapshot.capabilities.asr.modelId)
+)
 
 function statusBadge(status: BatchItemStatus): string {
   switch (status) {

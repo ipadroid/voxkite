@@ -50,7 +50,7 @@ func TestParakeetOptionsAndFiles(t *testing.T) {
 }
 
 func TestParakeetDecodeRejectsExplicitITN(t *testing.T) {
-	m := &model{modelID: parakeetModelID, provider: NewProvider(Options{})}
+	m := &model{family: parakeet, provider: NewProvider(Options{})}
 	if _, err := m.Decode(context.Background(), speech.AudioBuffer{}, asr.DecodeOptions{ITN: true}); !errors.Is(err, speech.ErrUnsupported) {
 		t.Fatalf("explicit ITN: %v", err)
 	}

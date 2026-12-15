@@ -190,17 +190,17 @@ func (p *Provider) Load(ctx context.Context, spec speech.ModelSpec) (asr.ASRMode
 	if err := ctx.Err(); err != nil {
 		return nil, speech.NewError(speech.CodeCanceled, "sherpa: the model load was canceled")
 	}
-	modelID := spec.ID
-	if modelID == "" {
-		modelID = SenseVoiceModelID
+	if spec.ID == "" {
+		spec.ID = SenseVoiceModelID
 	}
-	if err := selectOfflineFamily(modelID); err != nil {
+	family, err := offlineFamilyFor(spec)
+	if err != nil {
 		return nil, err
 	}
 	opts := p.opts
 	applySpecOptions(&opts, spec.Options)
-	switch modelID {
-	case parakeetModelID:
+	switch family {
+	case parakeet:
 		if spec.Options["context_prompt"] != "" {
 			return nil, speech.NewError(speech.CodeUnsupported, "sherpa: Parakeet does not support context prompts")
 		}
@@ -210,7 +210,7 @@ func (p *Provider) Load(ctx context.Context, spec speech.ModelSpec) (asr.ASRMode
 		if err := validateParakeetLanguage(opts.Language); err != nil {
 			return nil, err
 		}
-	case XASRZipformerModelID:
+	case zipformer2:
 		if spec.Options["context_prompt"] != "" {
 			return nil, speech.NewError(speech.CodeUnsupported, "sherpa: X-ASR Zipformer does not support context prompts")
 		}
@@ -224,8 +224,8 @@ func (p *Provider) Load(ctx context.Context, spec speech.ModelSpec) (asr.ASRMode
 	config := &sherpaonnx.OfflineRecognizerConfig{}
 	config.FeatConfig.SampleRate = ModelSampleRate
 	config.FeatConfig.FeatureDim = ModelFeatureDim
-	switch modelID {
-	case parakeetModelID:
+	switch family {
+	case parakeet:
 		paths, err := resolveParakeetFiles(spec.Path)
 		if err != nil {
 			return nil, err
@@ -235,9 +235,9 @@ func (p *Provider) Load(ctx context.Context, spec speech.ModelSpec) (asr.ASRMode
 		config.ModelConfig.Transducer.Decoder = paths[1]
 		config.ModelConfig.Transducer.Joiner = paths[2]
 		config.ModelConfig.Tokens = paths[3]
-	case XASRZipformerModelID:
+	case zipformer2:
 		// X-ASR Zipformer 为离线 zipformer2 transducer，权重原生输出中英文标点。
-		paths, err := resolveXASRZipformerFiles(spec.Path)
+		paths, err := resolveOfflineZipformerSpec(spec)
 		if err != nil {
 			return nil, err
 		}
@@ -266,7 +266,7 @@ func (p *Provider) Load(ctx context.Context, spec speech.ModelSpec) (asr.ASRMode
 	}
 	m := &model{
 		provider:   p,
-		modelID:    modelID,
+		family:     family,
 		recognizer: recognizer,
 		language:   config.ModelConfig.SenseVoice.Language,
 		itn:        opts.ITN,
@@ -286,7 +286,7 @@ func (p *Provider) Load(ctx context.Context, spec speech.ModelSpec) (asr.ASRMode
 // recognizer and releases it in Close.
 type model struct {
 	provider   *Provider
-	modelID    string
+	family     offlineFamily
 	recognizer *sherpaonnx.OfflineRecognizer
 
 	mu     sync.Mutex
@@ -326,15 +326,15 @@ func (m *model) decode(ctx context.Context, buf speech.AudioBuffer, opts asr.Dec
 	if opts.ContextPrompt != "" {
 		return asr.SegmentResult{}, speech.NewError(speech.CodeUnsupported, "sherpa: the offline model does not support context prompts")
 	}
-	switch m.modelID {
-	case parakeetModelID:
+	switch m.family {
+	case parakeet:
 		if opts.ITN {
 			return asr.SegmentResult{}, speech.NewError(speech.CodeUnsupported, "sherpa: Parakeet does not support ITN")
 		}
 		if err := validateParakeetLanguage(opts.Language); err != nil {
 			return asr.SegmentResult{}, err
 		}
-	case XASRZipformerModelID:
+	case zipformer2:
 		if err := validateXASRZipformerLanguage(opts.Language); err != nil {
 			return asr.SegmentResult{}, err
 		}
@@ -384,10 +384,10 @@ func (m *model) decode(ctx context.Context, buf speech.AudioBuffer, opts asr.Dec
 		return asr.SegmentResult{}, speech.NewError(speech.CodeCanceled, "sherpa: the decode was canceled")
 	}
 
-	switch m.modelID {
-	case parakeetModelID:
+	switch m.family {
+	case parakeet:
 		result.Text = native.Text
-	case XASRZipformerModelID:
+	case zipformer2:
 		result.Text = strings.TrimSpace(native.Text)
 	default:
 		result.Text = stripTags(native.Text)
@@ -631,6 +631,21 @@ func validateXASRZipformerLanguage(language string) error {
 		return nil
 	}
 	return speech.NewError(speech.CodeUnsupported, "sherpa: X-ASR Zipformer language %q is not supported", language)
+}
+
+func resolveOfflineZipformerSpec(spec speech.ModelSpec) ([4]string, error) {
+	if spec.Options["asr_family"] == "" {
+		return resolveXASRZipformerFiles(spec.Path)
+	}
+	var names [4]string
+	for i, role := range []string{"encoder", "decoder", "joiner", "tokens"} {
+		name := spec.Options[role]
+		if !filepath.IsLocal(name) || filepath.Base(name) != name || name == "." || strings.Contains(name, "\\") {
+			return names, speech.NewError(speech.CodeInvalidArgument, "sherpa: invalid transducer %s filename", role)
+		}
+		names[i] = name
+	}
+	return resolveTransducerFiles(spec.Path, names)
 }
 
 func resolveXASRZipformerFiles(dir string) ([4]string, error) {

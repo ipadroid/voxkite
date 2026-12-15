@@ -1220,6 +1220,9 @@ func (r *Runtime) acquireWithLanguage(ctx context.Context, manager *model.Manage
 		}
 		return value
 	}
+	if declared == TaskASR && task == TaskASROnline && spec.Options["asr_family"] != "" {
+		return nil, speech.NewError(speech.CodeUnsupported, "embedded: model %q is offline only", modelID)
+	}
 	if declared == TaskASROnline && task == TaskASR {
 		return nil, speech.NewError(speech.CodeUnsupported, "embedded: model %q requires true streaming", modelID)
 	}

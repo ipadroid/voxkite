@@ -23,7 +23,10 @@ import TranscriptView from '@/components/TranscriptView.vue'
 import WaveformView from '@/components/WaveformView.vue'
 import { useModelsStore } from '@/stores/models'
 import { useRuntimeStore } from '@/stores/runtime'
-import { isStreamingAsrModel, useSpeechStore } from '@/stores/speech'
+import {
+  isOfflineAsrModel, isSelectableInstalledModel, isStreamingAsrModel, snapshotOfflineModels,
+  useSpeechStore, ZIPFORMER_STREAMING_MODEL_ID
+} from '@/stores/speech'
 import type { SpeechMode } from '@/types/speech'
 
 const { t, locale } = useI18n()
@@ -59,31 +62,32 @@ const languageLabel = computed(() => speechStore.language === 'en' ? asrMsg.valu
 const asrCapability = computed(() => runtimeStore.snapshot.capabilities.asr)
 const isModelMissing = computed(() => asrCapability.value.status === 'missing')
 
-// 普通实时只列真实已安装的离线 ASR 模型：优先模型目录（installedOnDisk + offline 能力）；
-// 目录尚未加载时用运行时快照兜底（与文件面板同源），并排除流式 Zipformer（非离线）。
-const realtimeModelOptions = computed<string[]>(() => {
-  const fromCatalog = modelsStore.models
-    .filter((m) => m.installedOnDisk && m.verification !== 'blocked' && m.task === 'asr' && (m.capabilities ?? []).includes('offline'))
-    .map((m) => m.id)
-    .filter(Boolean)
-  if (modelsStore.models.length > 0) return fromCatalog
-
-  const ids = new Set<string>()
-  const capabilityModel = runtimeStore.snapshot.capabilities.asr.modelId
-  if (capabilityModel && !isStreamingAsrModel(capabilityModel)) ids.add(capabilityModel)
-  for (const m of runtimeStore.snapshot.models ?? []) {
-    if (m.task !== 'asr' || !m.id || isStreamingAsrModel(m)) continue
-    if (m.capabilities?.length && !m.capabilities.includes('offline')) continue
-    ids.add(m.id)
+const realtimeModelOptions = computed(() => {
+  if (modelsStore.models.length) {
+    return modelsStore.models
+      .filter(m => isSelectableInstalledModel(m) && isOfflineAsrModel(m))
+      .map(m => m.id)
   }
-  return [...ids]
+  return snapshotOfflineModels(runtimeStore.snapshot.models, asrCapability.value.modelId)
 })
+const automaticModel = computed(() => preferenceStore.preferences.audio.asrModel ||
+  (realtimeModelOptions.value.includes(asrCapability.value.modelId || '') ? asrCapability.value.modelId : ''))
 
-const captionStartTitle = computed(() =>
-  speechStore.captionMode === 'streaming'
-    ? asrMsg.value.captionModeStreamingHint
-    : asrMsg.value.captionModeSegmentedHint
+const streamingModel = computed(() =>
+  preferenceStore.preferences.audio.captionModel || ZIPFORMER_STREAMING_MODEL_ID
 )
+const streamingModelMissing = computed(() => modelsStore.models.length > 0 &&
+  !modelsStore.models.some(m => m.id === streamingModel.value && isStreamingAsrModel(m) && isSelectableInstalledModel(m))
+)
+const streamingHint = computed(() =>
+  asrMsg.value.captionModeStreamingHint.replace('{model}', streamingModel.value)
+)
+const captionStartTitle = computed(() =>
+  speechStore.captionMode === 'streaming' ? streamingHint.value : asrMsg.value.captionModeSegmentedHint
+)
+function openCaptionModel() {
+  void router.push({ path: '/settings', query: { tab: 'audio', focus: 'caption-model' } })
+}
 const isRealtimeBusy = computed(() =>
   ['starting', 'recording', 'finalizing'].includes(speechStore.realtimeState)
 )
@@ -317,14 +321,24 @@ onUnmounted(() => {
     <div id="tab-panel" role="tabpanel" :aria-labelledby="'tab-' + tab" class="mt-3">
       <BatchTranscriptionPanel v-if="tab === 'batch'" />
       <div v-else-if="tab === 'realtime'" class="space-y-3">
-        <button v-if="!isRealtimeBusy" type="button" data-testid="asr-settings-summary"
-          class="inline-flex max-w-full cursor-pointer flex-wrap items-center gap-x-2 text-xs text-[var(--muted)] hover:text-[var(--accent)]"
-          @click="openTab('settings')">
-          <span>{{ microphone }}</span>
-          <span>· {{ languageLabel }}</span>
-          <span>· {{ modes.find(m => m.value === speechStore.mode)?.label }}</span>
-          <span class="text-[var(--accent)]">{{ asrMsg.tabSettings }} ›</span>
-        </button>
+        <div v-if="!isRealtimeBusy" class="mb-3 flex min-w-0 flex-wrap items-center justify-between gap-x-5 gap-y-2">
+          <button type="button" data-testid="asr-settings-summary"
+            class="inline-flex max-w-full cursor-pointer flex-wrap items-center gap-x-2 text-xs text-[var(--muted)] hover:text-[var(--accent)]"
+            @click="openTab('settings')">
+            <span>{{ microphone }}</span>
+            <span>· {{ languageLabel }}</span>
+            <span>· {{ modes.find(m => m.value === speechStore.mode)?.label }}</span>
+            <span class="text-[var(--accent)]">{{ asrMsg.tabSettings }} ›</span>
+          </button>
+          <button type="button" data-testid="caption-model-settings" :title="streamingHint"
+            class="inline-flex min-w-0 max-w-full cursor-pointer items-center gap-1.5 text-xs text-[var(--accent)] hover:underline"
+            @click="openCaptionModel">
+            <span class="shrink-0">{{ asrMsg.captionModelLink }}</span>
+            <span class="truncate text-[var(--muted)]">{{ streamingModel }}</span>
+            <span v-if="streamingModelMissing" class="shrink-0 text-[var(--warn)]">{{ asrMsg.captionModelUnavailable }}</span>
+            <span aria-hidden="true">›</span>
+          </button>
+        </div>
         <p v-if="speechStore.permission.microphone === 'denied'" role="alert" class="text-xs text-[var(--warn)]">
           {{ locale === 'en' ? 'Allow microphone access in System Settings.' : '请在系统设置中允许使用麦克风。' }}
         </p>
@@ -379,7 +393,7 @@ onUnmounted(() => {
                 :disabled="isRealtimeBusy"
                 class="w-full rounded-[var(--radius-control)] border border-[var(--line)] bg-[var(--paper)] px-3 py-2 text-sm text-[var(--ink)]"
               >
-                <option value="">{{ asrMsg.modelAuto }}{{ preferenceStore.preferences.audio.asrModel || asrCapability.modelId ? ' · ' + (preferenceStore.preferences.audio.asrModel || asrCapability.modelId) : '' }}</option>
+              <option value="">{{ asrMsg.modelAuto }}{{ automaticModel ? ' · ' + automaticModel : '' }}</option>
                 <option v-for="id in realtimeModelOptions" :key="id" :value="id">{{ id }}</option>
                 <option
                   v-if="speechStore.selectedModel && !realtimeModelOptions.includes(speechStore.selectedModel)"
@@ -436,6 +450,7 @@ onUnmounted(() => {
           </template>
         </div>
         <CaptionStylePanel
+          :streaming-hint="streamingHint"
           v-model:mode="speechStore.captionMode"
           v-model:caption-style="speechStore.captionStyle"
           v-model:font-size="speechStore.captionFontSize"
@@ -460,7 +475,6 @@ onUnmounted(() => {
 [data-testid=btn-cancel-realtime], [data-testid=start-captions], [data-testid=return-to-realtime]
 { color:var(--muted); padding:6px; border:0; background:transparent; box-shadow:none; }
 [data-testid=return-to-realtime] { order:-1; }
-[data-testid=asr-settings-summary] { margin-bottom:12px; }
 .asr-settings > div { border-bottom:1px solid var(--line); padding:15px 0; }
 .asr-settings > div:not(:first-child) { display:grid; align-items:center; grid-template-columns:minmax(6rem,1fr) minmax(0,2fr); gap:8px 14px; }
 .asr-settings > div:not(:first-child) > :not(label) { grid-column:2; justify-self:end; justify-content:flex-end; text-align:right; }

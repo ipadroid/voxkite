@@ -1098,6 +1098,8 @@ describe('Voxkite Desktop V2 D09 (UI07/UI12/UI13)', () => {
       catalogItem({ id: 'sensevoice-int8', task: 'asr', state: 'READY' }),
       catalogItem({ id: 'another-asr-int8', task: 'asr' }),
       catalogItem({ id: 'zipformer-streaming-zh-en', task: 'asr', state: 'READY' }),
+      catalogItem({ id: 'future-stream', task: 'asr', capabilities: ['true_streaming'] }),
+      catalogItem({ id: 'not-asr', task: 'other', capabilities: ['true_streaming'] }),
       catalogItem({ id: 'blocked-asr', task: 'asr', verification: 'blocked' }),
       catalogItem({ id: 'absent-asr', task: 'asr', state: 'ABSENT', installedOnDisk: false }),
       catalogItem({ id: 'silero-vad', task: 'vad', state: 'READY' }),
@@ -1123,14 +1125,17 @@ describe('Voxkite Desktop V2 D09 (UI07/UI12/UI13)', () => {
     runtime.applySnapshot(availableSnap)
 
     const router = createRouter({ history: createMemoryHistory(), routes })
-    await router.push('/settings')
+    await router.push('/settings?tab=audio&focus=caption-model')
     await router.isReady()
     const wrapper = mount(SettingsPage, {
+      attachTo: document.body,
       global: { plugins: [pinia, router, createDesktopI18n('zh-CN')] }
     })
     try {
       await flushPromises()
-      await activateSettingsTab(wrapper, 'audio')
+      const captionInput = wrapper.get('[data-testid="select-caption-model"]')
+      expect(document.activeElement).toBe(captionInput.element)
+      expect(bridge.savePreferences).not.toHaveBeenCalled()
       await flushPromises()
 
       const optionValues = (testid: string) =>
@@ -1143,8 +1148,8 @@ describe('Voxkite Desktop V2 D09 (UI07/UI12/UI13)', () => {
       // 普通识别：已安装且未禁用，不含流式/VAD/合成/文本与缺失项。
       expect(optionValues('select-asr-model')).toEqual(['', 'sensevoice-int8', 'another-asr-int8'])
       expect(selectValue('select-asr-model')).toBe('sensevoice-int8')
-      // 流式字幕：仅 zipformer-streaming-zh-en。
-      expect(optionValues('select-caption-model')).toEqual(['', 'zipformer-streaming-zh-en'])
+      // 流式字幕：按任务与能力选择，旧版默认模型缺能力字段时仍兼容。
+      expect(optionValues('select-caption-model')).toEqual(['', 'zipformer-streaming-zh-en', 'future-stream'])
       expect(selectValue('select-caption-model')).toBe('zipformer-streaming-zh-en')
       // 合成：排禁用；已选离线缺失值保留并标当前不可用。
       expect(optionValues('select-tts-model')).toEqual([

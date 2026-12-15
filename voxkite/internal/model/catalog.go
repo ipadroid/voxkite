@@ -101,6 +101,9 @@ type Entry struct {
 	Provider string `json:"provider"`
 	// Task is the task of the model: asr, tts, llm, vad or embedding.
 	Task string `json:"task"`
+	// ASRFamily is an opt-in binding to an adapter already compiled into Voxkite.
+	// It is not an executable, provider override or policy grant.
+	ASRFamily string `json:"asr_family,omitempty"`
 	// Format is the weight or archive format of the model.
 	Format string `json:"format"`
 	// Quantization is the quantization of the model weights.
@@ -443,6 +446,11 @@ func (e *Entry) catalogValidateEntry() error {
 			return speech.NewError(speech.CodeInvalidArgument, "catalog entry %q lists file %q twice", e.ID, f.RelativePath)
 		}
 		seen[f.RelativePath] = true
+	}
+	if e.ASRFamily != "" {
+		if _, err := e.ZipformerOptions(); err != nil {
+			return err
+		}
 	}
 	if e.Archive != nil {
 		companions := make(map[string]bool)

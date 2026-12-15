@@ -1,6 +1,7 @@
 package sherpa
 
 import (
+	catalogmodel "github.com/ipadroid/voxkite/internal/model"
 	"github.com/ipadroid/voxkite/pkg/asr"
 	"github.com/ipadroid/voxkite/pkg/speech"
 )
@@ -17,25 +18,59 @@ func (p *Provider) CapabilitiesFor(modelID string) (speech.ModelCapabilities, er
 	if modelID == "" {
 		return speech.ModelCapabilities{}, speech.NewError(speech.CodeInvalidArgument, "sherpa: model ID is required")
 	}
-	if err := selectOfflineFamily(modelID); err != nil {
+	return p.CapabilitiesForSpec(speech.ModelSpec{ID: modelID})
+}
+
+// CapabilitiesForSpec accepts a resolved catalog binding without constructing
+// a recognizer. CapabilitiesFor remains compatible with ID-only SDK callers.
+func (p *Provider) CapabilitiesForSpec(spec speech.ModelSpec) (speech.ModelCapabilities, error) {
+	family, err := offlineFamilyFor(spec)
+	if err != nil {
 		return speech.ModelCapabilities{}, err
 	}
-	switch modelID {
-	case parakeetModelID:
-		return speech.ModelCapabilities{ID: parakeetModelID, Task: "asr", Languages: []string{"en"}, Streaming: speech.StreamingOffline, Timestamps: speech.TimestampsNone, SampleRates: []int{ModelSampleRate}, Devices: []string{"cpu"}}, nil
-	case XASRZipformerModelID:
-		return speech.ModelCapabilities{ID: XASRZipformerModelID, Task: "asr", Languages: []string{"zh", "en"}, Streaming: speech.StreamingOffline, Timestamps: speech.TimestampsNone, SampleRates: []int{ModelSampleRate}, Devices: []string{"cpu"}}, nil
+	switch family {
+	case parakeet:
+		return speech.ModelCapabilities{ID: spec.ID, Task: "asr", Languages: []string{"en"}, Streaming: speech.StreamingOffline, Timestamps: speech.TimestampsNone, SampleRates: []int{ModelSampleRate}, Devices: []string{"cpu"}}, nil
+	case zipformer2:
+		return speech.ModelCapabilities{ID: spec.ID, Task: "asr", Languages: []string{"zh", "en"}, Streaming: speech.StreamingOffline, Timestamps: speech.TimestampsNone, SampleRates: []int{ModelSampleRate}, Devices: []string{"cpu"}}, nil
 	default:
 		return p.Capabilities(), nil
 	}
 }
 
-// selectOfflineFamily recognizes catalog IDs without inferring a family from options.
-func selectOfflineFamily(modelID string) error {
-	switch modelID {
-	case SenseVoiceModelID, parakeetModelID, XASRZipformerModelID:
-		return nil
-	default:
-		return speech.NewError(speech.CodeModelNotFound, "sherpa: this provider does not provide the model %q", modelID)
+type offlineFamily uint8
+
+const (
+	senseVoice offlineFamily = iota
+	parakeet
+	zipformer2
+)
+
+func offlineFamilyFor(spec speech.ModelSpec) (offlineFamily, error) {
+	if family := spec.Options["asr_family"]; family != "" {
+		if family == catalogmodel.ASRFamilyZipformer2 && spec.Options["asr_mode"] == string(speech.StreamingOffline) {
+			return zipformer2, nil
+		}
+		return 0, speech.NewError(speech.CodeUnsupported, "sherpa: unsupported offline ASR family or mode")
 	}
+	// Compatibility for direct SDK callers and old catalogs only. New
+	// transducer variants never need an ID in this switch.
+	switch spec.ID {
+	case SenseVoiceModelID:
+		return senseVoice, nil
+	case parakeetModelID:
+		return parakeet, nil
+	case XASRZipformerModelID:
+		return zipformer2, nil
+	default:
+		return 0, speech.NewError(speech.CodeModelNotFound, "sherpa: this provider does not provide the model %q", spec.ID)
+	}
+}
+
+// UsesNativePunctuation reports whether the adapter emits its own punctuation.
+// The application's default ITN setting should not hide these models. This does
+// not advertise ITN support for models without a separate normalisation pass.
+func UsesNativePunctuation(spec speech.ModelSpec) bool {
+	family, err := offlineFamilyFor(spec)
+	return err == nil && family == zipformer2
 }

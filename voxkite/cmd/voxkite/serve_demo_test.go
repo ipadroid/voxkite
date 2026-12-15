@@ -369,3 +369,66 @@ func TestDemoLLMAvailability(t *testing.T) {
 		})
 	}
 }
+
+func TestCatalogASRDiscoveryAliases(t *testing.T) {
+	cat, err := model.Load(filepath.Join("..", "..", "models", "catalog.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	store, err := model.NewStore(model.StoreOptions{Root: t.TempDir()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var offline, online []string
+	for i := range cat.Entries {
+		entry := &cat.Entries[i]
+		if entry.ID == defaultVADModelID {
+			writeDemoInstalledMarker(t, store.Root(), *entry)
+			continue
+		}
+		if entry.ASRFamily != model.ASRFamilyZipformer2 {
+			continue
+		}
+		entry.ID = fmt.Sprintf("future-transducer-%d", i)
+		entry.Version = "2027-01-21"
+		if entry.IsOnlineASR() {
+			online = append(online, entry.ID)
+		} else {
+			offline = append(offline, entry.ID)
+		}
+		writeDemoInstalledMarker(t, store.Root(), *entry)
+	}
+	if len(offline) != 1 || len(online) != 2 {
+		t.Fatalf("missing catalog fixtures: %v %v", offline, online)
+	}
+	cfg := config.Default()
+	cfg.ASR.ITN = true
+	cfg.ASR.Language = "auto"
+	r := &serveRuntime{config: cfg, catalog: cat, store: store}
+	caps := speech.Capabilities{
+		Mode: "embedded",
+		Models: []speech.ModelCapabilities{
+			{ID: "sensevoice-int8", Task: "asr", Streaming: speech.StreamingOffline, ITN: true},
+			{Task: "asr", Streaming: speech.StreamingTrue},
+			{ID: defaultVADModelID, Task: "vad"},
+		},
+		VAD: speech.VADCapabilities{NativeSegmentation: true, SpeechDetection: true, SampleRate: 16000},
+	}
+	if models := r.callableASRModels(caps, true); len(models) != 0 {
+		t.Fatal("unverified aliases unexpectedly available by default")
+	}
+	r.config.Models.AllowUnverified = true
+	for _, demo := range []bool{false, true} {
+		want := slices.Clone(offline)
+		if demo {
+			want = append(want, online...)
+		}
+		var got []string
+		for _, entry := range r.callableASRModels(caps, demo) {
+			got = append(got, entry.ID)
+		}
+		if !slices.Equal(got, want) {
+			t.Errorf("demo %v: got %v, want %v", demo, got, want)
+		}
+	}
+}

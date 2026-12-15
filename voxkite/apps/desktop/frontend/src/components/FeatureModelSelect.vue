@@ -5,7 +5,7 @@ import { getModelsBridge } from '@/services/models'
 import { getPreferenceBridge } from '@/services/preferences'
 import { usePreferenceStore } from '@/stores/preferences'
 import { useRuntimeStore } from '@/stores/runtime'
-import { isStreamingAsrModel } from '@/stores/speech'
+import { isOfflineAsrModel, isSelectableInstalledModel } from '@/stores/speech'
 import type { ModelViewItem } from '@/types/models'
 
 const props = defineProps<{ kind: 'dictationModel' | 'llmModel'; disabled: boolean }>()
@@ -24,8 +24,7 @@ const external = computed(() => text.value && runtime.snapshot.ownership === 'ex
 async function refresh() {
   try {
     available.value = (await getModelsBridge().listCatalog(true)).filter(m =>
-      m.task === (text.value ? 'llm' : 'asr') && !isStreamingAsrModel(m) &&
-      m.verification !== 'blocked' && (m.installedOnDisk || /^(ready|loaded|installed)$/i.test(m.state)))
+      isSelectableInstalledModel(m) && (text.value ? m.task === 'llm' : isOfflineAsrModel(m)))
   } catch {
     failure.value = en.value ? 'Could not read installed models.' : '无法读取已安装模型'
   }

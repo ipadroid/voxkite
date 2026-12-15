@@ -144,45 +144,14 @@ func (r CatalogResolver) resolveIdentity(ctx context.Context, modelID string) (s
 	if r.ParakeetITNDisabled(entry) {
 		spec.Options = map[string]string{"itn": "false"}
 	}
-	if entry.IsOnlineASR() {
-		if opts := onlineASRFileOptions(entry); len(opts) > 0 {
-			if spec.Options == nil {
-				spec.Options = opts
-			} else {
-				for k, v := range opts {
-					spec.Options[k] = v
-				}
-			}
+	if entry.ASRFamily != "" || (entry.IsOnlineASR() && entry.Provider == "sherpa-onnx") {
+		options, err := entry.ZipformerOptions()
+		if err != nil {
+			return speech.ModelSpec{}, "", "", err
 		}
+		spec.Options = options
 	}
 	return spec, task, catalogDigest(entry), nil
-}
-
-// onlineASRFileOptions 从目录文件清单中自动解析在线 transducer 的四件套文件名。
-func onlineASRFileOptions(entry model.Entry) map[string]string {
-	var enc, dec, join, tok string
-	for _, f := range entry.Files {
-		p := f.RelativePath
-		switch {
-		case p == "tokens.txt":
-			tok = p
-		case strings.HasPrefix(p, "encoder") && strings.HasSuffix(p, ".onnx") && enc == "":
-			enc = p
-		case strings.HasPrefix(p, "decoder") && strings.HasSuffix(p, ".onnx") && dec == "":
-			dec = p
-		case strings.HasPrefix(p, "joiner") && strings.HasSuffix(p, ".onnx") && join == "":
-			join = p
-		}
-	}
-	if enc == "" || dec == "" || join == "" || tok == "" {
-		return nil
-	}
-	return map[string]string{
-		"encoder": enc,
-		"decoder": dec,
-		"joiner":  join,
-		"tokens":  tok,
-	}
 }
 
 // CatalogStaticResolver combines explicitly configured local entries with a catalog.

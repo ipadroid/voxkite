@@ -21,7 +21,7 @@ import StatusIndicator from '@/components/StatusIndicator.vue'
 import logoUrl from '@/assets/voxkite_logo.svg'
 import { useRuntimeStore } from '@/stores/runtime'
 import { useModelsStore } from '@/stores/models'
-import { isStreamingAsrModel } from '@/stores/speech'
+import { isOfflineAsrModel, isSelectableInstalledModel, isStreamingAsrModel } from '@/stores/speech'
 import type { ModelViewItem } from '@/types/models'
 import { applyFontSize, FONT_SIZE_PRESETS, usePreferenceStore } from '@/stores/preferences'
 import { settingsMessages } from '@/locales/settings'
@@ -106,6 +106,21 @@ watch(
   },
   { immediate: true }
 )
+
+watch(
+  () => route.query.tab === 'audio' && route.query.focus === 'caption-model',
+  (focusCaption) => {
+    if (!focusCaption) return
+    activeTab.value = 'audio'
+    void nextTick(() => {
+      const input = document.getElementById('settings-caption-model')
+      input?.focus({ preventScroll: true })
+      scrollIntoViewSafe(input, 'center')
+    })
+  },
+  { immediate: true }
+)
+
 
 function clonePreferences(value: Preferences): Preferences {
   return JSON.parse(JSON.stringify(value)) as Preferences
@@ -251,18 +266,6 @@ const captionModel = makeAudioModelField('captionModel')
 
 type ModelOption = { id: string; unavailable?: boolean }
 
-function isSelectableInstalledModel(item: ModelViewItem): boolean {
-  const state = (item.state || '').toUpperCase()
-  const installed =
-    item.installedOnDisk || ['INSTALLED', 'VERIFIED', 'READY', 'LOADED'].includes(state)
-  const blocked =
-    (item.verification || '').toLowerCase() === 'blocked' ||
-    state === 'BLOCKED' ||
-    state === 'DISABLED' ||
-    Boolean(item.blockedReason)
-  return installed && !blocked
-}
-
 // 已选值离线缺失（目录无此项/未安装/被禁用）时保留为单独选项并标注不可用，不静默回落到自动。
 function modelOptionsWithRetained(list: ModelViewItem[], selected: string): ModelOption[] {
   const options = list.map((item) => ({ id: item.id }))
@@ -275,10 +278,7 @@ function modelOptionsWithRetained(list: ModelViewItem[], selected: string): Mode
 const asrModelOptions = computed(() =>
   modelOptionsWithRetained(
     modelsStore.models.filter(
-      (item) =>
-        isSelectableInstalledModel(item) &&
-        !isStreamingAsrModel(item) &&
-        (item.task === 'asr' || (item.abilityGroup === 'asr_vad' && item.task !== 'vad'))
+      (item) => isSelectableInstalledModel(item) && isOfflineAsrModel(item)
     ),
     asrModel.value
   )
@@ -724,6 +724,9 @@ const permissionRows = computed(() => [
                 {{ opt.id }}{{ opt.unavailable ? (locale === 'en' ? ` (${msg.audio.modelUnavailable})` : `（${msg.audio.modelUnavailable}）`) : '' }}
               </option>
             </select>
+            <p v-if="!captionModelOptions.some(option => !option.unavailable)" class="mt-1 v-text-aux text-[var(--muted)]">
+              {{ locale === 'en' ? 'Install a streaming model in Model Manager to change this option.' : '在模型管理中安装流式模型后，即可在此选择。' }}
+            </p>
           </div>
         </div>
 

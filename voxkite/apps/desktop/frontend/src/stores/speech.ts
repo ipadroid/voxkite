@@ -2,6 +2,7 @@ import { defineStore } from 'pinia'
 import { computed, ref, watch } from 'vue'
 import { getSpeechBridge } from '@/services/speech'
 import { usePreferenceStore } from '@/stores/preferences'
+import type { ModelViewItem } from '@/types/models'
 import type { ServiceError } from '@/types/runtime'
 import type {
   ASRSegment,
@@ -24,20 +25,47 @@ export type CaptionMode = 'streaming' | 'segmented'
 export type CaptionStyle = 'capsule' | 'ink' | 'frost' | 'blue'
 
 export const ZIPFORMER_STREAMING_MODEL_ID = 'zipformer-streaming-zh-en'
-export const STREAMING_ASR_MODEL_IDS = [
-  ZIPFORMER_STREAMING_MODEL_ID,
-  'x-asr-160ms-streaming-zipformer-zh-en-punct-int8',
-  'x-asr-480ms-streaming-zipformer-zh-en-punct-int8'
-] as const
 
-// 判断模型是否为真流式（true_streaming）实时字幕模型。
-export function isStreamingAsrModel(model: { id?: string; capabilities?: string[] } | string): boolean {
-  if (typeof model === 'string') {
-    return (STREAMING_ASR_MODEL_IDS as readonly string[]).includes(model)
-  }
-  if ((model.capabilities ?? []).includes('true_streaming')) return true
-  return Boolean(model.id && (STREAMING_ASR_MODEL_IDS as readonly string[]).includes(model.id))
+type AsrMetadata = { id?: string; task?: string; capabilities?: string[]; verification?: string }
+
+export function isStreamingAsrModel(model: AsrMetadata): boolean {
+  if (model.task === 'asr_online') return true
+  return model.task === 'asr' && (
+    !!model.capabilities?.includes('true_streaming') ||
+    (!model.capabilities?.length && model.id === ZIPFORMER_STREAMING_MODEL_ID)
+  )
 }
+
+export function isOfflineAsrModel(model: AsrMetadata): boolean {
+  return model.task === 'asr' && model.verification !== 'blocked' && !isStreamingAsrModel(model)
+    && (!model.capabilities?.length || model.capabilities.includes('offline'))
+}
+
+// Older services may only supply a capability ID. A known online or blocked
+// model is never an ordinary ASR candidate, even when listed as the default.
+export function snapshotOfflineModels(models: AsrMetadata[] = [], defaultId = ''): string[] {
+  const ids = new Set<string>()
+  if (defaultId && isOfflineAsrModel(models.find(m => m.id === defaultId) ?? { id: defaultId, task: 'asr' })) {
+    ids.add(defaultId)
+  }
+  for (const model of models) {
+    if (model.id && isOfflineAsrModel(model)) ids.add(model.id)
+  }
+  return [...ids]
+}
+
+export function isSelectableInstalledModel(item: ModelViewItem): boolean {
+  const state = (item.state || '').toUpperCase()
+  const installed =
+    item.installedOnDisk || ['INSTALLED', 'VERIFIED', 'READY', 'LOADED'].includes(state)
+  const blocked =
+    (item.verification || '').toLowerCase() === 'blocked' ||
+    state === 'BLOCKED' ||
+    state === 'DISABLED' ||
+    Boolean(item.blockedReason)
+  return installed && !blocked
+}
+
 export const CAPTION_STYLES: CaptionStyle[] = ['capsule', 'ink', 'frost', 'blue']
 export const CAPTION_STYLE_STORAGE_KEY = 'voxkite.caption-style.v1'
 export const MIN_CAPTION_FONT_SIZE = 16

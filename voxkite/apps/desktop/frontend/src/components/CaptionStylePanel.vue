@@ -13,6 +13,7 @@ import {
 
 const props = withDefaults(
   defineProps<{
+    streamingHint: string
     mode: CaptionMode
     captionStyle: CaptionStyle
     fontSize: number
@@ -138,7 +139,7 @@ function onRangeInput(event: Event, emitFn: (value: number) => void) {
     </div>
 
     <p data-testid="caption-mode-hint" class="mt-1.5 text-xs leading-relaxed text-[var(--muted)]">
-      {{ mode === 'streaming' ? msg.captionModeStreamingHint : msg.captionModeSegmentedHint }}
+      {{ mode === 'streaming' ? streamingHint : msg.captionModeSegmentedHint }}
     </p>
 
     <div v-if="expanded" class="mt-3 space-y-3">

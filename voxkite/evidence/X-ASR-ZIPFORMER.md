@@ -44,3 +44,10 @@
 使用 `sherpa-onnx-go/v2` 原生 `OnlineRecognizer` 以 200ms 音频分片实测 `test_wavs/0.wav`：
 - `160ms`：`partials=23`，输出 `"昨天是 monday， today is 礼八二， the day after tomorrow 是星期三"`
 - `480ms`：`partials=14`，输出 `"昨天是 Monday， today is 礼拜二， the day after tomorrow 是星期"`
+
+## 目录驱动的同系列适配回归（Intel Mac / CPU）
+
+- 适用范围：已编译的 `sherpa-onnx` 中英 Zipformer2 transducer。目录声明 `asr_family: "zipformer2-transducer"`、`task: "asr"`、`format: "onnx"`，能力为 `offline` 或 `true_streaming` 二选一。根目录各有唯一的 encoder、decoder、joiner ONNX 图与 tokens.txt；不支持未知架构或歧义布局。同一 ID 在有效目录中仍须唯一确定版本。保留直连旧 SDK 的兼容入口，不改变默认模型、许可或信任策略。
+- `go test ./internal/model ./runtime/embedded ./providers/sherpa ./cmd/voxkite` 通过。合成别名测试覆盖不同文件后缀、目录解析、离线与真流式路由、禁用和未验证策略，以及兼容接口与嵌入式演示页面发现。
+- 桌面 preferences / services 定向测试通过，覆盖冷目录、保存后重启、模型用途隔离、录音与文件转写。前端 `pnpm build` 与 14 套 152 项测试通过，包含「语音转写 → 实时录音 → 流式字幕模型」到音频设置的跳转、聚焦和不自动保存。
+- 可选原生回归：将目录所列三套 X-ASR 官方文件与 SenseVoice 的 `test_wavs/zh.wav` 按 `<隔离目录>/<model-id>/<relative_path>` 置于隔离目录，设置 `VOXKITE_ASR_FAMILY_FIXTURES` 后运行 `go test -tags native ./providers/sherpa -run '^TestCatalogFamilyNativeAliases$' -count=1 -v`。文件逐项校验 SHA-256 和大小，改用三个未注册的别名与不同版本；06-03 离线解码与 160ms、480ms 两条真流式路径均返回非空文字。该项仅验证适配、加载和推理，不代表识别准确率、许可审核或发布批准。未接入麦克风、未安装应用、未写用户模型库。

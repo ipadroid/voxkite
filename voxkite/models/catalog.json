@@ -4362,6 +4362,7 @@
     },
     {
       "id": "x-asr-zipformer-zh-en-punct-int8",
+      "asr_family": "zipformer2-transducer",
       "version": "2026-06-03",
       "provider": "sherpa-onnx",
       "task": "asr",
@@ -4422,6 +4423,7 @@
     },
     {
       "id": "x-asr-160ms-streaming-zipformer-zh-en-punct-int8",
+      "asr_family": "zipformer2-transducer",
       "version": "2026-06-05",
       "provider": "sherpa-onnx",
       "task": "asr",
@@ -4482,6 +4484,7 @@
     },
     {
       "id": "x-asr-480ms-streaming-zipformer-zh-en-punct-int8",
+      "asr_family": "zipformer2-transducer",
       "version": "2026-06-05",
       "provider": "sherpa-onnx",
       "task": "asr",

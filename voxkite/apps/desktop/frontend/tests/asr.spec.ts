@@ -84,6 +84,7 @@ async function mountAsrPage(locale = 'zh-CN') {
     history: createMemoryHistory(),
     routes: [
       { path: '/asr', component: AsrPage },
+      { path: '/settings', component: { template: '<div />' } },
       { path: '/models', component: { template: '<div />' } }
     ]
   })
@@ -906,7 +907,56 @@ describe('D03 实时模型选择与悬浮字幕', () => {
     wrapper.unmount()
   })
 
-  it('悬浮字幕：实时固定 zipformer，分段用普通所选模型（空自动），均带四样式参数', async () => {
+  it('links from the recording controls to the single caption preference', async () => {
+    const mock = createMockBridge()
+    setSpeechBridge(mock.bridge)
+    const { router, wrapper, prefStore, speechStore } = await mountAsrPage()
+    prefStore.preferences.audio.captionModel = 'future-live'
+    await flushPromises()
+    const link = wrapper.get('[data-testid="caption-model-settings"]')
+    expect(link.text()).toContain('future-live')
+    speechStore.realtimeState = 'recording'
+    await flushPromises()
+    expect(wrapper.find('[data-testid="caption-model-settings"]').exists()).toBe(false)
+    speechStore.realtimeState = 'idle'
+    await flushPromises()
+    await wrapper.get('[data-testid="caption-model-settings"]').trigger('click')
+    await flushPromises()
+    expect(router.currentRoute.value.fullPath).toBe('/settings?tab=audio&focus=caption-model')
+    expect(mock.bridge.startRealtime).not.toHaveBeenCalled()
+    wrapper.unmount()
+  })
+
+  it('uses the configured true-streaming variant in the caption hint and keeps it out of offline selectors', async () => {
+    const mock = createMockBridge()
+    setSpeechBridge(mock.bridge)
+    const { wrapper, runtimeStore, prefStore } = await mountAsrPage()
+    const online = 'future-realtime-bilingual'
+    const offline = 'future-offline-bilingual'
+    prefStore.preferences.audio.captionModel = online
+    runtimeStore.snapshot.models = [online, offline].map(id => ({
+      id, task: 'asr', capabilities: [id === online ? 'true_streaming' : 'offline'],
+      state: 'ready', refCount: 0, verification: 'verified', provider: 'sherpa-onnx', version: 'fixture'
+    }))
+    runtimeStore.snapshot.capabilities.asr.modelId = online
+    await wrapper.get('[data-testid="tab-settings"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.get('[data-testid="caption-mode-hint"]').text()).toContain(online)
+    expect(wrapper.get('[data-testid="realtime-model"]').text()).not.toContain(online)
+    await wrapper.get('[data-testid="tab-batch"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.get('[data-testid="file-model"]').text()).not.toContain(online)
+    expect(wrapper.get('[data-testid="file-model"]').text()).toContain(offline)
+    await wrapper.get('[data-testid="tab-realtime"]').trigger('click')
+    await wrapper.get('[data-testid="start-captions"]').trigger('click')
+    await flushPromises()
+    expect(mock.bridge.startRealtime).toHaveBeenCalledWith(expect.objectContaining({ captions: true, model: online, mode: 'raw' }))
+    await wrapper.get('[data-testid="btn-stop-realtime"]').trigger('click')
+    await flushPromises()
+    wrapper.unmount()
+  })
+
+  it('悬浮字幕：实时默认 zipformer，分段用普通所选模型（空自动），均带四样式参数', async () => {
     const mock = createMockBridge()
     setSpeechBridge(mock.bridge)
     const { wrapper, speechStore } = await mountAsrPage()
@@ -1014,7 +1064,7 @@ describe('D03 实时模型选择与悬浮字幕', () => {
     expect(wrapper.get('[data-testid="caption-panel-toggle"]').attributes('aria-expanded')).toBe('false')
     expect(wrapper.find('[data-testid="caption-font-size"]').exists()).toBe(false)
     expect(wrapper.get('[data-testid="caption-mode-hint"]').text()).toContain('zipformer-streaming-zh-en')
-    expect(wrapper.get('[data-testid="caption-mode-hint"]').text()).toContain('固定')
+    expect(wrapper.get('[data-testid="caption-mode-hint"]').text()).not.toContain('固定')
 
     await wrapper.get('[data-testid="caption-mode-segmented"]').trigger('click')
     expect(speechStore.captionMode).toBe('segmented')
@@ -1057,7 +1107,7 @@ describe('D03 实时模型选择与悬浮字幕', () => {
     await wrapper.get('[data-testid="tab-settings"]').trigger('click')
 
     expect(wrapper.get('[data-testid="caption-mode-hint"]').text()).toContain('zipformer-streaming-zh-en')
-    expect(wrapper.get('[data-testid="caption-mode-hint"]').text()).toContain('Always')
+    expect(wrapper.get('[data-testid="caption-mode-hint"]').text()).not.toContain('Always')
     await wrapper.get('[data-testid="caption-mode-segmented"]').trigger('click')
     expect(wrapper.get('[data-testid="caption-mode-hint"]').text()).toContain('selected above')
     expect(wrapper.get('[data-testid="caption-mode-hint"]').text()).toContain('auto')
