@@ -252,3 +252,16 @@ tar --format pax -cf - Voxkite.app | xz -T1 --x86 --lzma2=preset=9e > VoxKite-ma
 2. 对每个 worktree 用 `git -C "$worktree" status --short --untracked-files=all --ignored=matching` 检查本地内容。查实任务已结束、文件均可恢复后，用 `git worktree remove -- "$worktree"` 移除。临时开发分支无 checkout 且 `git merge-base --is-ancestor "$branch" main` 成功后，用 `git branch -d -- "$branch"` 删除。独有提交已通过 cherry-pick 全部落地的分支，按 [AGENTS.md 的备份规则](AGENTS.md#定期清理开发环境) 另行核对和归档。
 3. 对选定的测试目录先用 `lsof +D "$candidate"` 查占用，对单个文件用 `lsof "$candidate"`。结合任务和进程状态确认路径闲置后，只删除明确选中的文件或目录。避免对整个系统临时目录、项目模型库或共享 Go 缓存做批量删除。
 4. 复查 Git 状态和磁盘空间，记录清理日期、数量、空间变化和恢复位置。
+
+### 独立更新模型清单（维护者）
+
+桌面安装包继续自带基础清单。维护者可以独立交付一个已签名的增量 JSON（沿用
+`schema_version: 1` 和 `entries`），把原始文件字节的 Ed25519 签名存成同名
+`.sig`（小写十六进制）。仅列经核验、可商用和再分发、归档及所有文件都具有长度和
+SHA-256 的条目；增量条目必须使用新的模型 ID，不替换安装包已经定义的 ID。
+
+启动桌面端时注入 `VOXKITE_CATALOG_UPDATE_FILE`（增量文件的绝对路径）与
+`VOXKITE_CATALOG_UPDATE_PUBLIC_KEY`（独立部署的 32 字节公钥，十六进制）。
+不要从同一次下载信任公钥。完整退出并重新启动桌面和受管服务后，模型页与受管服务
+会使用同一份已验证清单。无配置、签名失败或清单不合规时继续使用基础清单，不会自动
+下载或切换模型。首版不设置公开清单站点或生成生产密钥，也不改变外接受管之外服务的目录。

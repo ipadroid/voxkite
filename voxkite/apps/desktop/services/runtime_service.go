@@ -248,6 +248,7 @@ type RuntimeService struct {
 // NewRuntimeService 构造 RuntimeService 实例。
 func NewRuntimeService(cfg RuntimeConfig) *RuntimeService {
 	norm := cfg.withDefaults()
+	norm.CatalogPath = resolveCatalogOverlay(norm.CatalogPath, norm.DataDir)
 	return &RuntimeService{
 		cfg: norm,
 		snapshot: RuntimeSnapshot{

@@ -1,0 +1,90 @@
+package model
+
+import (
+	"crypto/ed25519"
+	"crypto/rand"
+	"encoding/hex"
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+func TestSignedCatalogOverlay(t *testing.T) {
+	key, signer, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	entry := Entry{
+		ID: "fixture-zipformer", Version: "v1", Provider: "sherpa-onnx", Task: "asr", Format: "onnx", Quantization: "int8",
+		Files:   []FileEntry{{RelativePath: "encoder.onnx", Size: 1, SHA256: strings.Repeat("a", 64)}},
+		Archive: &Archive{URL: "https://example.org/fixture.tar.bz2", Size: 1, SHA256: strings.Repeat("b", 64)},
+		License: "Apache-2.0", LicenseURL: "https://example.org/license", Redistribution: PermissionAllowed, CommercialUse: PermissionAllowed,
+		SourceURL: "https://example.org/source", SourceCommit: "fixture-pin", NativeCompat: []string{"darwin-amd64"},
+		Capabilities: []string{"offline"}, Verification: VerificationVerified, VerifiedAt: "2026-12-15T00:00:00Z", VerifiedBy: "test", Evidence: "evidence/test.md",
+	}
+	d := t.TempDir()
+	base := filepath.Join(d, "base.json")
+	write := func(path string, catalog Catalog) []byte {
+		t.Helper()
+		data, err := json.Marshal(catalog)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, data, 0600); err != nil {
+			t.Fatal(err)
+		}
+		return data
+	}
+	bundled := entry
+	bundled.ID = "bundled-zipformer"
+	write(base, Catalog{SchemaVersion: 1, Entries: []Entry{bundled}})
+	overlay := filepath.Join(d, "overlay.json")
+	sign := func(c Catalog) {
+		t.Helper()
+		data := write(overlay, c)
+		if err := os.WriteFile(overlay+".sig", []byte(hex.EncodeToString(ed25519.Sign(signer, data))), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	work := filepath.Join(d, "effective")
+	sign(Catalog{SchemaVersion: 1, Entries: []Entry{entry}})
+	effective, err := PrepareCatalogOverlay(base, overlay, hex.EncodeToString(key), work)
+	if err != nil {
+		t.Fatal(err)
+	}
+	loaded, err := Load(effective)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range []string{entry.ID, bundled.ID} {
+		if _, found := loaded.Find(id, "v1"); !found {
+			t.Fatalf("effective catalog lacks %q", id)
+		}
+	}
+	t.Run("data must match signature", func(t *testing.T) {
+		e := entry
+		e.ID = "different-model"
+		write(overlay, Catalog{SchemaVersion: 1, Entries: []Entry{e}})
+		if _, err := PrepareCatalogOverlay(base, overlay, hex.EncodeToString(key), work); err == nil {
+			t.Fatal("accepted mismatched signature")
+		}
+	})
+	t.Run("cannot replace a bundled ID or weaken licensing", func(t *testing.T) {
+		unlicensed := entry
+		unlicensed.CommercialUse = PermissionUnknown
+		for _, e := range []Entry{bundled, unlicensed} {
+			sign(Catalog{SchemaVersion: 1, Entries: []Entry{e}})
+			if _, err := PrepareCatalogOverlay(base, overlay, hex.EncodeToString(key), work); err == nil {
+				t.Fatalf("accepted invalid entry %s", e.ID)
+			}
+		}
+	})
+	t.Run("failure does not replace an active snapshot", func(t *testing.T) {
+		e, err := Load(effective)
+		if err != nil || len(e.Entries) != 2 {
+			t.Fatalf("previous effective artifact was overwritten: %v, %#v", err, e)
+		}
+	})
+}
