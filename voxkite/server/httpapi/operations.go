@@ -25,6 +25,7 @@ type operation struct {
 	ID        string
 	State     operationState
 	ErrorCode speech.Code
+	Progress  downloadProgress
 }
 
 type operationEntry struct {

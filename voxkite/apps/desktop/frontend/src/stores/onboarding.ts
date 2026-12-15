@@ -67,9 +67,8 @@ export const useOnboardingStore = defineStore('onboarding', () => {
       if (loaded.selectedInputDevice) {
         selectedDeviceId.value = loaded.selectedInputDevice
       }
-      if (loaded.acceptedLicenses) {
-        acceptedLicenses.value = { ...loaded.acceptedLicenses }
-      }
+      // A previous version's ID-only license flag is not consent to different artifacts.
+      acceptedLicenses.value = {}
       const shouldShow = await bridge.shouldShowWizard()
       wizardOpen.value = shouldShow
       if (shouldShow) {
@@ -111,6 +110,8 @@ export const useOnboardingStore = defineStore('onboarding', () => {
     try {
       const report = await bridge.detectEnvironment()
       environment.value = report
+      const kit = report.recommendedModels.find(m => m.kitProgress)?.kitProgress
+      if (kit) modelProgressMap.value['dictation-basic'] = kit
     } catch (err) {
       envError.value = extractErrorMessage(err, '环境检测失败')
     } finally {
@@ -277,6 +278,7 @@ export const useOnboardingStore = defineStore('onboarding', () => {
     const bridge = getOnboardingBridge()
     try {
       const ref = await bridge.installModel(modelID, true)
+      if (modelProgressMap.value[modelID]?.operationId === ref.operationId) return
       modelProgressMap.value = {
         ...modelProgressMap.value,
         [modelID]: {
@@ -302,14 +304,7 @@ export const useOnboardingStore = defineStore('onboarding', () => {
     const bridge = getOnboardingBridge()
     try {
       await bridge.cancelInstall(op.operationId)
-      modelProgressMap.value = {
-        ...modelProgressMap.value,
-        [modelID]: {
-          ...op,
-          stage: 'cancelled',
-          updatedAt: new Date().toISOString()
-        }
-      }
+      // Only the daemon's terminal event can acknowledge cancellation.
     } catch (err) {
       modelErrorMap.value = {
         ...modelErrorMap.value,
@@ -333,9 +328,13 @@ export const useOnboardingStore = defineStore('onboarding', () => {
         [ev.modelId]: ev.error.message || ev.error.code
       }
     }
+    if (ev.modelId === 'dictation-basic') {
+      if (['failed','completed','cancelled'].includes(ev.stage)) void detectEnvironment()
+      return
+    }
     if (ev.stage === 'completed' && environment.value) {
       const updatedModels = environment.value.recommendedModels.map((m) =>
-        m.id === ev.modelId ? { ...m, state: 'ready' } : m
+        m.id === ev.modelId ? { ...m, state: 'installed' } : m
       )
       const installed = Array.from(
         new Set([...environment.value.verifiedInstalledModels, ev.modelId])

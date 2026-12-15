@@ -161,6 +161,12 @@ func TestModelInstallerProgressCancelAndRetry(t *testing.T) {
 			mu.Unlock()
 			w.WriteHeader(http.StatusAccepted)
 			_ = json.NewEncoder(w).Encode(map[string]string{"operation_id": opID})
+		case strings.HasPrefix(r.URL.Path, "/v1/operations/") && r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/cancel"):
+			id := strings.TrimSuffix(strings.TrimPrefix(r.URL.Path, "/v1/operations/"), "/cancel")
+			mu.Lock()
+			opStates[id] = "canceled"
+			mu.Unlock()
+			w.WriteHeader(http.StatusAccepted)
 		case strings.HasPrefix(r.URL.Path, "/v1/operations/") && r.Method == http.MethodGet:
 			opID := strings.TrimPrefix(r.URL.Path, "/v1/operations/")
 			mu.Lock()
@@ -168,7 +174,9 @@ func TestModelInstallerProgressCancelAndRetry(t *testing.T) {
 			opPollCounts[opID] = count
 			errCode := opErrCodes[opID]
 			state := "running"
-			if strings.Contains(opID, "sensevoice-int8") {
+			if opStates[opID] == "canceled" {
+				state = "canceled"
+			} else if strings.Contains(opID, "sensevoice-int8") {
 				if count == 1 {
 					state = "running"
 				} else if errCode != "" {
@@ -234,6 +242,7 @@ func TestModelInstallerProgressCancelAndRetry(t *testing.T) {
 	if err := installer.CancelInstall(ref3.OperationID); err != nil {
 		t.Fatalf("CancelInstall failed: %v", err)
 	}
+	waitForOpStage(t, installer, ref3.OperationID, ModelStageCancelled, 2*time.Second)
 	ev3, ok := installer.GetOperation(ref3.OperationID)
 	if !ok || ev3.Stage != ModelStageCancelled {
 		t.Fatalf("expected cancelled stage, got %+v", ev3)

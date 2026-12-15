@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import DownloadMeter from './DownloadMeter.vue'
 import { LOCAL_PARAKEET_ID } from '@/types/models'
 import { computed, nextTick, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
@@ -181,7 +182,7 @@ const isFailed = computed(() => {
 
 const isInstalled = computed(() => {
   const st = props.detail?.state ?? ''
-  return props.detail?.installedOnDisk || st !== '' && st !== 'ABSENT' && st !== 'not_installed' && st !== 'unknown'
+  return props.detail?.installedOnDisk || /^(verified|installed|ready|loaded|loading|unloading)$/i.test(st)
 })
 
 const isLoaded = computed(() => {
@@ -409,15 +410,14 @@ function handleDeleteConfirm() {
                 class="v-btn v-btn-secondary px-2 py-1 text-xs"
                 :disabled="busy"
                 :aria-label="msg.table.cancelAria.replace('{id}', detail.id)"
+                v-if="effectiveProgress?.cancelable !== false"
                 data-testid="dialog-cancel-install-btn"
                 @click="emit('cancel-install', detail.id)"
               >
                 {{ msg.actions.cancel }}
               </button>
             </div>
-            <div class="mt-2 h-2 w-full overflow-hidden rounded-full bg-white/80">
-              <div class="h-full w-2/5 animate-pulse rounded-full bg-[var(--accent)]" />
-            </div>
+            <DownloadMeter :progress="effectiveProgress"/>
           </div>
 
 
@@ -428,7 +428,7 @@ function handleDeleteConfirm() {
             data-testid="not-downloadable-notice"
             class="rounded-lg border border-[var(--warn-line)] bg-[var(--warn-light)] p-3.5 text-[var(--warn)]"
           >
-            {{ msg.detail.notDownloadableNotice }}
+            {{ detail.verification !== 'verified' ? (locale === 'en' ? 'This model is not approved for download.' : '此模型尚未获准下载。') : msg.detail.notDownloadableNotice }}
           </div>
           <div
             v-else-if="!isInstalled && !isDownloading"

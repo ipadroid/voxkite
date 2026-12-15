@@ -36,6 +36,10 @@ export interface CatalogModelItem {
   redistribution: string
   sourceUrl?: string
   archiveSizeBytes: number
+  installBytes?: number
+  supportsKit?: boolean
+  canDownload?: boolean
+  kitProgress?: ModelProgressEvent
   sha256?: string
   state: string
   refCount: number
@@ -55,6 +59,7 @@ export interface ModelProgressEvent {
   modelId: string
   stage: ModelInstallStage
   bytesDone: number
+  cancelable?: boolean
   bytesTotal: number
   error?: ServiceError
   updatedAt: string

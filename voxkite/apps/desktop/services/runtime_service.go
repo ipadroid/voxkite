@@ -1400,6 +1400,11 @@ func (s *RuntimeService) refreshSnapshot(ctx context.Context) (RuntimeSnapshot, 
 		}
 	}
 
+	inv := client.inventory(ctx)
+	for i := range models {
+		m := &models[i]
+		m.State = inv.state(m.ID, m.Version, m.State)
+	}
 	caps := deriveCapabilities(models)
 	if client.cleanupModel != "" {
 		caps.Text.ModelID = client.cleanupModel
@@ -1517,7 +1522,7 @@ func deriveCapabilities(models []ModelResidencyInfo) CapabilitySet {
 			}
 		}
 		for _, m := range list {
-			if m.Verification == "verified" {
+			if m.Verification == "verified" && (strings.EqualFold(m.State, "INSTALLED") || strings.EqualFold(m.State, "VERIFIED")) {
 				return CapabilityItem{Task: task, Status: CapabilityAvailable, ModelID: m.ID}
 			}
 		}

@@ -15,6 +15,8 @@ import {
   Square,
   X
 } from 'lucide-vue-next'
+import SpeechKit from './SpeechKit.vue'
+import DownloadMeter from './DownloadMeter.vue'
 import logoUrl from '@/assets/voxkite_logo.svg'
 import { onboardingMessages } from '@/locales/onboarding'
 import { useDialogFocus } from '@/composables/useDialogFocus'
@@ -56,6 +58,9 @@ function formatModelSize(bytes: number): string {
   return `${Math.round(bytes / 1024)} KB`
 }
 
+const useKit = computed(() => store.recommendedModels.length === 2 &&
+  store.recommendedModels.every(m => m.supportsKit && m.canDownload) &&
+  store.recommendedModels.some(m => !isModelInstalled(m)))
 function isModelInstalled(m: CatalogModelItem): boolean {
   const s = (m.state || '').toLowerCase()
   return (
@@ -419,9 +424,16 @@ onUnmounted(() => {
             {{ store.environment.catalogError.message }}
           </div>
 
+          <SpeechKit
+            v-if="useKit" class="mt-3" :items="store.recommendedModels"
+            :progress="store.modelProgressMap['dictation-basic']"
+            :error="store.modelErrorMap['dictation-basic']"
+            @install="store.toggleLicenseAccepted('dictation-basic', true); store.installModel('dictation-basic')"
+            @cancel="store.cancelInstall('dictation-basic')"
+          />
           <div class="mt-3 space-y-3">
             <div
-              v-for="model in store.recommendedModels"
+              v-for="model in (useKit ? [] : store.recommendedModels)"
               :key="model.id"
               class="rounded-[var(--radius-control)] border border-[var(--line)] p-3.5"
               :data-testid="`model-card-${model.id}`"
@@ -503,15 +515,14 @@ onUnmounted(() => {
                   <button
                     type="button"
                     class="rounded border border-[var(--line)] px-2 py-0.5 text-xs text-[var(--ink)] hover:bg-[var(--bg)] cursor-pointer"
+                    v-if="store.modelProgressMap[model.id]?.cancelable !== false"
                     :data-testid="`cancel-btn-${model.id}`"
                     @click="store.cancelInstall(model.id)"
                   >
                     {{ msg.step3.cancelBtn }}
                   </button>
                 </div>
-                <div class="mt-2 h-2 w-full overflow-hidden rounded-full bg-[var(--bg)]">
-                  <div class="indeterminate-bar h-full w-1/3 rounded-full bg-[var(--accent)]" />
-                </div>
+                <DownloadMeter :progress="store.modelProgressMap[model.id]"/>
               </div>
 
               <!-- 错误提示 -->

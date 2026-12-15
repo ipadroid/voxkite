@@ -18,6 +18,7 @@ import {
   Trash2,
   Volume2
 } from 'lucide-vue-next'
+import SpeechKit from '@/components/SpeechKit.vue'
 import PageHeader from '@/components/PageHeader.vue'
 import StatusIndicator from '@/components/StatusIndicator.vue'
 import SectionTabs from '@/components/SectionTabs.vue'
@@ -277,6 +278,14 @@ const missingLabels = computed(() => capabilityCards.value
       </template>
     </PageHeader>
 
+    <SpeechKit
+      v-if="['all','asr_vad'].includes(modelsStore.abilityFilter)"
+      :items="modelsStore.models"
+      :busy="modelsStore.isModelBusy('dictation-basic')"
+      :progress="modelsStore.progressByModel['dictation-basic']"
+      @install="modelsStore.setLicenseAccepted('dictation-basic', true); modelsStore.installModel('dictation-basic')"
+      @cancel="modelsStore.cancelInstall('dictation-basic')"
+    />
     <div class="filters">
       <SectionTabs prefix="ability-tab" :label="msg.title" :active="modelsStore.abilityFilter"
         :items="categories" @choose="modelsStore.setAbilityFilter"/>

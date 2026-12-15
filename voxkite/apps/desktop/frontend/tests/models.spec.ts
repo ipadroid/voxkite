@@ -297,6 +297,41 @@ describe('ModelsPage (UI06 / UI15)', () => {
     setActivePinia(createPinia())
   })
 
+  it('prepares only missing speech components, shows real bytes and waits for cancel acknowledgement', async () => {
+    const { bridge, emit } = createMockModelsBridge()
+    const list = await bridge.listCatalog(true)
+    for (const model of list.filter(m => m.recommended)) {
+      model.supportsKit = true
+      model.canDownload = true
+      if (model.id === 'sensevoice-int8') {
+        model.state = 'ABSENT'
+        model.installedOnDisk = false
+      }
+    }
+    setModelsBridge(bridge)
+    const wrapper = mount(ModelsPage, { global: { plugins: [createDesktopI18n('zh-CN')] } })
+    await flushPromises()
+    const button = wrapper.get('[data-testid="kit-install"]')
+    expect(button.attributes('disabled')).toBeDefined()
+    expect(wrapper.get('[data-testid="speech-kit"]').text()).toContain('155.5 MiB')
+    await wrapper.get('[data-testid="kit-license"]').setValue(true)
+    await button.trigger('click')
+    await flushPromises()
+    expect(bridge.installModel).toHaveBeenCalledWith('dictation-basic', true)
+    const ev = { operationId:'op-dictation-basic',modelId:'dictation-basic',stage:'downloading',bytesDone:42,bytesTotal:100,cancelable:true,updatedAt:new Date().toISOString() }
+    emit('model.progress',ev)
+    await flushPromises()
+    expect(wrapper.get('[data-testid="speech-kit"]').text()).toContain('42%')
+    await wrapper.get('[data-testid="kit-cancel"]').trigger('click')
+    await flushPromises()
+    expect(bridge.cancelInstall).toHaveBeenCalledWith('op-dictation-basic')
+    expect(wrapper.get('[data-testid="speech-kit"]').text()).toContain('42%')
+    emit('model.progress',{...ev,stage:'cancelled'})
+    await flushPromises()
+    expect(wrapper.find('[data-testid="kit-install"]').exists()).toBe(true)
+    wrapper.unmount()
+  })
+
   it('shows all supported models by default, filters by ability tabs, and toggles technical details', async () => {
     const { bridge } = createMockModelsBridge()
     setModelsBridge(bridge)
