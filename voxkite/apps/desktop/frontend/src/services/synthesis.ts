@@ -16,7 +16,7 @@ export interface SynthesisBridge {
   selectOutputDevice(id: string): Promise<void>
   synthesizeAndPlay(req: SynthesizeRequest): Promise<TaskRef>
   cancelSynthesis(taskId: string): Promise<void>
-  stopPlayback(): Promise<void>
+  stopPlayback(taskId: string): Promise<void>
   exportWAV(req: SynthesizeRequest, outPath: string): Promise<ExportWAVResult>
   pickExportWavPath(defaultFilename: string): Promise<string>
   onProgress(handler: (ev: TTSProgressEvent) => void): () => void
@@ -49,7 +49,9 @@ export const wailsSynthesisBridge: SynthesisBridge = {
   selectOutputDevice: (id: string) => callSynthesis<void>('SelectOutputDevice', id),
   synthesizeAndPlay: (req: SynthesizeRequest) => callSynthesis<TaskRef>('SynthesizeAndPlay', req),
   cancelSynthesis: (taskId: string) => callSynthesis<void>('CancelSynthesis', taskId),
-  stopPlayback: () => callSynthesis<void>('StopPlayback'),
+  stopPlayback: async (taskId) => {
+    await callSynthesis<boolean>('StopPlaybackForTask', taskId)
+  },
   exportWAV: (req: SynthesizeRequest, outPath: string) =>
     callSynthesis<ExportWAVResult>('ExportWAV', req, outPath),
   async pickExportWavPath(defaultFilename: string): Promise<string> {

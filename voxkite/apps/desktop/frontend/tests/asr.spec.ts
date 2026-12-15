@@ -109,6 +109,58 @@ describe('AsrPage UI02 / UI02b', () => {
     vi.clearAllMocks()
   })
 
+  it('uses the application microphone after cold start, change and reset, not the first enumerated default', async () => {
+    const mock = createMockBridge()
+    setSpeechBridge(mock.bridge)
+    const { wrapper, speechStore, prefStore } = await mountAsrPage()
+    prefStore.preferences.audio.inputDeviceId = 'mic-2'
+    await speechStore.loadDevices()
+    expect(speechStore.selectedDeviceId).toBe('mic-2')
+    await wrapper.get('[data-testid="btn-start-realtime"]').trigger('click')
+    await flushPromises()
+    expect(mock.bridge.startRealtime).toHaveBeenCalledWith(expect.objectContaining({ deviceId: 'mic-2' }))
+    await speechStore.stopRealtime()
+    await speechStore.selectDevice('mic-1')
+    expect(speechStore.selectedDeviceId).toBe('mic-1')
+    await prefStore.applyDeviceSelections('mic-2', '')
+    expect(speechStore.selectedDeviceId).toBe('mic-2')
+    await prefStore.applyDeviceSelections('', '')
+    await speechStore.loadDevices()
+    expect(speechStore.selectedDeviceId).toBe('')
+    await speechStore.startRealtime()
+    expect(mock.bridge.startRealtime).toHaveBeenLastCalledWith(expect.objectContaining({ deviceId: '' }))
+    await speechStore.cancelRealtime()
+    wrapper.unmount()
+  })
+
+  it('keeps controls on foreign failures, ignores foreign levels and handles failure before start returns', async () => {
+    const mock = createMockBridge()
+    setSpeechBridge(mock.bridge)
+    const { wrapper, speechStore } = await mountAsrPage()
+    const fail = vi.mocked(mock.bridge.onTaskFailed).mock.calls[0][0]
+    const level = vi.mocked(mock.bridge.onAudioLevel).mock.calls[0][0]
+    const event = { taskId: 'retired', kind: 'asr.realtime', stage: 'failed', progress: 0, terminal: true, message: 'disconnected' }
+    await speechStore.startRealtime()
+    fail(event)
+    level({ sessionId: 'retired', rms: 0.99, peak: 1, bars: [], db: -1, overflowCount: 0, droppedBytes: 0 })
+    await flushPromises()
+    expect(speechStore.lastError).toBeNull()
+    expect(speechStore.level.rms).not.toBe(0.99)
+    expect(wrapper.find('[data-testid="btn-stop-realtime"]').exists()).toBe(true)
+    await speechStore.stopRealtime()
+    fail({ ...event, taskId: 'rt-1-1' })
+    expect(speechStore.realtimeState).toBe('completed')
+    vi.mocked(mock.bridge.startRealtime).mockImplementationOnce(async () => {
+      fail({ ...event, taskId: 'rt-2-2' })
+      fail(event)
+      return { taskId: 'rt-2-2', sessionId: 'rt-2-2' }
+    })
+    await speechStore.startRealtime()
+    expect(speechStore.realtimeState).toBe('error')
+    expect(speechStore.lastError?.message).toBe('disconnected')
+    wrapper.unmount()
+  })
+
   it('defaults to fast mode and handles realtime recording with generation guard', async () => {
     const mock = createMockBridge()
     setSpeechBridge(mock.bridge)

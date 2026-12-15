@@ -131,12 +131,13 @@ type VocabApplier interface {
 
 // HistoryRecord 描述写入本地可选历史的记录项（不含原始音频）。
 type HistoryRecord struct {
-	SessionID  string
-	RawText    string
-	FinalText  string
-	Mode       string
-	TargetApp  string
-	DurationMs int64
+	DeliveryStatus platform.DeliveryStatus
+	SessionID      string
+	RawText        string
+	FinalText      string
+	Mode           string
+	TargetApp      string
+	DurationMs     int64
 }
 
 // HistoryAppender 抽象可选本地历史写入（由 PreferenceService 适配，关闭时不落盘）。

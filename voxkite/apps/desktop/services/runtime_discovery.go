@@ -172,25 +172,30 @@ func verifyVoxkiteIdentity(ctx context.Context, endpoint, tokenFile string) (*Ru
 }
 
 // discoverExistingDaemon 先检查受管元数据，再探测默认外部服务端点。
-func discoverExistingDaemon(ctx context.Context, cfg RuntimeConfig) (*discoveredDaemon, bool) {
+// A live PID without a successful identity check is neither a connected
+// daemon nor proof that the port is free. Never erase ownership on I/O errors.
+func discoverExistingDaemon(ctx context.Context, cfg RuntimeConfig) (*discoveredDaemon, *ServiceError) {
 	// 1. 检查此前记录的受管实例（需同时校验 PID 存活 + HTTP/Token 身份，防止 PID 重用误判）
-	if st, err := readManagedState(cfg.DataDir); err == nil && st.Endpoint != "" && st.TokenFile != "" {
-		if isProcessAlive(st.PID) {
-			if client, err := verifyVoxkiteIdentity(ctx, st.Endpoint, st.TokenFile); err == nil {
-				client.cleanupModel = st.CleanupModel
-				return &discoveredDaemon{
-					client:               client,
-					ownership:            OwnershipManaged,
-					allowLocalUnverified: st.AllowLocalUnverified, localParakeetActive: st.LocalParakeetActive,
-					pid:            st.PID,
-					externalAccess: st.ExternalAccess,
-					tokenFile:      st.TokenFile,
-				}, true
-			}
-		}
-		// 若状态过期或无效，清理陈旧元数据
-		clearManagedState(cfg.DataDir)
+	st, stateErr := readManagedState(cfg.DataDir)
+	if stateErr != nil && !errors.Is(stateErr, os.ErrNotExist) {
+		return nil, &ServiceError{Code: "UNAVAILABLE", Message: "暂时无法读取本地服务状态，请稍后重试", Retryable: true}
 	}
+	if stateErr == nil && isProcessAlive(st.PID) {
+		if client, err := verifyVoxkiteIdentity(ctx, st.Endpoint, st.TokenFile); err == nil {
+			client.cleanupModel = st.CleanupModel
+			return &discoveredDaemon{
+				client:               client,
+				ownership:            OwnershipManaged,
+				allowLocalUnverified: st.AllowLocalUnverified, localParakeetActive: st.LocalParakeetActive,
+				pid:            st.PID,
+				externalAccess: st.ExternalAccess,
+				tokenFile:      st.TokenFile,
+			}, nil
+		}
+		return nil, &ServiceError{Code: "UNAVAILABLE", Message: "本地服务仍在运行，暂时无法确认其状态，请稍后重试", Retryable: true}
+	}
+	// Leave dead records for the next owner to replace under the daemon lock.
+	// An unlocked discovery must not remove a concurrent launcher's newer state.
 
 	// 2. 检查默认外部客户端端点（如 CLI 或其他客户端先启动的 voxkite serve）
 	extEndpoint := fmt.Sprintf("http://127.0.0.1:%d", cfg.ExternalPort)
@@ -202,7 +207,7 @@ func discoverExistingDaemon(ctx context.Context, cfg RuntimeConfig) (*discovered
 			pid:            0, // 外部进程不追踪或假定 PID，绝不误杀
 			externalAccess: true,
 			tokenFile:      extTokenFile,
-		}, true
+		}, nil
 	}
 
 	// 3. 若测试或配置指定了额外的候选发现端点
@@ -217,9 +222,9 @@ func discoverExistingDaemon(ctx context.Context, cfg RuntimeConfig) (*discovered
 				pid:            0,
 				externalAccess: true,
 				tokenFile:      cand.TokenFile,
-			}, true
+			}, nil
 		}
 	}
 
-	return nil, false
+	return nil, nil
 }

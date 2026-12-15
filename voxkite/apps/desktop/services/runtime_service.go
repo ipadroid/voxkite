@@ -727,8 +727,11 @@ func (s *RuntimeService) ConnectOrStart(externalAccess bool) (RuntimeSnapshot, e
 func (s *RuntimeService) connectLocked(ctx context.Context) (RuntimeSnapshot, error) {
 	s.setConnState(ConnConnecting, nil)
 
-	found, ok := discoverExistingDaemon(ctx, s.cfg)
-	if !ok {
+	found, discoveryErr := discoverExistingDaemon(ctx, s.cfg)
+	if discoveryErr != nil {
+		return s.discoveryPending(discoveryErr)
+	}
+	if found == nil {
 		err := &ServiceError{
 			Code:      "UNAVAILABLE",
 			Message:   "未检测到运行中的本地 AI 服务",
@@ -736,6 +739,13 @@ func (s *RuntimeService) connectLocked(ctx context.Context) (RuntimeSnapshot, er
 		}
 		s.mu.Lock()
 		s.client = nil
+		s.cmd = nil
+		s.cmdDone = nil
+		s.tokenFile = ""
+		s.snapshot.ActualPort = 0
+		s.snapshot.ExternalAccess = false
+		s.snapshot.PortFallbackNotice = ""
+		s.snapshot.Epoch++
 		s.allowLocalUnverified = false
 		s.localParakeetActive = false
 		s.snapshot.Ownership = OwnershipNone
@@ -758,6 +768,38 @@ func (s *RuntimeService) connectLocked(ctx context.Context) (RuntimeSnapshot, er
 	}
 
 	s.mu.Lock()
+	s.bindDiscoveredLocked(found)
+	s.mu.Unlock()
+
+	return s.refreshSnapshot(ctx)
+}
+
+// A transient discovery failure must not transfer ownership or spawn a
+// replacement. Keep the last verified identity for subsequent monitor ticks.
+func (s *RuntimeService) discoveryPending(err *ServiceError) (RuntimeSnapshot, error) {
+	s.mu.Lock()
+	s.snapshot.Healthy = false
+	s.snapshot.Ready = false
+	s.snapshot.ConnState = ConnReconnecting
+	s.snapshot.LastError = err
+	s.snapshot.UpdatedAt = time.Now()
+	snap := s.cloneSnapshotLocked()
+	cb := s.cfg.OnStatusChange
+	s.mu.Unlock()
+	if cb != nil {
+		cb(snap)
+	}
+	return snap, err
+}
+
+// Called with s.mu held. An external or replacement daemon never inherits
+// a process handle from the previous connection.
+func (s *RuntimeService) bindDiscoveredLocked(found *discoveredDaemon) {
+	if found.ownership != OwnershipManaged || found.pid != s.snapshot.PID || found.client.Endpoint() != s.snapshot.Endpoint {
+		s.cmd = nil
+		s.cmdDone = nil
+		s.snapshot.ManagedIdleTimeout = ""
+	}
 	s.client = found.client
 	s.tokenFile = found.tokenFile
 	s.allowLocalUnverified = found.allowLocalUnverified
@@ -771,9 +813,6 @@ func (s *RuntimeService) connectLocked(ctx context.Context) (RuntimeSnapshot, er
 	s.snapshot.PID = found.pid
 	s.snapshot.Epoch++
 	s.snapshot.LastError = nil
-	s.mu.Unlock()
-
-	return s.refreshSnapshot(ctx)
 }
 
 // StartManaged 在跨进程文件锁保护下启动受管 Daemon；若已发现合法服务则直接连接。
@@ -797,22 +836,13 @@ func (s *RuntimeService) startManagedLocked(ctx context.Context, externalAccess 
 	defer lock.release()
 
 	// 加锁后再次检查是否已有合法 Daemon（防止并发双启动）
-	if found, ok := discoverExistingDaemon(ctx, s.cfg); ok {
+	found, discoveryErr := discoverExistingDaemon(ctx, s.cfg)
+	if discoveryErr != nil {
+		return s.discoveryPending(discoveryErr)
+	}
+	if found != nil {
 		s.mu.Lock()
-		s.client = found.client
-		s.tokenFile = found.tokenFile
-		// 仅恢复通过身份检查的受管进程的启动记录。
-		s.allowLocalUnverified = found.allowLocalUnverified
-		s.localParakeetActive = found.localParakeetActive
-		s.snapshot.Ownership = found.ownership
-		s.snapshot.Endpoint = found.client.Endpoint()
-		s.snapshot.ExternalAccess = found.externalAccess
-		s.snapshot.PreferredPort = s.cfg.ExternalPort
-		s.snapshot.ActualPort = parsePortFromEndpoint(found.client.Endpoint())
-		s.snapshot.PortFallbackNotice = ""
-		s.snapshot.PID = found.pid
-		s.snapshot.Epoch++
-		s.snapshot.LastError = nil
+		s.bindDiscoveredLocked(found)
 		s.mu.Unlock()
 		return s.refreshSnapshot(ctx)
 	}
@@ -1269,6 +1299,7 @@ func (s *RuntimeService) ShutdownUI(stopManaged bool) {
 func (s *RuntimeService) monitorTick(ctx context.Context) {
 	s.mu.RLock()
 	client := s.client
+	epoch := s.snapshot.Epoch
 	prevConn := s.snapshot.ConnState
 	ownership := s.snapshot.Ownership
 	s.mu.RUnlock()
@@ -1292,6 +1323,10 @@ func (s *RuntimeService) monitorTick(ctx context.Context) {
 				se = &ServiceError{Code: "UNAVAILABLE", Message: "与本地 AI 服务的连接已断开", Retryable: true, Detail: err.Error()}
 			}
 			s.mu.Lock()
+			if s.client != client || s.snapshot.Epoch != epoch {
+				s.mu.Unlock()
+				return
+			}
 			s.snapshot.Healthy = false
 			s.snapshot.Ready = false
 			s.snapshot.ConnState = nextState
@@ -1304,18 +1339,23 @@ func (s *RuntimeService) monitorTick(ctx context.Context) {
 				cb(snap)
 			}
 		} else {
-			// 尝试重连恢复（如外部服务重启或同端点恢复）
-			if found, ok := discoverExistingDaemon(probeCtx, s.cfg); ok {
+			// Re-discovery needs its own budget. A lifecycle operation in progress
+			// owns the binding, so skip this tick instead of racing its state update.
+			if ctx.Err() != nil || !s.opMu.TryLock() {
+				return
+			}
+			defer s.opMu.Unlock()
+			retryCtx, retryCancel := context.WithTimeout(ctx, 5*time.Second)
+			defer retryCancel()
+			if found, _ := discoverExistingDaemon(retryCtx, s.cfg); found != nil {
 				s.mu.Lock()
-				s.client = found.client
-				s.allowLocalUnverified = found.allowLocalUnverified
-				s.localParakeetActive = found.localParakeetActive
-				s.snapshot.Ownership = found.ownership
-				s.snapshot.Endpoint = found.client.Endpoint()
-				s.snapshot.PID = found.pid
-				s.snapshot.Epoch++
+				if s.client != client || s.snapshot.Epoch != epoch || s.snapshot.ConnState != prevConn {
+					s.mu.Unlock()
+					return
+				}
+				s.bindDiscoveredLocked(found)
 				s.mu.Unlock()
-				_, _ = s.refreshSnapshot(probeCtx)
+				_, _ = s.refreshSnapshot(retryCtx)
 			}
 		}
 		return
@@ -1324,6 +1364,10 @@ func (s *RuntimeService) monitorTick(ctx context.Context) {
 	// 若之前处于断开/重连状态，恢复连接时递增 epoch 通知前端重拉全量快照
 	if prevConn != ConnConnected {
 		s.mu.Lock()
+		if s.client != client || s.snapshot.Epoch != epoch {
+			s.mu.Unlock()
+			return
+		}
 		s.snapshot.Epoch++
 		snap := s.cloneSnapshotLocked()
 		cb := s.cfg.OnStatusChange
@@ -1343,6 +1387,7 @@ func (s *RuntimeService) currentSnapshot() RuntimeSnapshot {
 func (s *RuntimeService) refreshSnapshot(ctx context.Context) (RuntimeSnapshot, error) {
 	s.mu.RLock()
 	client := s.client
+	epoch := s.snapshot.Epoch
 	s.mu.RUnlock()
 
 	if client == nil {
@@ -1411,6 +1456,12 @@ func (s *RuntimeService) refreshSnapshot(ctx context.Context) (RuntimeSnapshot, 
 	}
 
 	s.mu.Lock()
+	// ProbeHealth, ListModels and metrics calls can all outlive a disconnect.
+	if s.client != client || s.snapshot.Epoch != epoch {
+		snap := s.cloneSnapshotLocked()
+		s.mu.Unlock()
+		return snap, context.Canceled
+	}
 	prevState := s.snapshot.ConnState
 	prevReady := s.snapshot.Ready
 	now := time.Now()
