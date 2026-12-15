@@ -167,15 +167,15 @@ describe('Voxkite Desktop V2 Frontend (D01)', () => {
       await flushPromises()
       expect(router.currentRoute.value.fullPath).toBe(path)
     }
-    expect(wrapper.get('[data-testid="metric-cpu"]').text()).toBe('未知')
-    expect(wrapper.get('[data-testid="metric-memory"]').text()).toBe('未知')
-    expect(wrapper.get('[data-testid="metric-tasks"]').text()).toBe('3')
+    expect(wrapper.find('[data-testid="metric-cpu"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="metric-memory"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="metric-tasks"]').exists()).toBe(false)
   })
 
   it.each([
     ['zh-CN', '资源占用', '暂不可用', '开发者接入'],
     ['en', 'Resource usage', 'Error', 'Developer Access']
-  ] as const)('首页按需展开资源占用，服务状态和管理入口始终可用（%s）', async (locale, label, error, developer) => {
+  ] as const)('首页不展示资源占用，服务状态和管理入口始终可用（%s）', async (locale, label, error, developer) => {
     const pinia = createPinia()
     const store = useRuntimeStore(pinia)
     const snap = createEmptySnapshot()
@@ -185,10 +185,8 @@ describe('Voxkite Desktop V2 Frontend (D01)', () => {
     await router.push('/')
     const wrapper = mount(HomePage, { global: { plugins: [pinia, router, createDesktopI18n(locale)] } })
 
-    const details = wrapper.get('details')
-    expect(details.attributes('open')).toBeUndefined()
-    expect(details.get('summary').text()).toBe(label)
-    expect(details.find('[role="status"]').exists()).toBe(false)
+    expect(wrapper.find('details.resources').exists()).toBe(false)
+    expect(wrapper.text()).not.toContain(label)
     expect(wrapper.find(`[role="status"][aria-label="${error}"]`).exists()).toBe(true)
     const manage = wrapper.get('[data-testid="home-manage-service"]')
     expect(manage.element.closest('details')).toBeNull()
@@ -196,12 +194,11 @@ describe('Voxkite Desktop V2 Frontend (D01)', () => {
     expect(store.serviceDialogOpen).toBe(true)
     expect(wrapper.text()).not.toContain(developer)
 
-    await details.get('summary').trigger('click')
-    expect((details.element as HTMLDetailsElement).open).toBe(true)
-    store.applySnapshot({ ...snap, resources: { ...snap.resources, cpuPercent: 28 } })
+    store.applySnapshot({ ...snap, resources: { ...snap.resources, cpuPercent: 28, memoryBytes: 200 * 1024 * 1024, activeTasks: 1 } })
     await flushPromises()
-    expect(details.get('[data-testid="metric-cpu"]').text()).toBe('28%')
-    expect((details.element as HTMLDetailsElement).open).toBe(true)
+    expect(wrapper.text()).not.toContain(label)
+    expect(wrapper.text()).not.toContain('28%')
+    expect(wrapper.text()).not.toContain('200 MB')
     wrapper.unmount()
   })
 
@@ -219,44 +216,27 @@ describe('Voxkite Desktop V2 Frontend (D01)', () => {
     wrapper.unmount()
   })
 
-  it('UI01b 首页内存无分母只展示真实数值（无固定 35% 进度条）并显示采样时间', async () => {
+  it('服务控制弹窗保留内存、模型和任务数据', () => {
     const snap = createEmptySnapshot()
-    snap.epoch = 3
     snap.connState = 'connected'
     snap.ownership = 'managed'
-    snap.endpoint = 'http://127.0.0.1:51234'
-    snap.resources.cpuPercent = 42
     snap.resources.memoryBytes = 200 * 1024 * 1024
+    snap.resources.loadedModels = 2
     snap.resources.activeTasks = 1
-    snap.resources.collectedAt = '2026-12-13T01:02:03Z'
-
-    setRuntimeBridge(createMockBridge(snap))
 
     const pinia = createPinia()
-    setActivePinia(pinia)
-    const store = useRuntimeStore()
+    const store = useRuntimeStore(pinia)
     store.applySnapshot(snap)
+    store.openServiceDialog()
 
-    const router = createRouter({ history: createMemoryHistory(), routes })
-    await router.push('/')
-    await router.isReady()
-
-    const wrapper = mount(HomePage, {
-      global: {
-        plugins: [pinia, router, createDesktopI18n('zh-CN')]
-      }
+    const wrapper = mount(ServiceControlDialog, {
+      global: { plugins: [pinia, createDesktopI18n('zh-CN')] }
     })
-
-    expect(wrapper.get('[data-testid="metric-memory"]').text()).toBe('200 MB')
-    expect(wrapper.get('[data-testid="metric-cpu"]').text()).toBe('42%')
-    // 无分母的内存不得用固定比例进度条冒充占比。
-    const widths = wrapper.findAll('*').map((el) => el.attributes('style') ?? '')
-    expect(widths.some((s) => s.includes('35%'))).toBe(false)
-    const collectedAt = wrapper.get('[data-testid="metric-collected-at"]')
-    expect(collectedAt.attributes('datetime')).toBe('2026-12-13T01:02:03Z')
-    expect(collectedAt.attributes('title')).toContain('2026-12-13T01:02:03Z')
-    expect(collectedAt.text()).not.toBe('2026-12-13T01:02:03Z')
-    expect(collectedAt.text()).toContain('2026')
+    const dialog = wrapper.get('[role="dialog"]')
+    expect(dialog.text()).toContain('200 MB')
+    expect(dialog.text()).toMatch(/已加载模型\s*2/)
+    expect(dialog.text()).toMatch(/正在处理的任务\s*1/)
+    wrapper.unmount()
   })
 
   it('UI14 服务控制弹窗：外部服务禁用停止/重启，支持 Esc 键关闭与无障碍属性', async () => {

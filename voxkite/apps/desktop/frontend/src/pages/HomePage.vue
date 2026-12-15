@@ -152,38 +152,6 @@ function openVoiceTrial() {
   else go('/dictation?tab=general&focus=try')
 }
 
-const cpuDisplay = computed(() => {
-  const v = store.snapshot.resources.cpuPercent
-  if (v === null || v === undefined) return t('home.metricUnknown')
-  return `${Math.round(v)}%`
-})
-
-const memoryDisplay = computed(() => {
-  const bytes = store.snapshot.resources.memoryBytes
-  if (bytes === null || bytes === undefined) return t('home.metricUnknown')
-  return `${Math.round(bytes / (1024 * 1024))} MB`
-})
-
-const collectedAtDisplay = computed(() => {
-  const v = store.snapshot.resources.collectedAt
-  if (!v) return ''
-  const date = new Date(v)
-  if (Number.isNaN(date.getTime())) return v
-  try {
-    return new Intl.DateTimeFormat(locale.value === 'en' ? 'en-US' : 'zh-CN', {
-      dateStyle: 'medium',
-      timeStyle: 'medium'
-    }).format(date)
-  } catch {
-    return v
-  }
-})
-
-const serviceSummaryText = computed(() => {
-  if (!store.isConnected) return t('home.noInstance')
-  return `${store.snapshot.resources.performanceMode} · ${t('ownership.' + store.snapshot.ownership)}`
-})
-
 function go(path: string) {
   void router.push(path)
 }
@@ -271,58 +239,6 @@ function go(path: string) {
         <History :size="21"/><span><strong>{{ t('home.history') }}</strong>{{ t('home.historyDesc') }}</span><ChevronRight :size="17"/>
       </button>
     </div>
-    <details class="resources">
-          <summary class="cursor-pointer rounded text-sm text-[var(--muted)] hover:text-[var(--ink)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent)]">
-            {{ t('home.resourceUsage') }}
-          </summary>
-          <div class="grid grid-cols-3 gap-4">
-            <div>
-              <div class="text-xs text-[var(--muted)]">{{ t('home.metricCpu') }}</div>
-              <div class="mt-1 text-xl font-bold tabular-nums text-[var(--ink)]" data-testid="metric-cpu">
-                {{ cpuDisplay }}
-              </div>
-              <div
-                v-if="store.snapshot.resources.cpuPercent !== null && store.snapshot.resources.cpuPercent !== undefined"
-                class="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-[var(--bg)]"
-              >
-                <div
-                  class="h-full rounded-full bg-[var(--accent)] transition-all"
-                  :style="{ width: `${Math.min(100, Math.max(0, store.snapshot.resources.cpuPercent))}%` }"
-                />
-              </div>
-            </div>
-
-            <div>
-              <div class="text-xs text-[var(--muted)]">{{ t('home.metricMemory') }}</div>
-              <div class="mt-1 text-xl font-bold tabular-nums text-[var(--ink)]" data-testid="metric-memory">
-                {{ memoryDisplay }}
-              </div>
-            </div>
-
-            <div>
-              <div class="text-xs text-[var(--muted)]">{{ t('home.metricTasks') }}</div>
-              <div class="mt-1 text-xl font-bold tabular-nums text-[var(--ink)]" data-testid="metric-tasks">
-                {{ store.snapshot.resources.activeTasks ?? '—' }}
-              </div>
-              <div class="mt-1.5 text-xs text-[var(--muted)]">
-                {{ store.isConnected ? t('home.sharedInstance') : t('home.noInstance') }}
-              </div>
-            </div>
-          </div>
-
-          <div class="mt-4 flex flex-wrap items-center justify-between gap-2 text-xs text-[var(--muted)]">
-            <span>{{ serviceSummaryText }}</span>
-            <time
-              v-if="collectedAtDisplay"
-              class="tabular-nums"
-              data-testid="metric-collected-at"
-              :datetime="store.snapshot.resources.collectedAt"
-              :title="store.snapshot.resources.collectedAt"
-            >
-              {{ collectedAtDisplay }}
-            </time>
-          </div>
-        </details>
   </div>
 </template>
 
@@ -384,9 +300,6 @@ function go(path: string) {
 .personal-links svg:last-child { margin-left:auto; }
 .personal-links strong { display:block; font-size:var(--text-body); font-weight:550; color:var(--ink); margin-bottom:4px; }
 .personal-links button:hover strong, .personal button:hover { color:var(--accent); }
-.resources { margin-top:12px; }
-.resources summary { font-size:var(--text-aux); width:fit-content; }
-.resources[open] summary { margin-bottom:16px; }
 @container (max-width: 900px) {
   .hero-body { padding:24px 26px; }
   .hero-body::before { width:61%; }
