@@ -92,11 +92,11 @@ const isRealtimeBusy = computed(() =>
 const waveformStatusText = computed(() => {
   switch (speechStore.realtimeState) {
     case 'starting':
-      return (locale.value === 'en' ? 'Preparing microphone and recognition…' : '正在初始化麦克风与识别会话...')
+      return (locale.value === 'en' ? 'Preparing microphone and recognition…' : '准备麦克风…')
     case 'recording':
-      return (locale.value === 'en' ? 'Recording · recognizing speech' : '正在录音 · 实时识别中')
+      return (locale.value === 'en' ? 'Recording · recognizing speech' : '正在录音')
     case 'finalizing':
-      return (locale.value === 'en' ? 'Finishing recognition…' : '正在排空尾段音频并生成最终结果...')
+      return (locale.value === 'en' ? 'Finishing recognition…' : '正在转成文字…')
     case 'completed':
       return (locale.value === 'en' ? 'Recording complete' : '录音已完成')
     case 'canceled':
@@ -104,7 +104,7 @@ const waveformStatusText = computed(() => {
     case 'error':
       return (locale.value === 'en' ? 'Recording interrupted' : '录音异常中断')
     default:
-      return speechStore.micTesting ? (locale.value === 'en' ? 'Testing microphone · input level' : '正在试音 · 检测输入电平') : (locale.value === 'en' ? 'Ready to record' : '点击「开始录音」即可开始实时识别')
+      return speechStore.micTesting ? (locale.value === 'en' ? 'Testing microphone · input level' : '正在试音 · 检测输入电平') : (locale.value === 'en' ? 'Ready to record' : '准备录音')
   }
 })
 
@@ -192,7 +192,7 @@ onUnmounted(() => {
   <div>
     <PageHeader :title="t('nav.asr')" :subtitle="t('asrPage.subtitle')">
       <template #actions>
-        <StatusIndicator :status="asrCapability.status" />
+        <StatusIndicator v-if="asrCapability.status !== 'available'" :status="asrCapability.status" />
       </template>
     </PageHeader>
 
@@ -247,7 +247,13 @@ onUnmounted(() => {
     <SectionTabs prefix="tab" :label="t('nav.asr')" :items="tabs" :active="tab" @choose="openTab" />
 
     <div v-if="tab === 'realtime' || isRealtimeBusy" data-testid="realtime-strip"
-      class="v-card sticky top-0 z-10 mt-3 flex flex-wrap items-center justify-between gap-2 px-3 py-2">
+      class="recording-strip sticky top-0 z-10">
+      <WaveformView
+        :bars="speechStore.level.bars"
+        :elapsed-seconds="speechStore.elapsedSeconds"
+        :active="speechStore.realtimeState === 'recording' || speechStore.micTesting"
+        :status-text="waveformStatusText"
+      />
       <div class="flex flex-wrap items-center gap-2">
         <button
           v-if="!isRealtimeBusy"
@@ -295,24 +301,18 @@ onUnmounted(() => {
           @click="speechStore.cancelRealtime()"
         >
           <X class="h-4 w-4" />
-          {{ locale === 'en' ? 'Cancel' : '取消' }}
+          {{ locale === 'en' ? 'Cancel recording' : '取消录音' }}
         </button>
         <button v-if="tab !== 'realtime'" type="button" class="v-btn v-btn-secondary"
           data-testid="return-to-realtime" @click="openTab('realtime')">{{ asrMsg.returnToRecording }}</button>
       </div>
-      <WaveformView
-        :bars="speechStore.level.bars"
-        :elapsed-seconds="speechStore.elapsedSeconds"
-        :active="speechStore.realtimeState === 'recording' || speechStore.micTesting"
-        :status-text="waveformStatusText"
-      />
     </div>
     <p v-if="blockedNavigation && (isRealtimeBusy || speechStore.micTesting)" ref="navigationNotice"
       data-testid="asr-navigation-notice" role="alert" tabindex="-1"
       class="rounded border border-[var(--warn-line)] bg-[var(--warn-light)] px-3 py-2 v-text-aux text-[var(--warn)]">
       {{ isRealtimeBusy
         ? (locale === 'en' ? 'Stop recording or wait for it to finish before switching pages.' : '请先停止录音或等它结束，再切换页面。')
-        : (locale === 'en' ? 'Microphone test is still active. Stop it under Transcription settings, then try again.' : '试音仍在运行。请在「转写设置」停止试音后重试。') }}
+        : (locale === 'en' ? 'Microphone test is still active. Stop it under Transcription settings, then try again.' : '麦克风测试未能停止。重试后再离开。') }}
     </p>
     <div id="tab-panel" role="tabpanel" :aria-labelledby="'tab-' + tab" class="mt-3">
       <BatchTranscriptionPanel v-if="tab === 'batch'" />
@@ -341,8 +341,8 @@ onUnmounted(() => {
             :partial-segment="speechStore.partialSegment"
             :view-tab="speechStore.resultViewTab"
             :status-label="resultStatusLabel"
-            :empty-title="locale === 'en' ? 'Waiting for speech' : '等待实时语音识别'"
-            :empty-subtitle="locale === 'en' ? 'Start recording to see your transcript here.' : '点击开始录音后即可看到识别结果。'"
+            :empty-title="locale === 'en' ? 'Waiting for speech' : '等待录音'"
+            :empty-subtitle="locale === 'en' ? 'Start recording to see your transcript here.' : '开始录音后，转写结果会显示在这里。'"
             :export-notice="speechStore.exportNotice"
             :warnings="speechStore.warnings"
             @update:view-tab="speechStore.resultViewTab = $event"
@@ -350,8 +350,8 @@ onUnmounted(() => {
           />
         </div>
       </div>
-      <section v-else class="v-card space-y-4 p-4">
-        <p class="v-text-aux text-[var(--muted)]">{{ asrMsg.settingsScope }}</p>
+      <section v-else class="recording-preferences">
+        <p class="text-xs text-[var(--muted)]">{{ isRealtimeBusy ? asrMsg.captionLockedHint : asrMsg.settingsScope }}</p>
         <div class="asr-settings">
           <DevicePicker
             :devices="speechStore.devices"
@@ -429,7 +429,7 @@ onUnmounted(() => {
                   {{ item.label }}
                 </button>
               </div>
-              <div class="mt-2.5 rounded-[var(--radius-control)] border border-[var(--accent-line)] bg-[var(--accent-light)] px-3 py-2 text-xs text-[var(--muted)]">
+              <div class="mode-hint text-xs text-[var(--muted)]">
                 {{ asrMsg.modeHint }}
               </div>
             </div>
@@ -449,9 +449,24 @@ onUnmounted(() => {
 </template>
 
 <style scoped>
-.asr-settings { display: grid; gap: 1rem; }
-.asr-settings > * { min-width: 0; }
-@container (min-width: 54rem) {
-  .asr-settings { grid-template-columns: repeat(2, minmax(0, 1fr)); column-gap: 2rem; }
+.recording-strip {
+  display:flex; align-items:center; flex-wrap:wrap; gap:18px; justify-content:space-between;
+  background:var(--surface); border:1px solid var(--line); border-radius:16px;
+  padding:18px 21px; margin:0 0 22px;
 }
+[data-testid=btn-stop-realtime] { order:3; color:white; background:#d73349; border-color:transparent; }
+[data-testid=btn-stop-realtime] svg { fill:currentColor; }
+[data-testid=btn-stop-realtime]:hover:not(:disabled) { background:#bc243e; }
+[data-testid=btn-cancel-realtime], [data-testid=start-captions], [data-testid=return-to-realtime]
+{ color:var(--muted); padding:6px; border:0; background:transparent; box-shadow:none; }
+[data-testid=return-to-realtime] { order:-1; }
+[data-testid=asr-settings-summary] { margin-bottom:12px; }
+.asr-settings > div { border-bottom:1px solid var(--line); padding:15px 0; }
+.asr-settings > div:not(:first-child) { display:grid; align-items:center; grid-template-columns:minmax(6rem,1fr) minmax(0,2fr); gap:8px 14px; }
+.asr-settings > div:not(:first-child) > :not(label) { grid-column:2; justify-self:end; justify-content:flex-end; text-align:right; }
+.asr-settings > div:not(:first-child) > label { font-size:var(--text-body); font-weight:500; color:var(--ink); margin:0; }
+.asr-settings select { width:auto; max-width:100%; }
+.recording-preferences :deep(:disabled) { opacity:.6; background:var(--surface); }
+.recording-preferences > :last-child { margin-top:16px; padding:0; border:0; }
+@container (max-width:42rem) { .recording-strip { padding:12px; gap:12px; } }
 </style>

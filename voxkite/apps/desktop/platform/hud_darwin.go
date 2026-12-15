@@ -42,20 +42,28 @@ func hudSignal(rms float64) float64 {
 }
 
 func presentHUD(s HudViewState) hudPresentation {
+	// The style preview is not an active microphone session.
+	if s.SessionID == "hud-preview" && s.State == "recording" {
+		return hudPresentation{kind: "preview", title: "样式预览 · 未使用麦克风"}
+	}
 	v := hudPresentation{kind: s.State, preview: s.PreviewText}
 	switch s.State {
 	case "preparing":
-		v.title = "准备中"
+		v.title = "准备麦克风…"
 	case "recording":
-		v.title = "正在听"
+		v.title = "正在听…"
 		sec := max(int64(0), s.DurationMs/1000)
 		v.clock = fmt.Sprintf("%02d:%02d", sec/60, sec%60)
 	case "finalizing":
-		v.title = "正在识别"
+		v.title = "正在转成文字…"
 	case "rewriting":
-		v.title = "正在润色"
+		v.title = "正在润色…"
 	case "delivering":
-		v.title = "正在输入"
+		v.title = "正在输入…"
+	case "cancelled":
+		v.kind = "dismissed"
+		v.preview = ""
+		v.title = "已取消"
 	default:
 		v.kind = "error"
 		v.title = "语音输入失败"
@@ -66,7 +74,10 @@ func presentHUD(s HudViewState) hudPresentation {
 			v.title = "已输入"
 			v.preview = ""
 		case DeliveryStatusBlocked, DeliveryStatusUnknown, DeliveryStatusFailed:
-			v.title = "未能自动输入"
+			v.title = "没有输入到目标应用"
+			if strings.TrimSpace(s.PreviewText) != "" {
+				v.title = "没有输入到目标应用。文字已保留。"
+			}
 			switch {
 			case s.DeliveryStatus == DeliveryStatusUnknown:
 				v.title = "请确认是否已输入"
@@ -94,9 +105,6 @@ func presentHUD(s HudViewState) hudPresentation {
 				v.preview = "请在系统设置中检查语音输入权限"
 			}
 		}
-	}
-	if s.SessionID == "hud-preview" && s.State == "recording" {
-		v.title = "录音预览"
 	}
 	return v
 }

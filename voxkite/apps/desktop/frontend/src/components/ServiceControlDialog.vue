@@ -312,7 +312,7 @@ async function handleStopClick() {
       </div>
 
       <div v-if="confirmForceStop" class="mt-3 rounded-lg border border-[var(--warn-line)] bg-[var(--warn-light)] px-3 py-2 text-xs text-[var(--warn)]">
-        {{ t('serviceDialog.confirmStopHint') }}
+        {{ t('serviceDialog.confirmStopHint', { count: store.snapshot.resources.activeTasks }) }}
       </div>
 
       <div class="mt-5 flex flex-wrap items-center justify-end gap-2">

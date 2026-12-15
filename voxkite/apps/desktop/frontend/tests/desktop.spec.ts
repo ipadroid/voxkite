@@ -12,7 +12,7 @@ import { createDesktopI18n } from '@/locales'
 import { setRuntimeBridge, type RuntimeBridge } from '@/services/runtime'
 import { createEmptySnapshot, useRuntimeStore } from '@/stores/runtime'
 import { setDictationBridge, type DictationBridge } from '@/services/dictation'
-import { setPreferenceBridge, type PreferenceBridge } from '@/services/preferences'
+import { setPreferenceBridge, getPreferenceBridge, type PreferenceBridge } from '@/services/preferences'
 import { setModelsBridge, wailsModelsBridge } from '@/services/models'
 import { createDefaultPreferences, usePreferenceStore } from '@/stores/preferences'
 import { setProfileBridge, type ProfileBridge } from '@/services/profiles'
@@ -99,7 +99,30 @@ describe('Voxkite Desktop V2 Frontend (D01)', () => {
     }
   })
 
-  it('UI01 首页展示四张能力卡与真实快照，采集不到的指标显示「未知」', async () => {
+  it('restores the saved UI language and allows a temporary switch from the toolbar', async () => {
+    const bridge = getPreferenceBridge()
+    const preferences = createDefaultPreferences()
+    preferences.general.language = 'en'
+    setPreferenceBridge({ ...bridge, getPreferences: async () => preferences })
+    setRuntimeBridge(createMockBridge())
+    const router = createRouter({ history: createMemoryHistory(), routes })
+    await router.push('/')
+    const i18n = createDesktopI18n('zh-CN')
+    const wrapper = mount(App, { global: { plugins: [createPinia(), router, i18n] } })
+    try {
+      await flushPromises()
+      expect(i18n.global.locale.value).toBe('en')
+      expect(wrapper.text()).toContain('Speak your mind.')
+      await wrapper.get('[aria-label="切换语言 / Switch Language"]').trigger('click')
+      expect(i18n.global.locale.value).toBe('zh-CN')
+      expect(wrapper.text()).toContain('开口即是文字')
+    } finally {
+      wrapper.unmount()
+      setPreferenceBridge(bridge)
+    }
+  })
+
+  it('R5 首页展示四个操作与真实快照，不用占位数据冒充指标', async () => {
     const snap = createEmptySnapshot()
     snap.epoch = 2
     snap.connState = 'connected'
@@ -131,17 +154,26 @@ describe('Voxkite Desktop V2 Frontend (D01)', () => {
       }
     })
 
-    expect(wrapper.text()).toContain('语音识别')
-    expect(wrapper.text()).toContain('语音合成')
-    expect(wrapper.text()).toContain('文本处理')
-    expect(wrapper.text()).toContain('语义向量')
+    expect(wrapper.get('#home-headline').text()).toBe('开口即是文字')
+    expect(wrapper.get('.hero-note').text()).toBe('在任何应用中，自然地说出你的想法。')
+    expect(wrapper.get('.home-actions').findAll('h3').map(el => el.text())).toEqual(['实时字幕','转写文件','朗读文字','整理文本'])
+    expect(wrapper.text()).not.toContain('LOCAL AI')
+    expect(wrapper.get('[data-testid="home-open-history"]').text()).toContain('输入历史')
+    for (const [id, path] of [
+      ['home-live-action','/asr'], ['home-file-action','/asr?tab=batch'], ['home-tts-action','/tts'],
+      ['home-text-action','/text'], ['home-open-history','/dictation?tab=history']
+    ]) {
+      await wrapper.get('[data-testid="' + id + '"]').trigger('click')
+      await flushPromises()
+      expect(router.currentRoute.value.fullPath).toBe(path)
+    }
     expect(wrapper.get('[data-testid="metric-cpu"]').text()).toBe('未知')
     expect(wrapper.get('[data-testid="metric-memory"]').text()).toBe('未知')
     expect(wrapper.get('[data-testid="metric-tasks"]').text()).toBe('3')
   })
 
   it.each([
-    ['zh-CN', '资源占用', '异常', '开发者接入'],
+    ['zh-CN', '资源占用', '暂不可用', '开发者接入'],
     ['en', 'Resource usage', 'Error', 'Developer Access']
   ] as const)('首页按需展开资源占用，服务状态和管理入口始终可用（%s）', async (locale, label, error, developer) => {
     const pinia = createPinia()
@@ -251,7 +283,7 @@ describe('Voxkite Desktop V2 Frontend (D01)', () => {
 
     const dialog = wrapper.get('[role="dialog"]')
     expect(dialog.attributes('aria-modal')).toBe('true')
-    expect(wrapper.text()).toContain('外部独立服务')
+    expect(wrapper.text()).toContain('外部服务 · 只读')
 
     const stopBtn = wrapper.findAll('button').find((b) => b.text().includes('停止服务'))
     const restartBtn = wrapper.findAll('button').find((b) => b.text().includes('重启服务'))
@@ -409,7 +441,7 @@ describe('Voxkite Desktop V2 Frontend (D01)', () => {
     expect(wrapper.get('[data-testid="dialog-model-state-silero-vad"]').text()).toBe('使用中')
     expect(wrapper.get('[data-testid="dialog-model-default-sensevoice-int8"]').text()).toBe('默认')
     expect(wrapper.find('[data-testid="dialog-model-default-silero-vad"]').exists()).toBe(false)
-    expect(wrapper.get('[data-testid="dialog-model-purpose-sensevoice-int8"]').text()).toContain('语音识别')
+    expect(wrapper.get('[data-testid="dialog-model-purpose-sensevoice-int8"]').text()).toContain('语音转写')
     expect(wrapper.get('[data-testid="dialog-model-purpose-silero-vad"]').text()).toContain('语音活动检测')
 
     // 3. 使用中的 silero-vad 卸载按钮禁用，空闲模型可卸载。
@@ -515,7 +547,7 @@ describe('Voxkite Desktop V2 Frontend (D01)', () => {
     expect(summary).toContain('松开输入')
     const mode = wrapper.get('[data-testid="home-current-mode"]').text()
     expect(mode).toContain('快速纠错')
-    expect(mode).toContain('按应用覆盖')
+    expect(mode).toContain('文字处理')
     expect(mode).toContain('TextEdit')
     expect(mode).toContain('智能纠错')
 
@@ -588,7 +620,7 @@ describe('Voxkite Desktop V2 Frontend (D01)', () => {
     await router.isReady()
     const wrapper = mount(HomePage, { global: { plugins: [pinia, router, createDesktopI18n('zh-CN')] } })
     await flushPromises()
-    expect(wrapper.get('[data-testid="home-current-mode"]').text()).toContain('全局默认')
+    expect(wrapper.get('[data-testid="home-current-mode"]').text()).toContain('文字处理')
     const status = () => wrapper.get('[data-testid="home-dictation-status"]').text()
     const asr = useRuntimeStore().snapshot.capabilities.asr
     const config = useDictationStore()
@@ -645,34 +677,40 @@ describe('Voxkite Desktop V2 Frontend (D01)', () => {
     permission.state = 'denied'
     await flushPromises()
     expect(wrapper.find('[data-testid="home-permission-action"]').exists()).toBe(true)
+    asr.status = 'error'
+    await flushPromises()
+    expect(wrapper.get('[data-testid="home-model-action"]').text()).toContain('查看模型')
+    expect(wrapper.find('[data-testid="home-permission-action"]').exists()).toBe(false)
     asr.status = 'missing'
     await flushPromises()
     expect(wrapper.find('[data-testid="home-model-action"]').exists()).toBe(true)
+    expect(wrapper.get('[data-testid="home-model-action"]').text()).toContain('安装语音模型')
     asr.status = 'available'
     await flushPromises()
+    expect(wrapper.get('[data-testid="home-primary-action"]').text()).toContain('试说一句')
     await wrapper.get('[data-testid="home-primary-action"]').trigger('click')
     await flushPromises()
     expect(router.currentRoute.value.fullPath).toBe('/dictation?tab=general&focus=try')
     expect(dictBridge.startManual).not.toHaveBeenCalled()
   })
 
-  it('D01 侧栏保留语音识别与语音输入原名并说明两个录音入口去向，能力按钮带具体名称', async () => {
+  it('D01 侧栏区分语音转写与语音输入并说明两个录音入口去向，能力按钮带具体名称', async () => {
     const pinia = createPinia()
     setActivePinia(pinia)
     const router = createRouter({ history: createMemoryHistory(), routes })
     await router.push('/')
     await router.isReady()
     const nav = mount(SidebarNav, { global: { plugins: [pinia, router, createDesktopI18n('zh-CN')] } })
-    expect(nav.text()).toContain('语音识别')
+    expect(nav.text()).toContain('语音转写')
     expect(nav.text()).toContain('语音输入')
     expect(nav.text()).not.toContain('结果留在这里')
     expect(nav.text()).not.toContain('输入到其他应用的光标处')
     // 八个一级入口计数（工作台 5 + 管理 3），服务按钮不计入。
     const labels = nav.findAll('button').map((b) => b.text())
-    expect(labels.filter((t) => ['首页', '语音识别', '语音合成', '文本处理', '语音输入', '模型管理', '设置', '开发者中心'].some((k) => t.includes(k)))).toHaveLength(8)
+    expect(labels.filter((t) => ['首页', '语音转写', '语音朗读', '文本处理', '语音输入', '模型管理', '设置', '开发者中心'].some((k) => t.includes(k)))).toHaveLength(8)
 
     const cardWrapper = mount(HomePage, { global: { plugins: [pinia, router, createDesktopI18n('zh-CN')] } })
-    const labelled = cardWrapper.findAll('button').filter((b) => (b.attributes('aria-label') ?? '').includes('语音识别'))
+    const labelled = cardWrapper.findAll('button').filter((b) => (b.attributes('aria-label') ?? '').includes('语音转写'))
     expect(labelled.length).toBeGreaterThan(0)
   })
 

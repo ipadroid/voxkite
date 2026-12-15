@@ -372,7 +372,7 @@ describe('UI05 DictationPage & UI11 DictationHud', () => {
     window.dispatchEvent(new KeyboardEvent('keyup', { key: ' ', metaKey: true, bubbles: true }))
     await flushPromises()
     expect(store.hotkey.toggleHotkey).toBe('Option+Space')
-    expect(wrapper.get('[data-testid="toggle-error"]').text()).toContain('Spotlight')
+    expect(wrapper.get('[data-testid="toggle-error"]').text()).toContain('聚焦搜索')
 
     // 桥接缺失：录入隔离不可用时不得进入录入假成功
     ;(dictationBridge as { setShortcutCapture?: unknown }).setShortcutCapture = undefined
@@ -590,6 +590,23 @@ describe('UI05 DictationPage & UI11 DictationHud', () => {
         await copyBtn.trigger('click')
         expect(hud.emitted('copy')?.[0]).toEqual(['未自动投递的文本内容'])
       }
+    }
+  })
+
+  it('only confirms delivery when the target reports success', async () => {
+    const { i18n } = setupTestDeps()
+    for (const status of ['unknown', 'failed', 'blocked', 'delivered'] as const) {
+      const snapshot = makeBaseSnapshot({
+        state: 'completed', selectedText: 'hello',
+        deliveryResult: { status, clipboardRestored: true, retainedForCopy: status === 'blocked' }
+      })
+      const hud = mount(DictationHud, {
+        props: { snapshot, retainedText: '', visible: true },
+        global: { plugins: [i18n] }
+      })
+      expect(hud.findAll('span').some(el => el.text() === '已输入')).toBe(status === 'delivered')
+      if (status === 'blocked') expect(hud.text()).toContain('没有输入到目标应用。文字已保留。')
+      hud.unmount()
     }
   })
 

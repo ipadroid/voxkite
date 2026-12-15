@@ -100,7 +100,7 @@ describe('Voxkite Desktop V2 UI04 TextPage & ModeSelector (D05)', () => {
     setRuntimeBridge(createMockRuntimeBridge())
   })
 
-  it('默认选择 Fast 模式，标注默认 Fast 与需本地 LLM 提示，且不覆盖原文', async () => {
+  it('默认选择 Fast 模式，标注默认 与需要本地文本模型 提示，且不覆盖原文', async () => {
     const bridge = createMockRewriteBridge()
     setRewriteBridge(bridge)
 
@@ -122,12 +122,12 @@ describe('Voxkite Desktop V2 UI04 TextPage & ModeSelector (D05)', () => {
     })
     await flushPromises()
 
-    // 默认选中 fast，且显示「默认 Fast」和「需本地 LLM」提示
+    // 默认选中 fast，且显示「默认」和「需要本地文本模型」提示
     const fastBtn = wrapper.get('[data-testid="mode-option-fast"]')
     expect(fastBtn.attributes('aria-checked')).toBe('true')
-    expect(fastBtn.text()).toContain('默认 Fast')
-    expect(wrapper.get('[data-testid="mode-option-smart"]').text()).toContain('需本地 LLM')
-    expect(wrapper.get('[data-testid="llm-capability-hint"]').text()).toContain('本地 LLM 模型未安装')
+    expect(fastBtn.text()).toContain('默认')
+    expect(wrapper.get('[data-testid="mode-option-smart"]').text()).toContain('需要本地文本模型')
+    expect(wrapper.get('[data-testid="llm-capability-hint"]').text()).toContain('安装文本模型后可使用智能纠错和润色')
 
     // 输入原文并处理
     const rawInput = '嗯 我们今天先把 redis 连接池修一下'
@@ -494,15 +494,15 @@ describe('Voxkite Desktop V2 UI04 TextPage & ModeSelector (D05)', () => {
     })
 
     // 紧凑：各选项只保留名称与徽标，不再逐项堆完整描述
-    expect(wrapper.get('[data-testid="mode-option-fast"]').text()).toContain('默认 Fast')
+    expect(wrapper.get('[data-testid="mode-option-fast"]').text()).toContain('默认')
     expect(wrapper.get('[data-testid="mode-option-fast"]').text()).not.toContain('确定性规范化')
-    expect(wrapper.get('[data-testid="mode-option-smart"]').text()).toContain('需本地 LLM')
+    expect(wrapper.get('[data-testid="mode-option-smart"]').text()).toContain('需要本地文本模型')
     expect(wrapper.get('[data-testid="mode-option-smart"]').text()).not.toContain('安全回退')
 
     // 当前模式说明一行
     const descriptions = wrapper.findAll('[data-testid="mode-description"]')
     expect(descriptions).toHaveLength(1)
-    expect(descriptions[0].text()).toContain('确定性规范化与词典')
+    expect(descriptions[0].text()).toContain('用本地规则处理口头语和标点')
 
     // 键盘单选：选中项可 Tab，其余 roving tabindex=-1；方向键切换并移动焦点
     expect(wrapper.get('[data-testid="mode-option-fast"]').attributes('tabindex')).toBe('0')
@@ -553,7 +553,7 @@ describe('Voxkite Desktop V2 UI04 TextPage & ModeSelector (D05)', () => {
     const modeEl = wrapper.get('[data-testid="mode-option-fast"]').element
     expect(modeEl.compareDocumentPosition(rawEl) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
 
-    // 默认 Fast：不展示风格与保护词；Smart 展示保护词；Rewrite 两者都展示
+    // 默认：不展示风格与保护词；Smart 展示保护词；Rewrite 两者都展示
     expect(wrapper.find('[data-testid="protected-terms-input"]').exists()).toBe(false)
     expect(wrapper.find('[data-testid="rewrite-style-select"]').exists()).toBe(false)
     await wrapper.get('[data-testid="mode-option-smart"]').trigger('click')
@@ -568,7 +568,7 @@ describe('Voxkite Desktop V2 UI04 TextPage & ModeSelector (D05)', () => {
     await wrapper.get('[data-testid="raw-text-input"]').setValue('原文一')
     await wrapper.get('[data-testid="process-text-btn"]').trigger('click')
     await flushPromises()
-    expect(wrapper.get('[data-testid="result-outcome"]').text()).toContain('已回退到快速纠错')
+    expect(wrapper.get('[data-testid="result-outcome"]').text()).toContain('本次改用快速纠错')
     const fallbackEl = wrapper.get('[data-testid="fallback-banner"]').element
     expect(fallbackEl.tagName).toBe('DETAILS')
     expect(fallbackEl.textContent).toContain('本地 LLM 模型不可用，已安全回退')
@@ -604,7 +604,7 @@ describe('Voxkite Desktop V2 UI04 TextPage & ModeSelector (D05)', () => {
     await flushPromises()
 
     expect(wrapper.get('[data-testid="mode-description"]').text()).toContain(
-      'Deterministic rules, zero LLM'
+      'Local rules for punctuation and filler words'
     )
 
     await wrapper.get('[data-testid="raw-text-input"]').setValue('some raw text')

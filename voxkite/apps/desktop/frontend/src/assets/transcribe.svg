@@ -1,0 +1,23 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="52" height="52" viewBox="0 0 54 54" fill="none">
+  <defs>
+    <linearGradient id="transcribe-a" x1=".2" y1="0" x2=".95" y2="1">
+      <stop stop-color="#57E3C5"/>
+      <stop offset=".77" stop-color="#089DB7"/>
+      <stop offset="1" stop-color="#096E9D"/>
+    </linearGradient>
+    <linearGradient id="transcribe-b" x1=".1" y1="0" x2=".83" y2="1">
+      <stop stop-color="#57E3C5"/>
+      <stop offset="1" stop-color="#4DF2D8"/>
+    </linearGradient>
+    <linearGradient id="transcribe-c" x1=".5" y1="0" x2=".5" y2="1">
+      <stop stop-color="#FFF" stop-opacity=".97"/>
+      <stop offset="1" stop-color="#FFF" stop-opacity=".73"/>
+    </linearGradient>
+  </defs>
+  <rect x="16" y="8" width="29" height="37" rx="7" fill="url(#transcribe-b)" transform="rotate(12 30 26)"/>
+  <path d="M8 14q0-7 7-7h13l13 13v20q0 7-7 7H15q-7 0-7-7Z" fill="url(#transcribe-a)" stroke="#fff" stroke-opacity=".48"/>
+  <path d="M28 7v7q0 6 6 6h7Z" fill="#E4FFFF" fill-opacity=".8"/>
+  <g stroke="white" stroke-width="2.5" stroke-linecap="round">
+    <path d="M15.4 29v3M20 27v7M24.6 24v13M29.2 27v7M33.8 29v3"/>
+  </g>
+</svg>

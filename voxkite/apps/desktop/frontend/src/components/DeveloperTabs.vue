@@ -51,7 +51,7 @@ function handleKeydown(event: KeyboardEvent, index: number) {
   <div
     role="tablist"
     :aria-label="locale.startsWith('en') ? 'Developer sections' : '开发者中心分页'"
-    class="inline-flex flex-wrap items-center gap-1 rounded-[var(--radius-control)] border border-[var(--line)] bg-[var(--side)] p-1"
+    class="section-tabs"
   >
     <button
       v-for="(tab, idx) in tabs"

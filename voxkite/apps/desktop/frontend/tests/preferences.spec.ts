@@ -184,9 +184,9 @@ describe('Voxkite Desktop V2 D09 (UI07/UI12/UI13)', () => {
     expect((wrapper.get('[data-testid="select-text-mode"]').element as HTMLSelectElement).value).toBe('fast')
 
     await activateSettingsTab(wrapper, 'privacy')
-    expect(wrapper.get('[data-testid="perm-state-microphone"]').text()).toBe('已授权')
-    expect(wrapper.get('[data-testid="perm-state-accessibility"]').text()).toBe('未授权')
-    expect(wrapper.get('[data-testid="perm-state-input_monitoring"]').text()).toBe('未请求')
+    expect(wrapper.get('[data-testid="perm-state-microphone"]').text()).toBe('已允许')
+    expect(wrapper.get('[data-testid="perm-state-accessibility"]').text()).toBe('未允许')
+    expect(wrapper.get('[data-testid="perm-state-input_monitoring"]').text()).toBe('尚未请求')
 
     await wrapper.get('[data-testid="perm-open-accessibility"]').trigger('click')
     expect(bridge.openSystemPermissionSettings).toHaveBeenCalledWith('accessibility')
@@ -199,7 +199,7 @@ describe('Voxkite Desktop V2 D09 (UI07/UI12/UI13)', () => {
     expect(bridge.savePreferences).toHaveBeenCalledTimes(1)
     expect(wrapper.get('[data-testid="settings-saved-hint"]').exists()).toBe(true)
     await activateSettingsTab(wrapper, 'general')
-    expect(wrapper.get('[data-testid="about-card"]').text()).toContain('当前版本需手动更新。')
+    expect(wrapper.get('[data-testid="about-card"]').text()).toContain('当前版本需要手动更新。')
   })
 
   it('UI12 个人词典支持 CRUD、搜索、启停、64 runes 校验与冲突提示', async () => {
@@ -214,7 +214,7 @@ describe('Voxkite Desktop V2 D09 (UI07/UI12/UI13)', () => {
     await flushPromises()
 
     expect(wrapper.text()).toContain('WhisperKit')
-    expect(wrapper.text()).toContain('识别后确定性词典')
+    expect(wrapper.text()).toContain('仅在识别后替换文字')
 
     // 停用现有词条
     await wrapper.get('[data-testid="dict-toggle-term-1"]').trigger('click')
@@ -225,7 +225,7 @@ describe('Voxkite Desktop V2 D09 (UI07/UI12/UI13)', () => {
     await wrapper.get('[data-testid="dict-add-btn"]').trigger('click')
     await wrapper.get('[data-testid="dict-submit-btn"]').trigger('submit')
     await flushPromises()
-    expect(wrapper.get('[data-testid="dict-form-error"]').text()).toContain('不能为空')
+    expect(wrapper.get('[data-testid="dict-form-error"]').text()).toContain('请填写常见误听和正确写法')
 
     // 测试超 64 runes 校验
     await wrapper.get('[data-testid="dict-input-target"]').setValue('A'.repeat(65))
@@ -733,22 +733,22 @@ describe('Voxkite Desktop V2 D09 (UI07/UI12/UI13)', () => {
     await activateSettingsTab(wrapper, 'audio')
     const modeSelect = wrapper.get('[data-testid="select-text-mode"]').element as HTMLSelectElement
     expect(Array.from(modeSelect.options).map((o) => o.textContent?.trim())).toEqual([
-      '快速（Fast）',
-      '原始（Raw）',
-      '智能（Smart）',
-      '润色（Rewrite）'
+      '快速纠错',
+      '保留原文',
+      '智能纠错',
+      '智能润色'
     ])
-    expect(wrapper.get('[data-testid="settings-text-mode-desc"]').text()).toContain('不调用 LLM')
+    expect(wrapper.get('[data-testid="settings-text-mode-desc"]').text()).toContain('本地规则')
     await wrapper.get('[data-testid="select-text-mode"]').setValue('smart')
     await flushPromises()
-    expect(wrapper.get('[data-testid="settings-text-mode-desc"]').text()).toContain('本地 LLM')
+    expect(wrapper.get('[data-testid="settings-text-mode-desc"]').text()).toContain('本地文本模型')
 
     await activateSettingsTab(wrapper, 'service')
     const profileNote = wrapper.get('[data-testid="settings-profile-note"]').text()
     expect(profileNote).toContain('仅保存')
     expect(profileNote).toContain('常驻优先')
     await activateSettingsTab(wrapper, 'privacy')
-    expect(wrapper.text()).toContain('Token')
+    expect(wrapper.text()).toContain('访问令牌')
     expect(wrapper.text()).toContain('日志')
     expect(wrapper.get('[data-testid="settings-permission-note"]').text()).toContain('重新打开')
     // 隐私边界仍只读展示

@@ -313,9 +313,9 @@ describe('ModelsPage (UI06 / UI15)', () => {
     expect(wrapper.find('[data-testid="model-row-silero-vad"]').exists()).toBe(true)
     expect(wrapper.find('[data-testid="model-row-parakeet-tdt-0.6b-v3-int8"]').exists()).toBe(true)
     expect(wrapper.find('[data-testid="model-row-parakeet-tdt-0.6b-v3-int8"]').text()).toContain('社区/实验')
-    expect(wrapper.find('[data-testid="model-row-qwen3-0.6b-q4-k-m"]').text()).toContain('已下载')
+    expect(wrapper.find('[data-testid="model-row-qwen3-0.6b-q4-k-m"]').text()).toContain('已安装')
     expect(wrapper.find('[data-testid="model-row-sensevoice-int8"]').text()).toContain('已加载')
-    expect(wrapper.find('[data-testid="model-row-kokoro-int8-multi-lang-v1_1"]').text()).toContain('未下载')
+    expect(wrapper.find('[data-testid="model-row-kokoro-int8-multi-lang-v1_1"]').text()).toContain('可下载')
     expect(wrapper.find('[data-testid="install-btn-kokoro-int8-multi-lang-v1_1"]').text()).toContain('下载')
 
     // 按能力分类 Tab 筛选
@@ -446,7 +446,7 @@ describe('ModelsPage (UI06 / UI15)', () => {
     await wrapper.find('[data-testid="release-idle-btn"]').trigger('click')
     await flushPromises()
     expect(bridge.releaseIdleModels).toHaveBeenCalledTimes(1)
-    expect(wrapper.find('[data-testid="release-idle-notice"]').text()).toContain('已释放 1 个空闲模型')
+    expect(wrapper.find('[data-testid="release-idle-notice"]').text()).toContain('已从内存卸载 1 个模型')
 
     // 2. Lease 占用中的 silero-vad (refCount=1) 禁用卸载与删除
     expect((wrapper.find('[data-testid="unload-btn-silero-vad"]').element as HTMLButtonElement).disabled).toBe(true)
@@ -506,7 +506,7 @@ describe('ModelsPage (UI06 / UI15)', () => {
     // 3. 点击加载按钮显示「加载中...」与旋转图标，完成后恢复
     await wrapper.find('[data-testid="load-btn-qwen3-0.6b-q4-k-m"]').trigger('click')
     await flushPromises()
-    expect(wrapper.find('[data-testid="load-btn-qwen3-0.6b-q4-k-m"]').text()).toContain('加载中')
+    expect(wrapper.find('[data-testid="load-btn-qwen3-0.6b-q4-k-m"]').text()).toContain('正在加载')
     resolveLoad({ modelId: 'qwen3-0.6b-q4-k-m', action: 'load', state: 'READY' })
     await flushPromises()
 
@@ -617,7 +617,7 @@ describe('ModelsPage (UI06 / UI15)', () => {
     expect(wrapper.find('[data-testid="detail-btn-parakeet-tdt-0.6b-v3-int8"]').exists()).toBe(true)
     // 紧凑行：无宽表格横滚，单主操作+详情/更多；许可限制与占用原因仍在行内显眼
     expect(wrapper.find('[data-testid="models-catalog-table"] table').exists()).toBe(false)
-    expect(wrapper.find('[data-testid="model-row-parakeet-tdt-0.6b-v3-int8"]').text()).toContain('商用待确认')
+    expect(wrapper.find('[data-testid="model-row-parakeet-tdt-0.6b-v3-int8"]').text()).toContain('商用许可待确认')
     expect(wrapper.find('[data-testid="model-row-silero-vad"]').text()).toContain('占用中')
     expect(wrapper.find('[data-testid="more-btn-sensevoice-int8"]').exists()).toBe(true)
     expect(wrapper.find('[data-testid="more-panel-sensevoice-int8"]').text()).toContain('FunASR')

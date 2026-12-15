@@ -20,6 +20,7 @@ import {
 } from 'lucide-vue-next'
 import PageHeader from '@/components/PageHeader.vue'
 import StatusIndicator from '@/components/StatusIndicator.vue'
+import SectionTabs from '@/components/SectionTabs.vue'
 import ModelTable from '@/components/ModelTable.vue'
 import ModelDetailDialog from '@/components/ModelDetailDialog.vue'
 import { modelsMessages } from '@/locales/models'
@@ -47,6 +48,8 @@ watch(
 )
 
 const abilityTabs: ModelAbilityFilter[] = ['all', 'asr_vad', 'tts', 'text', 'embedding']
+
+const categories = computed(() => abilityTabs.map(id => ({ id, label: msg.value.tabs[id] })))
 
 async function handleApplyDir() {
   await modelsStore.setModelDirectory(dirInput.value.trim())
@@ -270,34 +273,29 @@ const missingLabels = computed(() => capabilityCards.value
   <div class="space-y-3">
     <PageHeader :title="msg.title" :subtitle="msg.subtitle">
       <template #actions>
-        <label class="inline-flex cursor-pointer items-center gap-2 rounded-lg border border-[var(--line)] bg-[var(--paper)] px-3 py-1.5 text-xs font-medium text-[var(--ink)]">
+        <StatusIndicator v-if="runtimeStore.snapshot.connState !== 'connected'" :status="runtimeStore.snapshot.connState" />
+      </template>
+    </PageHeader>
+
+    <div class="filters">
+      <SectionTabs prefix="ability-tab" :label="msg.title" :active="modelsStore.abilityFilter"
+        :items="categories" @choose="modelsStore.setAbilityFilter"/>
+      <label class="flex items-center gap-2 text-xs text-[var(--muted)]" :title="msg.advancedHint">
+        <span>{{ msg.advancedMode }}</span>
           <input
             type="checkbox"
-            class="h-3.5 w-3.5 rounded border-[var(--line)] text-[var(--accent)]"
+            class="v-switch"
             :checked="modelsStore.advancedMode"
             data-testid="advanced-mode-toggle"
             @change="modelsStore.toggleAdvanced(($event.target as HTMLInputElement).checked)"
           />
-          <span>{{ msg.advancedMode }}</span>
-        </label>
-
-        <button
-          type="button"
-          class="v-btn v-btn-secondary px-3 py-1.5 text-xs"
-          :disabled="modelsStore.loadingCatalog"
-          data-testid="refresh-models-btn"
-          @click="modelsStore.refreshAll()"
-        >
-          <RefreshCw class="h-3.5 w-3.5" :class="{ 'animate-spin': modelsStore.loadingCatalog }" />
-          {{ msg.refreshBtn }}
-        </button>
-
-        <StatusIndicator :status="runtimeStore.snapshot.connState" />
-      </template>
-    </PageHeader>
-
-    <details class="v-card px-4 py-3" data-testid="capability-guide">
-      <summary class="cursor-pointer text-sm font-semibold text-[var(--ink)]">
+      </label>
+    </div>
+    <div role="tabpanel" id="ability-tab-panel" :aria-labelledby="'ability-tab-' + modelsStore.abilityFilter">
+      <div class="catalog-top">
+        <h2 class="font-semibold text-sm">{{ locale === 'en' ? 'Local models' : '本机模型' }}</h2>
+    <details class="catalog-guide" data-testid="capability-guide">
+      <summary class="cursor-pointer text-xs text-[var(--muted)]">
         {{ msg.capabilityGuide.title }}
         <span v-if="!modelsStore.loadingCatalog && missingLabels" class="ml-2 text-xs font-normal text-[var(--muted)]">
           {{ msg.capabilityGuide.statusMissing }} · {{ missingLabels }}
@@ -340,28 +338,99 @@ const missingLabels = computed(() => capabilityCards.value
         </article>
       </div>
     </details>
+          <button
+            type="button"
+            class="inline-flex items-center gap-1 text-xs text-[var(--muted)]"
+            data-testid="directory-toggle"
+            aria-controls="directory-content"
+            :aria-expanded="directoryOpen"
+            @click="directoryOpen = !directoryOpen"
+          >
+            <FolderOpen :size="15" aria-hidden="true" /> {{ msg.directory.title }}
+            <ChevronDown class="h-4 w-4 shrink-0 transition-transform" :class="{ 'rotate-180': directoryOpen }" />
+          </button>
+        <button
+          type="button"
+          class="inline-flex items-center gap-1 text-xs text-[var(--muted)]"
+          :disabled="modelsStore.loadingCatalog"
+          data-testid="refresh-models-btn"
+          @click="modelsStore.refreshAll()"
+        >
+          <RefreshCw class="h-3.5 w-3.5" :class="{ 'animate-spin': modelsStore.loadingCatalog }" />
+          {{ msg.refreshBtn }}
+        </button>
+      </div>
+      <section v-show="directoryOpen" class="v-card mb-4 px-4 py-3" data-testid="model-directory-card">
+      <div v-if="directoryOpen" id="directory-content">
+      <p class="mt-2 text-xs break-all text-[var(--muted)]" data-testid="current-model-dir">
+        {{ msg.directory.currentLabel }}：
+        <span class="font-mono text-[var(--ink)]">
+          {{ modelsStore.directoryInfo?.currentDir || msg.directory.defaultEmpty }}
+        </span>
+      </p>
+      <div class="mt-3 flex flex-wrap items-center gap-2">
+        <input
+          v-model="dirInput"
+          type="text"
+          class="min-w-0 flex-1 basis-56 rounded-lg border border-[var(--line)] bg-[var(--paper)] px-3 py-1.5 font-mono text-xs text-[var(--ink)] focus:border-[var(--accent)] focus:outline-none"
+          :placeholder="msg.directory.placeholder"
+          :disabled="modelsStore.directoryBusy"
+          data-testid="model-dir-input"
+        />
+        <button
+          type="button"
+          class="v-btn v-btn-secondary px-3 py-1.5 text-xs"
+          :disabled="modelsStore.directoryBusy"
+          data-testid="pick-model-dir-btn"
+          @click="modelsStore.pickAndSetModelDirectory()"
+        >
+          <FolderOpen class="h-3.5 w-3.5" />
+          {{ msg.directory.chooseBtn }}
+        </button>
+        <button
+          type="button"
+          class="v-btn v-btn-primary px-3 py-1.5 text-xs"
+          :disabled="modelsStore.directoryBusy"
+          data-testid="apply-model-dir-btn"
+          @click="handleApplyDir"
+        >
+          {{ modelsStore.directoryBusy ? msg.directory.saving : msg.directory.applyBtn }}
+        </button>
+        <button
+          type="button"
+          class="v-btn v-btn-secondary px-3 py-1.5 text-xs"
+          :disabled="modelsStore.directoryBusy || !modelsStore.directoryInfo?.configuredDir"
+          data-testid="reset-model-dir-btn"
+          @click="handleResetDir"
+        >
+          <RotateCcw class="h-3.5 w-3.5" />
+          {{ msg.directory.resetBtn }}
+        </button>
+      </div>
 
-    <!-- 能力分类筛选 Tab -->
-    <div class="flex flex-wrap items-center gap-1.5" role="tablist">
-      <button
-        v-for="tab in abilityTabs"
-        :key="tab"
-        type="button"
-        role="tab"
-        :aria-selected="modelsStore.abilityFilter === tab"
-        :data-testid="`ability-tab-${tab}`"
-        class="rounded-lg border px-3 py-1.5 text-xs font-medium transition-colors"
-        :class="
-          modelsStore.abilityFilter === tab
-            ? 'border-[var(--accent)] bg-[var(--accent-light)] text-[var(--accent)]'
-            : 'border-[var(--line)] bg-[var(--paper)] text-[var(--muted)] hover:text-[var(--ink)]'
-        "
-        @click="modelsStore.setAbilityFilter(tab)"
+      <p
+        v-if="modelsStore.directoryInfo?.notice"
+        data-testid="model-dir-external-notice"
+        class="mt-2 flex items-center gap-1.5 text-xs text-[var(--warn)]"
       >
-        {{ msg.tabs[tab] }}
-      </button>
-    </div>
-
+        <Info class="h-3.5 w-3.5 shrink-0" />
+        {{ modelsStore.directoryInfo.notice }}
+      </p>
+      <p
+        v-else-if="modelsStore.directoryInfo && !modelsStore.directoryInfo.exists && modelsStore.directoryInfo.currentDir"
+        class="mt-2 text-xs text-[var(--muted)]"
+      >
+        {{ msg.directory.notExistsHint }}
+      </p>
+      <p
+        v-if="modelsStore.directoryError"
+        data-testid="model-dir-error"
+        class="mt-2 text-xs text-[var(--danger)]"
+      >
+        {{ modelsStore.directoryError.code }}: {{ modelsStore.directoryError.message }}
+      </p>
+      </div>
+    </section>
     <!-- 空状态 -->
     <div
       v-if="!modelsStore.loadingCatalog && modelsStore.models.length === 0"
@@ -387,8 +456,7 @@ const missingLabels = computed(() => capabilityCards.value
       @unload="modelsStore.unloadModel"
       @toggle-autoload="modelsStore.toggleAutoLoad"
     />
-
-    <!-- 首屏能力引导：先回答缺什么、可用/已安装/异常、空间与下一步 -->
+    </div>
     <!-- 资源与驻留概览（默认折叠） + 释放空闲内存 -->
     <div class="flex flex-wrap items-start gap-3">
     <section class="v-card min-w-0 grow px-4 py-2" :class="residencyOpen ? 'basis-full' : 'basis-[29rem]'" data-testid="resource-overview-card">
@@ -500,96 +568,6 @@ const missingLabels = computed(() => capabilityCards.value
       </div>
     </section>
 
-    <!-- 模型存储目录配置 -->
-    <section class="v-card px-4 py-3" :class="{ 'w-full': directoryOpen }" data-testid="model-directory-card">
-      <div class="flex flex-wrap items-center justify-between gap-2">
-        <div class="flex items-center gap-2">
-          <FolderOpen class="h-4 w-4 text-[var(--accent)]" />
-          <button
-            type="button"
-            class="inline-flex items-center gap-1 text-sm font-semibold text-[var(--ink)]"
-            data-testid="directory-toggle"
-            aria-controls="directory-content"
-            :aria-expanded="directoryOpen"
-            @click="directoryOpen = !directoryOpen"
-          >
-            {{ msg.directory.title }}
-            <ChevronDown class="h-4 w-4 shrink-0 transition-transform" :class="{ 'rotate-180': directoryOpen }" />
-          </button>
-        </div>
-      </div>
-
-      <div v-if="directoryOpen" id="directory-content">
-      <p class="mt-2 text-xs break-all text-[var(--muted)]" data-testid="current-model-dir">
-        {{ msg.directory.currentLabel }}：
-        <span class="font-mono text-[var(--ink)]">
-          {{ modelsStore.directoryInfo?.currentDir || msg.directory.defaultEmpty }}
-        </span>
-      </p>
-      <div class="mt-3 flex flex-wrap items-center gap-2">
-        <input
-          v-model="dirInput"
-          type="text"
-          class="min-w-0 flex-1 basis-56 rounded-lg border border-[var(--line)] bg-[var(--paper)] px-3 py-1.5 font-mono text-xs text-[var(--ink)] focus:border-[var(--accent)] focus:outline-none"
-          :placeholder="msg.directory.placeholder"
-          :disabled="modelsStore.directoryBusy"
-          data-testid="model-dir-input"
-        />
-        <button
-          type="button"
-          class="v-btn v-btn-secondary px-3 py-1.5 text-xs"
-          :disabled="modelsStore.directoryBusy"
-          data-testid="pick-model-dir-btn"
-          @click="modelsStore.pickAndSetModelDirectory()"
-        >
-          <FolderOpen class="h-3.5 w-3.5" />
-          {{ msg.directory.chooseBtn }}
-        </button>
-        <button
-          type="button"
-          class="v-btn v-btn-primary px-3 py-1.5 text-xs"
-          :disabled="modelsStore.directoryBusy"
-          data-testid="apply-model-dir-btn"
-          @click="handleApplyDir"
-        >
-          {{ modelsStore.directoryBusy ? msg.directory.saving : msg.directory.applyBtn }}
-        </button>
-        <button
-          type="button"
-          class="v-btn v-btn-secondary px-3 py-1.5 text-xs"
-          :disabled="modelsStore.directoryBusy || !modelsStore.directoryInfo?.configuredDir"
-          data-testid="reset-model-dir-btn"
-          @click="handleResetDir"
-        >
-          <RotateCcw class="h-3.5 w-3.5" />
-          {{ msg.directory.resetBtn }}
-        </button>
-      </div>
-
-      <p
-        v-if="modelsStore.directoryInfo?.notice"
-        data-testid="model-dir-external-notice"
-        class="mt-2 flex items-center gap-1.5 text-xs text-[var(--warn)]"
-      >
-        <Info class="h-3.5 w-3.5 shrink-0" />
-        {{ modelsStore.directoryInfo.notice }}
-      </p>
-      <p
-        v-else-if="modelsStore.directoryInfo && !modelsStore.directoryInfo.exists && modelsStore.directoryInfo.currentDir"
-        class="mt-2 text-xs text-[var(--muted)]"
-      >
-        {{ msg.directory.notExistsHint }}
-      </p>
-      <p
-        v-if="modelsStore.directoryError"
-        data-testid="model-dir-error"
-        class="mt-2 text-xs text-[var(--danger)]"
-      >
-        {{ modelsStore.directoryError.code }}: {{ modelsStore.directoryError.message }}
-      </p>
-      </div>
-    </section>
-
     </div>
 
     <!-- 操作错误提示 -->
@@ -630,3 +608,15 @@ const missingLabels = computed(() => capabilityCards.value
     />
   </div>
 </template>
+
+<style scoped>
+.filters, .catalog-top { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:14px 18px; }
+.filters { border-bottom:1px solid var(--line); }
+.filters :deep(.section-tabs) { margin:0!important; border:0!important; }
+.filters label { padding-bottom:9px; }
+.catalog-top { margin:21px 0 16px; }
+.catalog-top h2 { margin-right:auto; }
+.catalog-guide[open] { order:5; flex-basis:100%; }
+.catalog-top button:hover, .catalog-top summary:hover { color:var(--accent); }
+[data-testid=resource-overview-card] { background:var(--surface); border-color:transparent; }
+</style>

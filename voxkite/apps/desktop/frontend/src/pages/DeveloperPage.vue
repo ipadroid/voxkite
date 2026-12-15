@@ -1,10 +1,10 @@
 <script setup lang="ts">
-import { computed, onMounted, ref, watch } from 'vue'
+import { computed, inject, onMounted, ref, watch } from 'vue'
+import { routeLocationKey } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import {
   AlertTriangle,
   Check,
-  Code2,
   Copy,
   Download,
   FileText,
@@ -33,6 +33,7 @@ const isEn = computed(() => locale.value.startsWith('en'))
 
 const runtimeStore = useRuntimeStore()
 const devStore = useDeveloperStore()
+const currentRoute = inject(routeLocationKey, null)
 
 const copiedKey = ref('')
 const copyError = ref('')
@@ -46,7 +47,7 @@ const portValidationError = ref('')
 const tabs = computed<DeveloperTabItem[]>(() => [
   { id: 'service', label: isEn.value ? 'Local Service' : '本地服务' },
   { id: 'api', label: isEn.value ? 'API Snippets' : 'API 示例' },
-  { id: 'embedding', label: 'Embedding' },
+  { id: 'embedding', label: isEn.value ? 'Embeddings' : '语义向量' },
   { id: 'runtime', label: isEn.value ? 'Runtime Status' : '运行状态' },
   { id: 'diagnostics', label: isEn.value ? 'Diagnostics' : '诊断' }
 ])
@@ -63,49 +64,49 @@ const apiEndpoints = computed<{ key: EndpointKey; method: string; path: string; 
       key: 'transcriptions',
       method: 'POST',
       path: '/v1/audio/transcriptions',
-      title: isEn.value ? 'Audio Transcriptions (WAV)' : '语音转写 (WAV)'
+      title: isEn.value ? 'Transcription' : '语音转写'
     },
     {
       key: 'speech',
       method: 'POST',
       path: '/v1/audio/speech',
-      title: isEn.value ? 'Text-to-Speech (WAV)' : '语音合成 (WAV)'
+      title: isEn.value ? 'Read Aloud' : '语音朗读'
     },
     {
       key: 'normalize',
       method: 'POST',
       path: '/v1/text/normalize',
-      title: isEn.value ? 'Text Normalize (Fast)' : '文本规范化 (Fast)'
+      title: isEn.value ? 'Normalize text' : '文本规范化'
     },
     {
       key: 'rewrite',
       method: 'POST',
       path: '/v1/text/rewrite',
-      title: isEn.value ? 'LLM Text Rewrite (Smart)' : '本地 LLM 改写 (Smart / Rewrite)'
+      title: isEn.value ? 'Rewrite text' : '文本改写'
     },
     {
       key: 'chat_completions',
       method: 'POST',
       path: '/v1/chat/completions',
-      title: isEn.value ? 'Chat Completions (OpenAI)' : '通用 LLM 对话 (OpenAI 兼容)'
+      title: isEn.value ? 'Chat Completions' : '对话补全'
     },
     {
       key: 'responses',
       method: 'POST',
       path: '/v1/responses',
-      title: isEn.value ? 'Responses API (OpenAI)' : '新版 Responses API (OpenAI)'
+      title: isEn.value ? 'Responses' : 'Responses'
     },
     {
       key: 'realtime',
       method: 'WS',
       path: '/v1/realtime',
-      title: isEn.value ? 'Realtime Streaming ASR' : '实时流式识别 (Zipformer / SenseVoice)'
+      title: isEn.value ? 'Live transcription' : '实时转写'
     },
     {
       key: 'embedding',
       method: 'POST',
       path: '/v1/embedding/encode',
-      title: isEn.value ? 'Embedding Encode' : '向量编码 (Embedding)'
+      title: isEn.value ? 'Embeddings' : '向量编码'
     }
   ]
 )
@@ -732,9 +733,9 @@ const activeSnippet = computed(() => {
 const ownershipLabel = computed(() => {
   switch (devStore.endpointInfo.ownership) {
     case 'managed':
-      return isEn.value ? 'Managed by Desktop' : 'Desktop 托管服务'
+      return isEn.value ? 'Managed by Desktop' : '由 VoxKite 管理'
     case 'external':
-      return isEn.value ? 'External Standalone Daemon' : '外部独立服务（只读）'
+      return isEn.value ? 'External Standalone Daemon' : '外部服务 · 只读'
     default:
       return isEn.value ? 'Disconnected' : '未连接'
   }
@@ -762,6 +763,7 @@ watch(
 )
 
 onMounted(() => {
+  if (currentRoute?.query.tab === 'embedding') devStore.activeTab = 'embedding'
   void devStore.refreshServiceInfo()
 })
 
@@ -877,15 +879,15 @@ function formatBytes(bytes: number | null | undefined): string {
 <template>
   <div class="space-y-4">
     <PageHeader
-      :title="isEn ? 'Developer Center' : '开发者中心'"
+      :title="isEn ? 'Developer' : '开发者中心'"
       :subtitle="
         isEn
           ? 'Connect to the local AI service, inspect contracts, and test embeddings.'
-          : '连接本地 AI 服务、测试接口并集成到你的应用。'
+          : '连接本地服务、查看 API 示例和排查问题。'
       "
     >
       <template #actions>
-        <StatusIndicator :status="runtimeStore.isConnected ? 'available' : 'unknown'" />
+        <StatusIndicator v-if="!runtimeStore.isConnected" :status="runtimeStore.isConnected ? 'available' : 'unknown'" />
       </template>
     </PageHeader>
 
@@ -927,7 +929,7 @@ function formatBytes(bytes: number | null | undefined): string {
       <section data-testid="developer-connect-panel" class="v-card p-5 space-y-4">
         <div>
           <h2 class="text-base font-semibold text-[var(--ink)]">
-            {{ isEn ? 'Local Service Access' : '本地服务接入' }}
+            {{ isEn ? 'Local service address' : '本地服务地址' }}
           </h2>
           <p class="mt-1 v-text-aux text-[var(--muted)]" data-testid="endpoint-access-summary">
             {{ devStore.endpointInfo.accessSummary }}
@@ -980,20 +982,20 @@ function formatBytes(bytes: number | null | undefined): string {
           <div class="flex flex-wrap items-center justify-between gap-2">
             <div>
               <div class="text-sm font-medium text-[var(--ink)]">
-                {{ isEn ? 'Runnable example' : '可运行示例' }}
+                {{ isEn ? 'Runnable example' : '接入示例' }}
               </div>
               <div class="v-text-aux text-[var(--muted)]">
                 {{
                   isEn
                     ? 'Uses the current address above. Keep your token in the VOXKITE_INFERENCE_TOKEN environment variable on this machine — never paste a real token here.'
-                    : '示例跟随上方当前地址。真实 Token 只保存在本机环境变量 VOXKITE_INFERENCE_TOKEN 中，不要把真实 Token 粘贴到此处。'
+                    : '先在本机设置环境变量 VOXKITE_INFERENCE_TOKEN。示例中不含真实令牌。'
                 }}
               </div>
               <div v-if="!devStore.endpointInfo.endpoint" data-testid="connect-example-placeholder-note" class="mt-1 v-text-aux text-[var(--warn)]">
                 {{
                   isEn
                     ? 'Not connected yet — the example uses a placeholder address and updates once the service connects.'
-                    : '尚未连接服务，示例使用占位地址，连接后会自动更新为真实地址。'
+                    : '示例暂用占位地址。连接后将显示实际地址。'
                 }}
               </div>
             </div>
@@ -1012,7 +1014,7 @@ function formatBytes(bytes: number | null | undefined): string {
                     : '已复制'
                   : isEn
                     ? 'Copy example'
-                    : '复制示例'
+                    : '复制代码'
               }}</span>
             </button>
           </div>
@@ -1028,17 +1030,17 @@ function formatBytes(bytes: number | null | undefined): string {
       <section class="v-card p-5 space-y-4">
         <div>
           <h2 class="text-base font-semibold text-[var(--ink)]">
-            {{ isEn ? 'Client Credentials & Token Security' : 'API Token 与凭据安全' }}
+            {{ isEn ? 'Client Credentials & Token Security' : '访问令牌' }}
           </h2>
           <p class="mt-0.5 v-text-aux text-[var(--muted)]">
-            {{ devStore.tokenSummary.tokenFileLabel || '0600 私有凭据文件' }} ·
-            {{ devStore.tokenSummary.notice || 'Token 仅脱敏展示，绝不写入日志或持久化存储' }}
+            {{ devStore.tokenSummary.tokenFileLabel || (isEn ? 'Private credentials file' : '本机凭据文件') }} ·
+            {{ devStore.tokenSummary.notice || (isEn ? 'Masked' : '已隐藏') }}
           </p>
           <p class="mt-1 v-text-aux text-[var(--muted)]">
             {{
               isEn
                 ? 'Tokens stay masked by default. A plain token is fetched only when you explicitly click Copy, and it is never logged or stored in this app.'
-                : 'Token 默认遮蔽；仅当你显式点击复制时才获取明文，且绝不写日志或在本应用持久化保存。'
+                : '令牌默认隐藏。点击复制时才读取明文，不写入日志或诊断包。'
             }}
           </p>
         </div>
@@ -1047,7 +1049,7 @@ function formatBytes(bytes: number | null | undefined): string {
           <!-- Inference Token -->
           <div class="rounded-[var(--radius-control)] border border-[var(--line)] p-3.5 space-y-2">
             <div class="flex items-center justify-between">
-              <span class="v-text-aux font-semibold text-[var(--ink)]">Inference Scope Token</span>
+              <span class="v-text-aux font-semibold text-[var(--ink)]">{{ isEn ? 'Inference token' : '推理令牌' }}</span>
               <span class="v-text-aux text-[var(--muted)]">/v1/audio/*, /v1/text/*, /v1/embedding/*</span>
             </div>
             <div class="flex items-center justify-between gap-2">
@@ -1064,7 +1066,7 @@ function formatBytes(bytes: number | null | undefined): string {
                 <Check v-if="copiedKey === 'token-inference'" class="h-3.5 w-3.5 text-[var(--green)]" />
                 <Copy v-else class="h-3.5 w-3.5" />
                 <span>{{
-                  copiedKey === 'token-inference' ? (isEn ? 'Copied' : '已复制') : isEn ? 'Copy' : '复制'
+                  copiedKey === 'token-inference' ? (isEn ? 'Copied' : '已复制') : isEn ? 'Copy token' : '复制令牌'
                 }}</span>
               </button>
             </div>
@@ -1073,7 +1075,7 @@ function formatBytes(bytes: number | null | undefined): string {
           <!-- Admin Token -->
           <div class="rounded-[var(--radius-control)] border border-[var(--line)] p-3.5 space-y-2">
             <div class="flex items-center justify-between">
-              <span class="v-text-aux font-semibold text-[var(--ink)]">Admin Scope Token</span>
+              <span class="v-text-aux font-semibold text-[var(--ink)]">{{ isEn ? 'Admin token' : '管理令牌' }}</span>
               <span class="v-text-aux text-[var(--muted)]">/v1/models/*/status, /v1/system/resources</span>
             </div>
             <div class="flex items-center justify-between gap-2">
@@ -1090,7 +1092,7 @@ function formatBytes(bytes: number | null | undefined): string {
                 <Check v-if="copiedKey === 'token-admin'" class="h-3.5 w-3.5 text-[var(--green)]" />
                 <Copy v-else class="h-3.5 w-3.5" />
                 <span>{{
-                  copiedKey === 'token-admin' ? (isEn ? 'Copied' : '已复制') : isEn ? 'Copy' : '复制'
+                  copiedKey === 'token-admin' ? (isEn ? 'Copied' : '已复制') : isEn ? 'Copy token' : '复制令牌'
                 }}</span>
               </button>
             </div>
@@ -1107,19 +1109,19 @@ function formatBytes(bytes: number | null | undefined): string {
         <div>
           <h2 id="developer-management-title" class="flex items-center gap-2 text-base font-semibold text-[var(--ink)]">
             <AlertTriangle class="h-4 w-4 text-[var(--danger)]" aria-hidden="true" />
-            {{ isEn ? 'Management (danger zone)' : '管理区（危险操作）' }}
+            {{ isEn ? 'Management (danger zone)' : '访问设置' }}
           </h2>
           <p class="mt-1 v-text-aux text-[var(--muted)]" data-testid="management-zone-desc">
             {{
               isEn
                 ? 'Changing access, port or credentials affects external clients and may restart the managed service. External standalone services stay read-only here.'
-                : '更改接入、端口或凭据会影响外部客户端，并可能重启受管服务；外部独立服务在此只读。'
+                : '更改端口或令牌可能中断已连接的应用。只能修改由 VoxKite 管理的服务。'
             }}
           </p>
           <p class="mt-1 flex flex-wrap items-center gap-1.5 v-text-aux text-[var(--muted)]">
             <Lock class="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
             <span>
-              {{ isEn ? 'Service ownership:' : '服务所有权：' }}
+              {{ isEn ? 'Service ownership:' : '服务来源：' }}
               <strong class="text-[var(--ink)]">{{ ownershipLabel }}</strong>
             </span>
           </p>
@@ -1137,13 +1139,13 @@ function formatBytes(bytes: number | null | undefined): string {
         <div class="flex flex-wrap items-center justify-between gap-3 rounded-[var(--radius-control)] border border-[var(--line)] bg-[var(--paper)] px-3.5 py-2.5">
           <div class="min-w-0">
             <div class="text-sm font-medium text-[var(--ink)]">
-              {{ isEn ? 'External loopback access' : '外部 Loopback 接入' }}
+              {{ isEn ? 'External loopback access' : '允许本机其他应用访问' }}
             </div>
             <div class="v-text-aux text-[var(--muted)]">
               {{
                 isEn
                   ? 'When enabled, local external clients can connect via the loopback port; closing it returns to desktop-internal credentials.'
-                  : '开启后本机外部客户端可经回环端口接入；关闭后切回桌面内部私有凭据。'
+                  : '只绑定 127.0.0.1，不提供局域网或公网访问。'
               }}
             </div>
           </div>
@@ -1161,10 +1163,10 @@ function formatBytes(bytes: number | null | undefined): string {
               devStore.endpointInfo.externalAccess
                 ? isEn
                   ? 'External Loopback Enabled'
-                  : '已开启外部 Loopback 接入'
+                  : '已允许本机应用访问'
                 : isEn
                   ? 'Enable External Access'
-                  : '开启外部客户端接入'
+                  : '允许本机应用访问'
             }}
           </button>
         </div>
@@ -1174,7 +1176,7 @@ function formatBytes(bytes: number | null | undefined): string {
             <div class="text-sm font-medium text-[var(--ink)]">
               {{ isEn ? 'Custom Service Port' : '自定义服务端口' }}
               <span class="ml-1.5 font-mono v-text-aux text-[var(--muted)]" data-testid="actual-port-display">
-                ({{ isEn ? 'Current' : '当前真实端口' }}: {{ actualPortDisplay }})
+                ({{ isEn ? 'Current' : '当前端口' }}: {{ actualPortDisplay }})
               </span>
             </div>
             <div class="v-text-aux text-[var(--muted)]">
@@ -1229,7 +1231,7 @@ function formatBytes(bytes: number | null | undefined): string {
             @click="rotateConfirmOpen = true"
           >
             <RotateCcw class="h-3.5 w-3.5" />
-            <span>{{ isEn ? 'Rotate Tokens' : '轮换凭据' }}</span>
+            <span>{{ isEn ? 'Rotate Tokens' : '更换令牌' }}</span>
           </button>
           <button
             type="button"
@@ -1260,13 +1262,13 @@ function formatBytes(bytes: number | null | undefined): string {
         >
           <div class="v-card w-full max-w-[480px] p-5 shadow-xl">
             <h3 id="rotate-confirm-title" class="text-base font-semibold text-[var(--ink)]">
-              {{ isEn ? 'Rotate credentials?' : '确认轮换凭据？' }}
+              {{ isEn ? 'Rotate credentials?' : '更换访问令牌？' }}
             </h3>
             <p class="mt-2 text-sm leading-relaxed text-[var(--muted)]">
               {{
                 isEn
                   ? 'New credentials will be generated and the managed service restarted. The old token stops working immediately, so external clients must copy the new token afterwards. Cancelling changes nothing.'
-                  : '轮换后将生成新凭据并重启受管服务，旧 Token 立即失效，外部客户端需随后复制新 Token。取消不会有任何更改。'
+                  : '旧令牌会失效，使用它的本机应用需换用新令牌。此操作会重启由 VoxKite 管理的服务。'
               }}
             </p>
             <div class="mt-4 flex flex-wrap items-center justify-end gap-2">
@@ -1285,7 +1287,7 @@ function formatBytes(bytes: number | null | undefined): string {
                 :disabled="devStore.actionBusy"
                 @click="confirmRotateTokens"
               >
-                {{ isEn ? 'Confirm rotation' : '确认轮换' }}
+                {{ isEn ? 'Confirm rotation' : '更换令牌' }}
               </button>
             </div>
           </div>
@@ -1293,70 +1295,44 @@ function formatBytes(bytes: number | null | undefined): string {
       </section>
     </div>
 
-    <!-- Tab 2: 多语言 API 样例 -->
-    <div v-if="devStore.activeTab === 'api'" class="v-card p-5 space-y-4">
-      <div class="flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <h2 class="text-base font-semibold text-[var(--ink)]">
-            {{ isEn ? 'Verified API Contract Snippets' : '多语言 API 调用样例' }}
-          </h2>
-          <p class="mt-0.5 v-text-aux text-[var(--muted)]">
-            使用当前真实端点与占位符 <code>&lt;YOUR_INFERENCE_TOKEN&gt;</code>，不硬编码默认端口或明文密钥。
-          </p>
-        </div>
-        <div class="flex items-center gap-1.5">
-          <button
-            v-for="lang in (['curl', 'go', 'python', 'javascript'] as APISnippetLanguage[])"
-            :key="lang"
-            type="button"
-            :data-testid="`snippet-lang-${lang}`"
-            class="v-btn py-1 px-2.5 v-text-aux"
-            :class="selectedLang === lang ? 'v-btn-primary' : 'v-btn-secondary'"
-            @click="selectedLang = lang"
-          >
-            {{ lang }}
-          </button>
-        </div>
-      </div>
-
-      <div class="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
+    <!-- Endpoint selector, runnable example, then payload and response reference. -->
+    <div v-if="devStore.activeTab === 'api'" class="api-workspace">
+      <nav :aria-label="isEn ? 'Endpoints' : '接口列表'">
         <button
           v-for="ep in apiEndpoints"
           :key="ep.key"
           type="button"
           :data-testid="`api-endpoint-${ep.key}`"
-          class="rounded-[var(--radius-control)] border px-3 py-2 text-left transition-colors"
-          :class="
-            selectedEndpoint === ep.key
-              ? 'border-[var(--accent)] bg-[var(--accent-light)]'
-              : 'border-[var(--line)] bg-[var(--paper)] hover:bg-[var(--bg)]'
-          "
-          @click="selectedEndpoint = ep.key"
-        >
-          <div class="v-text-aux font-mono text-[var(--accent)]">{{ ep.method }} {{ ep.path }}</div>
-          <div class="mt-0.5 v-text-aux font-medium text-[var(--ink)]">{{ ep.title }}</div>
+          :aria-pressed="selectedEndpoint === ep.key"
+          :title="ep.path"
+          @click="selectedEndpoint = ep.key">
+          <span class="method">{{ ep.method }}</span>
+          <span>{{ ep.title }}</span>
         </button>
-      </div>
-
-      <!-- 选中接口的契约说明、使用指引、入参表与返回示例 -->
-      <p class="v-text-aux text-[var(--muted)]">{{ isEn ? 'Examples only. This page does not send API requests.' : '这里只生成调用示例，不会发起 API 请求。' }}</p>
-
-      <section
-        data-testid="api-doc-panel"
-        class="rounded-[var(--radius-control)] border border-[var(--line)] bg-[var(--paper)] p-4 space-y-4"
-      >
-        <!-- 顶部：Method + 完整 URL 一键复制 + Scope 与推荐模型徽章 -->
-        <div class="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--line)] pb-3">
-          <div class="flex min-w-0 flex-wrap items-center gap-2">
+      </nav>
+      <section data-testid="api-doc-panel" class="doc-panel">
+        <div class="doc-top">
+          <h2>{{ apiEndpoints.find(ep => ep.key === selectedEndpoint)?.title }}</h2>
+          <div class="flex flex-wrap items-center gap-1.5">
+            <span
+              data-testid="api-doc-scope"
+              class="inline-flex items-center gap-1 rounded-full bg-[var(--green-light)] px-2.5 py-0.5 v-text-aux font-medium text-[var(--green)]"
+            >
+              <KeyRound class="h-3 w-3" />
+              Scope: {{ activeDoc.authScope }}
+            </span>
+            <span
+              data-testid="api-doc-model"
+              class="inline-flex items-center rounded-full border border-[var(--line)] bg-[var(--bg)] px-2.5 py-0.5 font-mono v-text-aux text-[var(--muted)]"
+            >
+              {{ isEn ? 'Model' : '模型' }}: {{ activeDoc.requiredModel }}
+            </span>
+          </div>
+        </div>
+        <div class="doc-address">
             <span
               data-testid="api-doc-method"
-              class="inline-flex shrink-0 items-center rounded px-2 py-0.5 font-mono v-text-aux font-semibold"
-              :class="
-                activeDoc.method === 'WS'
-                  ? 'bg-[var(--accent-light)] text-[#3730A3]'
-                  : 'bg-[var(--accent-light)] text-[var(--accent)]'
-              "
-            >
+              class="method">
               {{ activeDoc.method }}
             </span>
             <code
@@ -1375,58 +1351,38 @@ function formatBytes(bytes: number | null | undefined): string {
               <Copy v-else class="h-3 w-3" />
               <span>{{ copiedKey === 'doc-url' ? (isEn ? 'Copied' : '已复制') : (isEn ? 'Copy URL' : '复制地址') }}</span>
             </button>
-          </div>
-          <div class="flex flex-wrap items-center gap-1.5">
-            <span
-              data-testid="api-doc-scope"
-              class="inline-flex items-center gap-1 rounded-full bg-[var(--green-light)] px-2.5 py-0.5 v-text-aux font-medium text-[var(--green)]"
-            >
-              <KeyRound class="h-3 w-3" />
-              Scope: {{ activeDoc.authScope }}
-            </span>
-            <span
-              data-testid="api-doc-model"
-              class="inline-flex items-center rounded-full border border-[var(--line)] bg-[var(--bg)] px-2.5 py-0.5 font-mono v-text-aux text-[var(--muted)]"
-            >
-              {{ isEn ? 'Model' : '模型' }}: {{ activeDoc.requiredModel }}
-            </span>
-          </div>
         </div>
-
-        <!-- 中部：功能作用、使用场景与调用指引 -->
-        <div class="space-y-2.5">
-          <div>
-            <div class="v-text-aux font-semibold text-[var(--ink)]">
-              {{ isEn ? 'Overview & Use Cases' : '功能作用与使用场景' }}
-            </div>
-            <p data-testid="api-doc-summary" class="mt-1 text-sm leading-relaxed text-[var(--ink)]">
-              {{ activeDoc.summary }}
-            </p>
-            <div class="mt-2 flex flex-wrap gap-1.5">
-              <span
-                v-for="tag in activeDoc.useCases"
-                :key="tag"
-                class="rounded bg-[var(--bg)] px-2 py-0.5 v-text-aux text-[var(--muted)] border border-[var(--line)]"
-              >
-                {{ tag }}
-              </span>
-            </div>
+        <div class="example-toolbar">
+          <div class="segmented">
+          <button
+            v-for="lang in (['curl', 'go', 'python', 'javascript'] as APISnippetLanguage[])"
+            :key="lang"
+            type="button"
+            :data-testid="`snippet-lang-${lang}`"
+              :aria-pressed="selectedLang === lang" @click="selectedLang = lang">
+              {{ { curl: 'cURL', go: 'Go', python: 'Python', javascript: 'JavaScript' }[lang] }}
+            </button>
           </div>
-
-          <div class="rounded-[var(--radius-control)] bg-[var(--bg)] p-3 border border-[var(--line)]">
-            <div class="v-text-aux font-semibold text-[var(--ink)]">
-              {{ isEn ? 'How to Use & Notes' : '使用指引与注意事项' }}
-            </div>
-            <ol class="mt-1.5 list-decimal space-y-1 pl-4 v-text-aux leading-relaxed text-[var(--muted)]">
-              <li v-for="(step, idx) in activeDoc.howToUse" :key="idx" class="break-words">
-                {{ step }}
-              </li>
-            </ol>
-          </div>
+          <button
+            type="button"
+            data-testid="copy-snippet-btn"
+            class="inline-flex items-center gap-1 text-xs text-[var(--muted)]"
+            @click="copyText('snippet', activeSnippet)"
+          >
+            <Check v-if="copiedKey === 'snippet'" class="h-3 w-3 text-[#4ADE80]" />
+            <Copy v-else class="h-3 w-3" />
+            <span>{{
+              copiedKey === 'snippet' ? (isEn ? 'Copied' : '已复制') : isEn ? 'Copy code' : '复制代码'
+            }}</span>
+          </button>
         </div>
-
-        <!-- 下部：左请求参数表 / 右返回输出说明与示例 -->
-        <div class="grid gap-4 lg:grid-cols-2">
+        <pre data-testid="api-snippet-code" class="example">{{ activeSnippet }}</pre>
+        <p class="text-xs text-[var(--muted)]">
+          {{ isEn ? 'Examples only. No requests are sent. Substitute your inference token locally.'
+            : '这里只展示示例，不会发送请求。请在本机替换推理令牌。' }}
+          <span v-if="!devStore.endpointInfo.endpoint">{{ isEn ? 'Connect to replace the example address.'
+            : '示例暂用占位地址。连接后将显示实际地址。' }}</span>
+        </p>
           <div class="min-w-0 space-y-2">
             <div class="v-text-aux font-semibold text-[var(--ink)]">
               {{ isEn ? 'Request Parameters' : '请求参数' }}
@@ -1469,11 +1425,8 @@ function formatBytes(bytes: number | null | undefined): string {
               </table>
             </div>
           </div>
-
-          <div class="min-w-0 space-y-2">
-            <div class="v-text-aux font-semibold text-[var(--ink)]">
-              {{ isEn ? 'Response Output' : '返回输出说明与示例' }}
-            </div>
+        <details class="reference">
+          <summary>{{ isEn ? 'Example response' : '返回示例' }}</summary>
             <p class="v-text-aux leading-relaxed text-[var(--muted)]">
               {{ activeDoc.responseDesc }}
             </p>
@@ -1481,43 +1434,53 @@ function formatBytes(bytes: number | null | undefined): string {
               data-testid="api-doc-response"
               class="overflow-x-auto rounded-[var(--radius-control)] border border-[var(--line)] bg-[var(--bg)] p-3 font-mono v-text-aux leading-relaxed text-[var(--ink)]"
             >{{ activeDoc.responseExample }}</pre>
+        </details>
+        <details class="reference">
+          <summary>{{ isEn ? 'Usage notes' : '使用说明' }}</summary>
+        <div class="space-y-2.5">
+          <div>
+            <div class="v-text-aux font-semibold text-[var(--ink)]">
+              {{ isEn ? 'Overview & Use Cases' : '功能作用与使用场景' }}
+            </div>
+            <p data-testid="api-doc-summary" class="mt-1 text-sm leading-relaxed text-[var(--ink)]">
+              {{ activeDoc.summary }}
+            </p>
+            <div class="mt-2 flex flex-wrap gap-1.5">
+              <span
+                v-for="tag in activeDoc.useCases"
+                :key="tag"
+                class="rounded bg-[var(--bg)] px-2 py-0.5 v-text-aux text-[var(--muted)] border border-[var(--line)]"
+              >
+                {{ tag }}
+              </span>
+            </div>
+          </div>
+
+          <div class="rounded-[var(--radius-control)] bg-[var(--bg)] p-3 border border-[var(--line)]">
+            <div class="v-text-aux font-semibold text-[var(--ink)]">
+              {{ isEn ? 'How to Use & Notes' : '使用指引与注意事项' }}
+            </div>
+            <ol class="mt-1.5 list-decimal space-y-1 pl-4 v-text-aux leading-relaxed text-[var(--muted)]">
+              <li v-for="(step, idx) in activeDoc.howToUse" :key="idx" class="break-words">
+                {{ step }}
+              </li>
+            </ol>
           </div>
         </div>
+        </details>
       </section>
-
-      <div class="relative rounded-[var(--radius-control)] border border-[var(--line)] bg-[#17252E] p-4 text-[#F7F8FA]">
-        <div class="mb-2 flex items-center justify-between">
-          <span class="inline-flex items-center gap-1.5 v-text-aux text-[#9FB0BE]">
-            <Code2 class="h-3.5 w-3.5" />
-            {{ selectedLang.toUpperCase() }} · {{ displayEndpoint }}
-          </span>
-          <button
-            type="button"
-            data-testid="copy-snippet-btn"
-            class="inline-flex items-center gap-1 rounded border border-white/20 px-2 py-1 v-text-aux text-white hover:bg-white/10"
-            @click="copyText('snippet', activeSnippet)"
-          >
-            <Check v-if="copiedKey === 'snippet'" class="h-3 w-3 text-[#4ADE80]" />
-            <Copy v-else class="h-3 w-3" />
-            <span>{{
-              copiedKey === 'snippet' ? (isEn ? 'Copied' : '已复制') : isEn ? 'Copy code' : '复制代码'
-            }}</span>
-          </button>
-        </div>
-        <pre data-testid="api-snippet-code" class="overflow-x-auto font-mono v-text-aux leading-relaxed">{{ activeSnippet }}</pre>
-      </div>
     </div>
 
     <!-- Tab 3: Embedding Playground (T17) -->
     <div v-if="devStore.activeTab === 'embedding'" class="grid gap-4 lg:grid-cols-2">
       <section class="v-card p-5 space-y-3.5">
         <h2 class="text-base font-semibold text-[var(--ink)]">
-          {{ isEn ? 'Embedding Playground' : '语义向量与相似度测试' }}
+          {{ isEn ? 'Embedding Playground' : '计算相似度' }}
         </h2>
 
         <div class="space-y-1">
           <label for="emb-model" class="block v-text-aux font-medium text-[var(--muted)]">
-            Embedding 模型
+            {{ isEn ? 'Embedding model' : '向量模型' }}
           </label>
           <select
             id="emb-model"
@@ -1526,7 +1489,7 @@ function formatBytes(bytes: number | null | undefined): string {
             class="w-full rounded-[var(--radius-control)] border border-[var(--line)] bg-[var(--paper)] px-3 py-2 text-sm text-[var(--ink)]"
           >
             <option v-if="devStore.availableEmbeddingModels.length === 0" value="">
-              未检测到可用 Embedding 模型
+              {{ isEn ? 'No embedding model available' : '未找到可用的向量模型' }}
             </option>
             <option v-for="m in devStore.availableEmbeddingModels" :key="m.id" :value="m.id">
               {{ m.id }} ({{ m.state }})
@@ -1537,7 +1500,7 @@ function formatBytes(bytes: number | null | undefined): string {
         <div class="grid gap-3 sm:grid-cols-3">
           <div class="space-y-1">
             <label for="emb-query-profile" class="block v-text-aux font-medium text-[var(--muted)]">
-              查询 Profile
+              {{ isEn ? 'Query profile' : '查询编码方式' }}
             </label>
             <select
               id="emb-query-profile"
@@ -1552,7 +1515,7 @@ function formatBytes(bytes: number | null | undefined): string {
           </div>
           <div class="space-y-1">
             <label for="emb-cand-profile" class="block v-text-aux font-medium text-[var(--muted)]">
-              候选 Profile
+              {{ isEn ? 'Candidate profile' : '候选编码方式' }}
             </label>
             <select
               id="emb-cand-profile"
@@ -1567,7 +1530,7 @@ function formatBytes(bytes: number | null | undefined): string {
           </div>
           <div class="space-y-1">
             <label for="emb-dims" class="block v-text-aux font-medium text-[var(--muted)]">
-              向量维度
+              {{ isEn ? 'Dimensions' : '向量维度' }}
             </label>
             <select
               id="emb-dims"
@@ -1575,7 +1538,7 @@ function formatBytes(bytes: number | null | undefined): string {
               data-testid="embedding-dimensions-select"
               class="w-full rounded-[var(--radius-control)] border border-[var(--line)] bg-[var(--paper)] px-2.5 py-2 v-text-aux"
             >
-              <option :value="0">模型原生维度</option>
+              <option :value="0">{{ isEn ? 'Native dimensions' : '模型原生维度' }}</option>
               <option :value="1024">1024</option>
               <option :value="512">512</option>
               <option :value="256">256</option>
@@ -1585,7 +1548,7 @@ function formatBytes(bytes: number | null | undefined): string {
 
         <div class="space-y-1">
           <label for="emb-query-text" class="block v-text-aux font-medium text-[var(--muted)]">
-            查询文本
+            {{ isEn ? 'Query' : '查询文本' }}
           </label>
           <input
             id="emb-query-text"
@@ -1598,7 +1561,7 @@ function formatBytes(bytes: number | null | undefined): string {
 
         <div class="space-y-1">
           <label for="emb-cand-text" class="block v-text-aux font-medium text-[var(--muted)]">
-            候选文本（每行一条）
+            {{ isEn ? 'Candidates (one per line)' : '候选文本（每行一条）' }}
           </label>
           <textarea
             id="emb-cand-text"
@@ -1617,7 +1580,7 @@ function formatBytes(bytes: number | null | undefined): string {
             class="v-btn v-btn-secondary"
             @click="devStore.compareExistingSpaces()"
           >
-            校对空间相似度
+            {{ isEn ? 'Recheck vector space' : '重新核对向量空间' }}
           </button>
           <button
             type="button"
@@ -1627,14 +1590,14 @@ function formatBytes(bytes: number | null | undefined): string {
             @click="devStore.runEmbeddingPlayground()"
           >
             <RefreshCw v-if="devStore.embeddingBusy" class="h-3.5 w-3.5 animate-spin" />
-            <span>{{ devStore.embeddingBusy ? '编码中...' : '编码并计算相似度' }}</span>
+            <span>{{ devStore.embeddingBusy ? (isEn ? 'Calculating…' : '正在计算…') : (isEn ? 'Calculate similarity' : '计算相似度') }}</span>
           </button>
         </div>
       </section>
 
       <section class="v-card p-5 space-y-3.5">
         <div class="flex items-center justify-between">
-          <h2 class="text-base font-semibold text-[var(--ink)]">编码与空间校验结果</h2>
+          <h2 class="text-base font-semibold text-[var(--ink)]">{{ isEn ? 'Results' : '相似度结果' }}</h2>
           <span
             v-if="devStore.queryResult"
             class="rounded-full bg-[var(--green-light)] px-2.5 py-0.5 v-text-aux font-medium text-[var(--green)]"
@@ -1667,19 +1630,19 @@ function formatBytes(bytes: number | null | undefined): string {
 
         <div v-if="devStore.queryResult" class="space-y-2 rounded-[var(--radius-control)] border border-[var(--line)] bg-[var(--bg)] p-3 v-text-aux">
           <div class="flex flex-wrap items-center justify-between gap-2">
-            <span class="text-[var(--muted)]">查询向量空间 ID：</span>
+            <span class="text-[var(--muted)]">{{ isEn ? 'Query vector space ID:' : '向量空间 ID：' }}</span>
             <code data-testid="query-space-id" class="font-mono v-text-aux text-[var(--ink)]">
               {{ devStore.queryResult.vectorSpaceId }}
             </code>
           </div>
           <div class="flex flex-wrap items-center justify-between gap-2">
-            <span class="text-[var(--muted)]">模型版本 / Profile：</span>
+            <span class="text-[var(--muted)]">{{ isEn ? 'Model / profile:' : '模型版本和编码方式：' }}</span>
             <span class="font-mono v-text-aux text-[var(--ink)]">
               {{ devStore.queryResult.version || 'N/A' }} · {{ devStore.queryResult.profile }}
             </span>
           </div>
           <div>
-            <span class="text-[var(--muted)]">向量前维预览：</span>
+            <span class="text-[var(--muted)]">{{ isEn ? 'Vector preview:' : '向量预览：' }}</span>
             <code class="mt-1 block truncate font-mono v-text-aux text-[var(--ink)]">
               [{{ devStore.queryResult.vectors[0]?.vectorPreview.map((v) => v.toFixed(4)).join(', ') }}]
             </code>
@@ -1698,7 +1661,7 @@ function formatBytes(bytes: number | null | undefined): string {
               <span v-if="row.similarity !== null" class="font-mono font-semibold text-[var(--accent)] tabular-nums">
                 {{ row.similarity.toFixed(4) }}
               </span>
-              <span v-else class="v-text-aux font-medium text-[var(--danger)]">已拒绝</span>
+              <span v-else class="v-text-aux font-medium text-[var(--danger)]">{{ isEn ? 'Rejected' : '无法比较' }}</span>
             </div>
             <div v-if="row.similarity !== null" class="h-1.5 w-full overflow-hidden rounded-full bg-[var(--side)]">
               <div
@@ -1714,7 +1677,7 @@ function formatBytes(bytes: number | null | undefined): string {
           v-else-if="!devStore.embeddingError"
           class="rounded-[var(--radius-control)] border border-dashed border-[var(--line)] p-6 text-center v-text-aux text-[var(--muted)]"
         >
-          选择可用 Embedding 模型并输入文本后，将展示真实 VectorSpaceID 与同空间余弦相似度。不同向量空间禁止混用比较。
+          {{ isEn ? 'Select a model and enter text to compare vectors from the same space.' : '选好模型，输入查询文本和候选文本。只有同一向量空间的结果才能比较。' }}
         </div>
       </section>
     </div>
@@ -1723,15 +1686,15 @@ function formatBytes(bytes: number | null | undefined): string {
     <div v-if="devStore.activeTab === 'runtime'" class="v-card p-5 space-y-4">
       <div class="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h2 class="text-base font-semibold text-[var(--ink)]">Daemon 与模型驻留状态</h2>
+          <h2 class="text-base font-semibold text-[var(--ink)]">{{ isEn ? 'Local service' : '本地服务运行状态' }}</h2>
           <p class="mt-0.5 v-text-aux text-[var(--muted)]">
-            统计范围为 Daemon + 受管 Worker（不含系统其他进程内存）。
+            {{ isEn ? 'Includes the local service and its workers only.' : '仅统计本地服务及其工作进程。' }}
           </p>
         </div>
         <div class="flex items-center gap-2">
           <button type="button" class="v-btn v-btn-secondary" @click="runtimeStore.refreshSnapshot()">
             <RefreshCw class="h-3.5 w-3.5" />
-            <span>刷新快照</span>
+            <span>{{ isEn ? 'Refresh status' : '刷新状态' }}</span>
           </button>
           <button
             type="button"
@@ -1739,30 +1702,30 @@ function formatBytes(bytes: number | null | undefined): string {
             :disabled="runtimeStore.busy || !runtimeStore.isConnected"
             @click="runtimeStore.releaseIdleModels()"
           >
-            释放空闲模型
+            {{ isEn ? 'Free idle memory' : '释放空闲内存' }}
           </button>
         </div>
       </div>
 
       <div class="grid gap-3 sm:grid-cols-4">
         <div class="rounded-[var(--radius-control)] border border-[var(--line)] p-3">
-          <div class="v-text-aux text-[var(--muted)]">连接状态</div>
+          <div class="v-text-aux text-[var(--muted)]">{{ isEn ? 'Connection' : '连接状态' }}</div>
           <div class="mt-1 text-base font-semibold text-[var(--ink)]">{{ runtimeStore.snapshot.connState }}</div>
         </div>
         <div class="rounded-[var(--radius-control)] border border-[var(--line)] p-3">
-          <div class="v-text-aux text-[var(--muted)]">Daemon + Worker 内存</div>
+          <div class="v-text-aux text-[var(--muted)]">{{ isEn ? 'Memory' : '内存占用' }}</div>
           <div class="mt-1 text-base font-semibold text-[var(--ink)] tabular-nums">
             {{ formatBytes(runtimeStore.snapshot.resources.memoryBytes) }}
           </div>
         </div>
         <div class="rounded-[var(--radius-control)] border border-[var(--line)] p-3">
-          <div class="v-text-aux text-[var(--muted)]">活动任务</div>
+          <div class="v-text-aux text-[var(--muted)]">{{ isEn ? 'Active tasks' : '正在处理的任务' }}</div>
           <div class="mt-1 text-base font-semibold text-[var(--ink)] tabular-nums">
-            {{ runtimeStore.snapshot.resources.activeTasks }}
+            {{ runtimeStore.snapshot.resources.activeTasks ?? '—' }}
           </div>
         </div>
         <div class="rounded-[var(--radius-control)] border border-[var(--line)] p-3">
-          <div class="v-text-aux text-[var(--muted)]">Audio Budget</div>
+          <div class="v-text-aux text-[var(--muted)]">{{ isEn ? 'Audio memory' : '音频内存' }}</div>
           <div class="mt-1 text-base font-semibold text-[var(--ink)] tabular-nums">
             {{ formatBytes(runtimeStore.snapshot.resources.audioBudget.usedBytes) }} /
             {{ formatBytes(runtimeStore.snapshot.resources.audioBudget.totalBytes) }}
@@ -1771,12 +1734,12 @@ function formatBytes(bytes: number | null | undefined): string {
       </div>
 
       <div class="space-y-2">
-        <div class="v-text-aux font-semibold text-[var(--muted)]">模型驻留明细</div>
+        <div class="v-text-aux font-semibold text-[var(--muted)]">{{ isEn ? 'Model status' : '模型状态' }}</div>
         <div
           v-if="!runtimeStore.snapshot.models?.length"
           class="rounded-[var(--radius-control)] border border-dashed border-[var(--line)] p-4 text-center v-text-aux text-[var(--muted)]"
         >
-          暂无已加载或可发现的模型实例
+          {{ isEn ? 'No models found.' : '没有可显示的模型。' }}
         </div>
         <div
           v-for="m in runtimeStore.snapshot.models"
@@ -1808,9 +1771,9 @@ function formatBytes(bytes: number | null | undefined): string {
     <div v-if="devStore.activeTab === 'diagnostics'" class="v-card p-5 space-y-4">
       <div class="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h2 class="text-base font-semibold text-[var(--ink)]">脱敏诊断预览与导出</h2>
+          <h2 class="text-base font-semibold text-[var(--ink)]">{{ isEn ? 'Preview diagnostics' : '预览诊断信息' }}</h2>
           <p class="mt-0.5 v-text-aux text-[var(--muted)]">
-            仅包含版本、连接状态、所有权、模型驻留、资源快照与错误码；绝不含 Token、原文、PCM、剪贴板或用户全路径，且不会自动上传。
+            {{ isEn ? 'Includes version, status and error codes. No tokens, text, audio, clipboard or full paths. Nothing is uploaded.' : '只包含版本、状态和错误码等诊断信息，不含访问令牌、原文、音频、剪贴板或用户完整路径。不自动上传。' }}
           </p>
         </div>
         <button
@@ -1821,7 +1784,7 @@ function formatBytes(bytes: number | null | undefined): string {
           @click="devStore.refreshDiagnosticsPreview()"
         >
           <RefreshCw class="h-3.5 w-3.5" />
-          <span>刷新预览</span>
+          <span>{{ isEn ? 'Refresh preview' : '刷新预览' }}</span>
         </button>
       </div>
 
@@ -1839,7 +1802,7 @@ function formatBytes(bytes: number | null | undefined): string {
       >{{
         devStore.diagnosticsPreview
           ? JSON.stringify(devStore.diagnosticsPreview, null, 2)
-          : '点击「刷新预览」加载脱敏诊断快照...'
+          : (isEn ? 'Preview to check what will be included.' : '点击「刷新预览」查看将要导出的内容。')
       }}</pre>
 
       <div class="flex flex-wrap items-center gap-2.5 border-t border-[var(--line)] pt-3">
@@ -1849,7 +1812,7 @@ function formatBytes(bytes: number | null | undefined): string {
           data-testid="diagnostics-export-path"
           type="text"
           class="min-w-[240px] flex-1 rounded-[var(--radius-control)] border border-[var(--line)] bg-[var(--paper)] px-3 py-1.5 font-mono v-text-aux"
-          placeholder="导出 JSON 文件路径"
+          :placeholder="isEn ? 'Export JSON to…' : '导出 JSON 文件路径'"
         />
         <button
           type="button"
@@ -1859,7 +1822,7 @@ function formatBytes(bytes: number | null | undefined): string {
           @click="devStore.exportDiagnostics()"
         >
           <Download class="h-3.5 w-3.5" />
-          <span>导出脱敏诊断包</span>
+          <span>{{ isEn ? 'Export diagnostics' : '导出诊断文件' }}</span>
         </button>
       </div>
 
@@ -1869,8 +1832,42 @@ function formatBytes(bytes: number | null | undefined): string {
         class="flex items-center gap-2 v-text-aux text-[var(--green)]"
       >
         <KeyRound class="h-3.5 w-3.5" />
-        <span>已安全导出至：<code>{{ devStore.lastExportedPath }}</code></span>
+        <span>{{ isEn ? 'Exported to:' : '已导出至：' }}<code>{{ devStore.lastExportedPath }}</code></span>
       </div>
     </div>
   </div>
 </template>
+
+<style scoped>
+.api-workspace { display:grid; grid-template-columns:minmax(10rem,25%) minmax(0,1fr); gap:26px; }
+.api-workspace nav { border-right:1px solid var(--line); padding-right:24px; }
+.api-workspace nav button { width:100%; text-align:left; display:flex; align-items:center; gap:11px; padding:12px;
+  border-radius:10px; margin-bottom:4px; font-size:.81rem; }
+.api-workspace nav button:hover { background:var(--surface); }
+.api-workspace nav button[aria-pressed=true] { color:var(--accent); background:var(--accent-light); font-weight:500; }
+.method { min-width:2rem; font:600 .68rem ui-monospace,monospace; color:var(--muted); }
+[aria-pressed=true] .method,.doc-address .method { color:var(--accent); }
+.doc-panel > * + * { margin-top:18px; }
+.doc-top,.example-toolbar,.doc-address { display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:8px; }
+.doc-top h2 { font-size:1.1rem; font-weight:600; }
+.doc-top span { background:transparent; padding:0; color:var(--muted); overflow-wrap:anywhere; }
+.doc-address { background:var(--surface); padding:7px 14px; border-radius:10px; justify-content:flex-start; }
+.doc-address button { margin-left:auto; background:none; border:none; color:var(--muted); box-shadow:none; }
+.doc-address code { overflow-wrap:anywhere; }
+.example, [data-testid=connect-example-code],[data-testid=diagnostics-preview],[data-testid=api-doc-response] {
+  background:#121825; color:#d9e5f7; border:1px solid #303947; border-radius:14px; overflow:auto;
+  padding:17px 21px; line-height:1.85; font-size:.765rem; max-height:21rem; white-space:pre-wrap; overflow-wrap:anywhere;
+}
+.reference { border-top:1px solid var(--line); padding-top:14px; font-size:var(--text-aux); }
+.reference summary { font-weight:550; }
+.reference[open] summary { margin-bottom:11px; }
+.example-toolbar .segmented > button { font-size:.765rem; padding:5px 13px; }
+[data-testid=api-doc-params] :is(td,th) { overflow-wrap:anywhere; white-space:normal; }
+[data-testid=developer-connect-panel], [data-testid=developer-connect-panel] ~ section { border:0; padding:0 0 18px; }
+[data-testid=developer-connect-panel] ~ section:not([role=dialog]) { border-top:1px solid var(--line); padding-top:18px; }
+@container(max-width:42rem) {
+ .api-workspace { grid-template-columns:minmax(0,1fr); gap:14px; }
+ .api-workspace nav { display:grid; grid-template-columns:repeat(auto-fit,minmax(8rem,1fr)); gap:3px; padding:0; border:0; }
+ .api-workspace nav button { padding:7px; gap:5px; margin:0; }
+}
+</style>

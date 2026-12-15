@@ -608,8 +608,8 @@ describe('D12 批量转写、字幕导出、划词朗读与应用 Profile', () =
     await wrapper.find('[data-testid="tab-profiles"]').trigger('click')
     await flushPromises()
 
-    expect(wrapper.find('[data-testid="profile-safety-banner"]').text()).toContain('强制回退默认「快速纠错（Fast）」模式')
-    expect(wrapper.find('[data-testid="profile-safety-banner"]').text()).toContain('冻结本次会话模式')
+    expect(wrapper.find('[data-testid="profile-safety-banner"]').text()).toContain('其他应用使用默认设置')
+    expect(wrapper.find('[data-testid="profile-safety-banner"]').text()).toContain('开始录音时确定目标和处理方式')
     expect(wrapper.find('[data-testid="profile-empty-state"]').exists()).toBe(true)
 
     await wrapper.find('[data-testid="profile-appname-input"]').setValue('VS Code')

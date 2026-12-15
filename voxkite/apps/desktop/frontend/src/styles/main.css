@@ -94,14 +94,13 @@
 }
 
 .v-btn-primary {
-  background-color: var(--accent);
-  color: var(--on-accent);
-  border: 1px solid var(--accent);
+  background-color: var(--solid);
+  color: white;
+  border: 1px solid var(--solid);
 }
 
 .v-btn-primary:hover:not(:disabled) {
-  background-color: var(--accent-hover);
-  border-color: var(--accent-hover);
+  filter: brightness(1.08);
 }
 
 .v-btn-secondary {
@@ -111,7 +110,7 @@
 }
 
 .v-btn-secondary:hover:not(:disabled) {
-  background-color: var(--bg);
+  background-color: var(--surface);
 }
 
 .v-btn-danger {
@@ -138,9 +137,9 @@
 }
 
 /* Page edges follow the window. Only prose and individual form controls are width-limited. */
-.workspace-scroll { padding-inline: 24px; }
-@media (max-width: 1100px) { .workspace-scroll { padding-inline: 16px; } }
-@media (min-width: 1500px) { .workspace-scroll { padding-inline: 32px; } }
+.workspace-scroll { padding-inline: clamp(24px, 2.9vw, 42px); }
+@media (max-width: 1100px) { .workspace-scroll { padding-inline: 22px; } }
+@media (min-width: 1500px) { .workspace-scroll { padding-inline: 42px; } }
 .workspace-canvas {
   width: 100%;
   max-width: 1440px;
@@ -150,3 +149,64 @@
 }
 .workspace-canvas :is(header p, .v-card p:not(.whitespace-pre-wrap)) { max-inline-size: 760px; }
 .workspace-canvas :is(button, input, select, textarea) { max-inline-size: 100%; }
+
+:root { --text-xs: .765rem; --text-sm: .8824rem; }
+body { letter-spacing: -.01em; line-height: 1.5; }
+button:not(:disabled), select:not(:disabled), summary { cursor: pointer; }
+button:disabled { cursor: not-allowed; }
+button svg { flex-shrink: 0; }
+.v-btn { min-height: 2.18rem; font-size: .824rem; }
+.v-btn-secondary { border-color: var(--line-strong); box-shadow: 0 1px 3px #101E3B08; }
+.workspace-canvas :is(section, div, label, fieldset) { min-width: 0; }
+.workspace-canvas :is(input,select,textarea) { min-width: 0; }
+.workspace-canvas select { text-overflow: ellipsis; }
+.workspace-canvas :is(select,textarea,input):focus-visible, summary:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+.workspace-canvas .page-head { margin: 0 0 20px; }
+.workspace-canvas [role="tablist"]:not(.segmented) {
+  display:flex; flex-wrap:wrap; gap: 5px clamp(18px, 2.6vw, 32px);
+  border-bottom: 1px solid var(--line); padding: 0; margin: 0 0 22px;
+}
+.workspace-canvas [role="tablist"]:not(.segmented) > [role="tab"] {
+  background: transparent; border-radius: 0; padding: .24rem 0 .8rem;
+  color: var(--muted); border: 0; border-bottom: 2px solid transparent;
+  font-size: var(--text-body); font-weight: 450; margin: 0 0 -1px;
+}
+.workspace-canvas [role="tablist"]:not(.segmented) > [role="tab"][aria-selected="true"] {
+  border-bottom-color: var(--accent); color: var(--accent); font-weight: 600;
+}
+.workspace-canvas [role="tab"]:hover { color: var(--accent); }
+.segmented {
+  display: flex; flex-wrap: wrap; gap: 2px; padding: 4px;
+  width: fit-content; max-width: 100%; background: var(--well); border-radius:12px;
+}
+.segmented > button {
+  padding: .42rem 1rem; display: inline-flex; align-items: center; justify-content:center;
+  gap: 8px; color: var(--muted); font-size: .824rem; font-weight: 450; border-radius: 9px;
+}
+.segmented > button:is([aria-selected="true"],[aria-checked="true"],[aria-pressed="true"]) {
+  background: var(--chip); color: var(--ink); box-shadow: 0 1px 3px #111D3620,0 0 0 1px #131D3505;
+  font-weight:550;
+}
+.segmented > button[aria-selected="true"] svg { color:var(--accent); }
+.v-switch, input.settings-switch[type="checkbox"] {
+  appearance: none; display: inline-flex; flex-shrink:0; align-items:center; width:37px; height:22px;
+  position:relative; background: var(--line-strong); border: none; border-radius: 24px; cursor: pointer;
+}
+.v-switch:checked, input.settings-switch[type="checkbox"]:checked { background:var(--solid); }
+.v-switch::after, input.settings-switch[type="checkbox"]::after {
+  content: ''; display: block; position:absolute; width:18px; height:18px; inset:2px auto auto 2px;
+  background:white; border-radius:50%; box-shadow:0 1px 3px #15213622;
+}
+.v-switch:checked::after, input.settings-switch[type="checkbox"]:checked::after { transform:translateX(15px); }
+.v-switch:disabled, .settings-switch:disabled { opacity:.6; cursor:not-allowed; }
+@media (max-width: 950px) {
+  .workspace-scroll { padding-inline:16px; }
+  .segmented > button { padding-inline:.64rem; }
+}
+@media (max-height: 735px) {
+  .workspace-canvas .page-head { margin-bottom:14px; }
+  .workspace-canvas [role="tablist"]:not(.segmented) { margin-bottom:16px; }
+}

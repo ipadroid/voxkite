@@ -5,7 +5,7 @@ import { useI18n } from 'vue-i18n'
 import {
   AlertTriangle,
   CheckCircle2,
-  ChevronDown,
+  Ellipsis, AudioLines, Activity, Network, Volume2, WandSparkles,
   Cpu,
   Download,
   Info,
@@ -39,6 +39,13 @@ const emit = defineEmits<{
 
 const { locale } = useI18n()
 const msg = computed(() => (locale.value === 'en' ? modelsMessages.en : modelsMessages['zh-CN']))
+
+const symbols = { asr_vad: AudioLines, tts: Volume2, text: WandSparkles, embedding: Network }
+function destination(item: ModelViewItem) {
+  if (item.task === 'vad') return undefined
+  // This is a route, not a change to model preferences.
+  return ({ asr_vad: '#/asr', text: '#/text', tts: '#/tts', embedding: '#/developer?tab=embedding' })[item.abilityGroup]
+}
 
 function getProgress(item: ModelViewItem): ModelProgressEvent | undefined {
   return props.progressMap[item.id] ?? item.activeOperation
@@ -78,6 +85,7 @@ function stateLabel(item: ModelViewItem): string {
   if (prog && (prog.stage === 'queued' || prog.stage === 'downloading' || prog.stage === 'verifying' || prog.stage === 'failed' || prog.stage === 'loading')) {
     return (msg.value.states as Record<string, string>)[prog.stage] ?? prog.stage
   }
+  if (item.leaseProtected && isLoaded(item)) return locale.value === 'en' ? 'In use' : '使用中'
   if (!item.state) return msg.value.overview.unknown
   return (msg.value.states as Record<string, string>)[item.state] ?? item.state
 }
@@ -129,7 +137,8 @@ function needsConsent(item: ModelViewItem) {
 
 function primaryAction(item: ModelViewItem): PrimaryAction {
   if (isDownloading(item)) return 'cancel'
-  if (!isInstalled(item)) return 'install'
+  if (isLoaded(item)) return 'none'
+  if ((!isInstalled(item) || isFailed(item) && !item.installedOnDisk) && item.downloadable) return 'install'
   if (item.canLoad && !needsConsent(item)) return 'load'
   return 'none'
 }
@@ -141,20 +150,26 @@ function primaryAction(item: ModelViewItem): PrimaryAction {
     <div v-if="models.length === 0" class="p-8 text-center text-xs text-[var(--muted)]">
       {{ msg.table.emptyFiltered }}
     </div>
-    <ul v-else class="divide-y divide-[var(--line)]">
+    <div v-if="models.length" class="model-grid headings" aria-hidden="true">
+      <span>{{ msg.table.model }}</span><span>{{ msg.table.ability }}</span><span>{{ msg.table.diskSize }}</span>
+      <span>{{ msg.table.status }}</span><span class="text-right">{{ msg.table.actions }}</span>
+    </div>
+    <ul v-if="models.length" class="divide-y divide-[var(--line)]">
       <li
         v-for="item in models"
         :key="item.id"
         class="px-4 py-3 hover:bg-[var(--bg)]/40"
         :data-testid="`model-row-${item.id}`"
       >
-        <div class="flex flex-wrap items-center gap-x-3 gap-y-2">
-          <!-- 模型名 + 许可限制（显眼） -->
-          <div class="min-w-0 flex-1 basis-60">
-            <div class="flex flex-wrap items-center gap-1.5">
-              <span class="min-w-0 font-mono text-xs font-semibold break-all text-[var(--ink)]">{{
-                item.id
-              }}</span>
+        <div class="model-grid">
+          <div class="model-id">
+            <span aria-hidden="true" class="model-symbol" :class="item.abilityGroup">
+              <component :is="item.task === 'vad' ? Activity : symbols[item.abilityGroup] || Cpu" :size="19"/>
+            </span>
+            <div>
+              <button type="button" class="model-name" @click="emit('open-detail',item.id)"
+                :title="msg.table.detailsAria.replace('{id}',item.id)">{{ item.id }}</button>
+              <div class="flex flex-wrap items-center gap-1">
               <span
                 v-if="item.defaultForAbility"
                 class="inline-flex shrink-0 items-center whitespace-nowrap rounded-full bg-[var(--accent-light)] px-2 py-0.5 text-xs font-medium text-[var(--accent)]"
@@ -174,9 +189,13 @@ function primaryAction(item: ModelViewItem): PrimaryAction {
                 {{ msg.table.commercialWarnBadge }}
               </span>
             </div>
-            <!-- 能力 + 状态 + 大小 + 占用原因（显眼） -->
-            <div class="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-[var(--muted)]">
-              <span>{{ abilityLabel(item) }}</span>
+            </div>
+          </div>
+          <span>{{ item.task === 'vad' ? (locale === 'en' ? 'Voice detection' : '语音检测') : abilityLabel(item) }}</span>
+              <span :data-testid="`model-size-${item.id}`" class="whitespace-nowrap tabular-nums">{{
+                sizeText(item)
+              }}</span>
+          <div class="state">
               <span
                 :data-testid="`model-state-badge-${item.id}`"
                 class="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border px-2.5 py-0.5 text-xs font-medium"
@@ -193,9 +212,6 @@ function primaryAction(item: ModelViewItem): PrimaryAction {
                 <AlertTriangle v-else-if="isFailed(item)" class="h-3 w-3 shrink-0" />
                 {{ stateLabel(item) }}
               </span>
-              <span :data-testid="`model-size-${item.id}`" class="whitespace-nowrap tabular-nums">{{
-                sizeText(item)
-              }}</span>
               <span
                 v-if="item.leaseProtected"
                 class="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-full bg-[var(--warn-light)] px-2 py-0.5 text-xs font-medium text-[var(--warn)]"
@@ -207,10 +223,7 @@ function primaryAction(item: ModelViewItem): PrimaryAction {
                 <span class="block h-full w-2/5 animate-pulse rounded-full bg-[var(--accent)]" />
               </span>
             </div>
-          </div>
-
-          <!-- 单主操作 + 详情 + 更多 -->
-          <div class="flex shrink-0 flex-wrap items-center gap-1.5">
+          <div class="row-actions">
             <button
               v-if="primaryAction(item) === 'cancel'"
               type="button"
@@ -248,7 +261,9 @@ function primaryAction(item: ModelViewItem): PrimaryAction {
               <Play v-else class="h-3 w-3 shrink-0" />
               {{ busyMap[item.id] ? msg.actions.loading : msg.actions.load }}
             </button>
-
+            <a v-else-if="isLoaded(item) && !isFailed(item) && destination(item)"
+              :href="destination(item)" :title="abilityLabel(item)"
+              class="v-btn v-btn-secondary">{{ locale === 'en' ? 'Open' : '去使用' }}</a>
             <button
               type="button"
               class="v-btn v-btn-secondary whitespace-nowrap px-2 py-1 text-xs"
@@ -257,7 +272,7 @@ function primaryAction(item: ModelViewItem): PrimaryAction {
               @click="emit('open-detail', item.id)"
             >
               <Info class="h-3 w-3 shrink-0" />
-              {{ msg.actions.details }}
+              <span class="sr-only">{{ msg.actions.details }}</span>
             </button>
 
             <details class="relative" name="model-actions" @keydown.esc.prevent="closeMenu">
@@ -266,8 +281,7 @@ function primaryAction(item: ModelViewItem): PrimaryAction {
                 :aria-label="msg.table.moreAria.replace('{id}', item.id)"
                 :data-testid="`more-btn-${item.id}`"
               >
-                {{ msg.table.more }}
-                <ChevronDown class="h-3 w-3 shrink-0" />
+                <Ellipsis :size="18" aria-hidden="true" />
               </summary>
               <div
                 class="absolute right-0 top-full z-20 mt-1.5 w-64 max-w-[80vw] rounded-lg border border-[var(--line)] bg-[var(--paper)] p-3 shadow-lg"
@@ -358,3 +372,32 @@ function primaryAction(item: ModelViewItem): PrimaryAction {
     </ul>
   </div>
 </template>
+
+<style scoped>
+.model-grid { display:grid; align-items:center; grid-template-columns:minmax(0,1fr) 13% 10% 15% 22%; gap:12px;
+  font-size:var(--text-aux); color:var(--muted); }
+.headings { padding:13px 17px; border-radius:var(--radius-card) var(--radius-card) 0 0; background:var(--surface); border-bottom:1px solid var(--line); }
+.model-id,.row-actions,.state { display:flex; gap:6px; align-items:center; flex-wrap:wrap; }
+.model-id { gap:12px; flex-wrap:nowrap; }
+.model-name { color:var(--ink); text-align:left; font-weight:570; font-size:.824rem; overflow-wrap:anywhere; }
+.model-name:hover { color:var(--accent); }
+.model-symbol { display:grid; place-items:center; flex:none; width:37px; height:37px; background:var(--accent-light); border-radius:11px; color:var(--accent); }
+.model-symbol.tts { background:#9365ff1a; color:#9169eb; }
+.model-symbol.text { background:#f88a471a; color:#e57635; }
+.model-symbol.embedding { background:#1ab2c81c; color:#1aa5b6; }
+.state > span { padding:0; background:none; border:0; flex-wrap:wrap; white-space:normal; }
+.row-actions { justify-content:flex-end; }
+.row-actions > :is(.v-btn,details>summary),.row-actions summary { font-size:var(--text-aux); padding:6px 9px; min-height:2rem; }
+.row-actions :is([data-testid^=detail-btn-],summary) { width:26px; box-shadow:none; color:var(--muted); border:0; }
+.row-actions :is([data-testid^=detail-btn-],summary) svg { width:16px; height:16px; }
+.row-actions > [data-testid^=install-btn] { background:var(--accent-light); color:var(--accent); }
+@container (max-width:52rem) {
+  .model-grid { grid-template-columns:minmax(0,1fr) minmax(6rem,auto) minmax(0,33%); gap:5px 10px; }
+  .model-id { grid-column:1/3; }
+  .model-grid > :nth-child(3) { grid-row:2; grid-column:2; }
+  .model-grid > :nth-child(2) { grid-row:2; grid-column:1; }
+  .row-actions { grid-area:2/3; }
+  .state { grid-area:1/3; justify-content:flex-end; }
+  .headings { display:none; }
+}
+</style>

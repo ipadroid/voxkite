@@ -4,13 +4,13 @@ import { useRoute, useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import {
   Home,
-  Mic,
+  AudioLines,
   Volume2,
-  FileText,
+  WandSparkles,
   Keyboard,
-  Boxes,
+  Layers,
   Settings,
-  Code2,
+  SquareTerminal,
   ChevronRight
 } from 'lucide-vue-next'
 import logoUrl from '@/assets/voxkite_logo.svg'
@@ -24,15 +24,15 @@ const runtimeStore = useRuntimeStore()
 const workbenchItems = [
   { path: '/', key: 'home', icon: Home },
   { path: '/dictation', key: 'dictation', icon: Keyboard },
-  { path: '/asr', key: 'asr', icon: Mic },
+  { path: '/asr', key: 'asr', icon: AudioLines },
   { path: '/tts', key: 'tts', icon: Volume2 },
-  { path: '/text', key: 'text', icon: FileText }
+  { path: '/text', key: 'text', icon: WandSparkles }
 ]
 
 const managementItems = [
-  { path: '/models', key: 'models', icon: Boxes },
+  { path: '/models', key: 'models', icon: Layers },
   { path: '/settings', key: 'settings', icon: Settings },
-  { path: '/developer', key: 'developer', icon: Code2 }
+  { path: '/developer', key: 'developer', icon: SquareTerminal }
 ]
 
 const dotColor = computed(() => {
@@ -61,89 +61,61 @@ function navigate(path: string) {
 </script>
 
 <template>
-  <aside
-    class="flex h-full shrink-0 flex-col border-r border-[var(--line)] bg-[var(--side)] select-none"
-    style="width: var(--sidebar-width)"
-    :aria-label="locale === 'en' ? 'Main navigation' : '主导航'"
-  >
-    <!-- 顶部留出 macOS HiddenInset 交通灯窗口按钮区域并支持拖动 -->
-    <div
-      class="flex items-center gap-2 px-3 pt-10 pb-3"
-      style="--wails-draggable: drag"
-    >
-      <img :src="logoUrl" alt="Voxkite" class="h-7 w-7 shrink-0" />
-      <div class="min-w-0">
-        <div class="text-base font-semibold leading-tight text-[var(--ink)]">{{ t('app.name') }}</div>
-        <div class="text-xs font-medium tracking-wider text-[var(--muted)]">{{ t('app.tagline') }}</div>
-      </div>
+  <aside class="sidebar" :aria-label="locale === 'en' ? 'Main navigation' : '主导航'">
+    <div class="window-drag brand">
+      <img :src="logoUrl" alt="" width="41" height="41" />
+      <strong>{{ t('app.name') }}</strong>
     </div>
-
-    <nav class="flex-1 overflow-y-auto px-2.5 py-2 space-y-3">
-      <div>
-        <div class="px-2.5 pb-1.5 text-xs font-medium text-[var(--muted)]">
-          {{ t('nav.workbench') }}
-        </div>
-        <ul class="space-y-0.5">
-          <li v-for="item in workbenchItems" :key="item.path">
-            <button
-              type="button"
-              class="flex w-full items-center gap-2.5 rounded-[7px] px-2.5 py-1.5 text-left text-sm font-medium transition-colors cursor-pointer"
-              :class="
-                route.path === item.path
-                  ? 'bg-[var(--accent-light)] text-[var(--accent)] ring-1 ring-inset ring-[var(--accent-line)]'
-                  : 'text-[var(--ink)] hover:bg-[var(--paper)]'
-              "
-              :aria-current="route.path === item.path ? 'page' : undefined"
-              @click="navigate(item.path)"
-            >
-              <component :is="item.icon" class="h-4 w-4 shrink-0" aria-hidden="true" />
-              <span class="truncate">{{ t(`nav.${item.key}`) }}</span>
-            </button>
-          </li>
-        </ul>
-      </div>
-
-      <div>
-        <div class="px-2.5 pb-1.5 text-xs font-medium text-[var(--muted)]">
-          {{ t('nav.management') }}
-        </div>
-        <ul class="space-y-0.5">
-          <li v-for="item in managementItems" :key="item.path">
-            <button
-              type="button"
-              class="flex w-full items-center gap-2.5 rounded-[7px] px-2.5 py-1.5 text-left text-sm font-medium transition-colors cursor-pointer"
-              :class="
-                route.path === item.path
-                  ? 'bg-[var(--accent-light)] text-[var(--accent)] ring-1 ring-inset ring-[var(--accent-line)]'
-                  : 'text-[var(--ink)] hover:bg-[var(--paper)]'
-              "
-              :aria-current="route.path === item.path ? 'page' : undefined"
-              @click="navigate(item.path)"
-            >
-              <component :is="item.icon" class="h-4 w-4 shrink-0" aria-hidden="true" />
-              <span class="truncate">{{ t(`nav.${item.key}`) }}</span>
-            </button>
-          </li>
-        </ul>
-      </div>
+    <nav>
+      <ul v-for="(items, i) in [workbenchItems, managementItems]" :key="i">
+        <li class="sr-only">{{ t(i === 0 ? 'nav.workbench' : 'nav.management') }}</li>
+        <li v-for="item in items" :key="item.path">
+          <button type="button" :aria-current="route.path === item.path ? 'page' : undefined" @click="navigate(item.path)">
+            <component :is="item.icon" :size="19" :stroke-width="1.8" aria-hidden="true" />
+            {{ t('nav.' + item.key) }}
+          </button>
+        </li>
+      </ul>
     </nav>
-
-    <div class="border-t border-[var(--line)] p-3">
-      <button
-        type="button"
-        data-testid="sidebar-service-btn"
-        class="flex w-full items-center justify-between rounded-[7px] px-2 py-1.5 text-left hover:bg-[var(--paper)] transition-colors cursor-pointer"
-        :aria-label="t('home.serviceManageBtn')"
-        @click="runtimeStore.openServiceDialog()"
-      >
-        <div class="min-w-0">
-          <div class="flex items-center gap-1.5 text-xs font-semibold" :class="runtimeStore.isConnected ? 'text-[var(--green)]' : 'text-[var(--ink)]'">
-            <span class="h-2 w-2 rounded-full shrink-0" :class="dotColor" aria-hidden="true" />
-            <span data-testid="sidebar-service-status" class="truncate">{{ serviceLabel }}</span>
-          </div>
-        </div>
-        <ChevronRight class="h-3.5 w-3.5 shrink-0 text-[var(--muted)]" aria-hidden="true" />
-      </button>
-    </div>
+    <button type="button" class="service" data-testid="sidebar-service-btn"
+      :aria-label="t('home.serviceManageBtn') + ': ' + serviceLabel" @click="runtimeStore.openServiceDialog()">
+      <span class="h-2 w-2 rounded-full shrink-0" :class="dotColor" aria-hidden="true" />
+      <span data-testid="sidebar-service-status">{{ serviceLabel }}</span>
+      <ChevronRight :size="15" class="ml-auto" aria-hidden="true" />
+    </button>
   </aside>
 </template>
+
+<style scoped>
+.sidebar {
+  display:flex; flex-direction:column; flex:none; width:var(--sidebar-width); height:100%;
+  background:var(--bg); border-right:1px solid var(--line); padding:0 15px 19px; user-select:none;
+}
+.brand {
+  display:flex; align-items:center; gap:7px; font-size:1.4rem; letter-spacing:-.036em;
+  padding:63px 0 32px 7px; font-family:"SF Pro Display",-apple-system,sans-serif;
+}
+.brand strong { font-weight:675; }
+nav { flex:1; min-height:0; overflow-y:auto; padding:3px; margin-inline:-3px; }
+ul { display:grid; gap:4px; }
+ul + ul::before { content:""; margin:19px 13px 17px; border-top:1px solid var(--line); }
+button {
+  display:flex; align-items:center; gap:13px; min-height:44px; border-radius:11px;
+  padding:7px 15px; width:100%; text-align:left; font-size:.91rem; font-weight:450; line-height:1.3;
+}
+button svg, .service { color:var(--muted); }
+button:hover { background:var(--surface); }
+button[aria-current] { font-weight:600; background:var(--accent-light); color:var(--accent); }
+button[aria-current] svg { color:currentColor; stroke-width:2; }
+.service { font-size:var(--text-aux); gap:9px; min-height:37px; padding-inline:11px; }
+@media (max-width:1100px) {
+  .sidebar { padding-inline:11px; }
+  .brand { padding-left:2px; }
+  button { padding-inline:10px; gap:9px; }
+}
+@media (max-height:735px), (max-width:900px) {
+  .brand { padding-top:48px; padding-bottom:21px; font-size:1.17rem; gap:4px; }
+  .brand img { width:33px; }
+  button { min-height:40px; }
+}
+</style>

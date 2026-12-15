@@ -1,0 +1,23 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="52" height="52" viewBox="0 0 54 54" fill="none">
+  <defs>
+    <linearGradient id="captions-a" x1=".2" y1="0" x2=".95" y2="1">
+      <stop stop-color="#60D9FF"/>
+      <stop offset=".77" stop-color="#1465EC"/>
+      <stop offset="1" stop-color="#194EF6"/>
+    </linearGradient>
+    <linearGradient id="captions-b" x1=".1" y1="0" x2=".83" y2="1">
+      <stop stop-color="#60D9FF"/>
+      <stop offset="1" stop-color="#53E4F9"/>
+    </linearGradient>
+    <linearGradient id="captions-c" x1=".5" y1="0" x2=".5" y2="1">
+      <stop stop-color="#FFF" stop-opacity=".97"/>
+      <stop offset="1" stop-color="#FFF" stop-opacity=".73"/>
+    </linearGradient>
+  </defs>
+  <rect x="12" y="8" width="35" height="32" rx="9" fill="url(#captions-b)" transform="rotate(10 29 24)"/>
+  <path d="M6 26Q6 17 15 17H35Q44 17 44 26V34Q44 43 35 43H23L16 48Q13 50 13 46V42Q6 41 6 34Z" fill="url(#captions-a)" stroke="#FFF" stroke-width="1" stroke-opacity=".6"/>
+
+  <g stroke="url(#captions-c)" stroke-width="2.7" stroke-linecap="round">
+    <path d="M15 29v2M20 26v8M25 23v14M30 26v8M35 29v2"/>
+  </g>
+</svg>

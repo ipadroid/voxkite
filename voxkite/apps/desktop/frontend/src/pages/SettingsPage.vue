@@ -469,7 +469,7 @@ const permissionRows = computed(() => [
           v-for="(tab, idx) in settingTabs"
           :id="`settings-tab-${tab.id}`"
           :key="tab.id"
-          ref="(el) => { tabRefs[idx] = el as HTMLElement | null }"
+          :ref="(el) => { tabRefs[idx] = el as HTMLElement | null }"
           type="button"
           role="tab"
           :data-testid="`settings-tab-${tab.id}`"
@@ -523,7 +523,7 @@ const permissionRows = computed(() => [
       >
       <!-- 通用 -->
       <section class="v-card settings-group p-5" :aria-label="msg.general.title">
-        <div class="settings-group-head flex flex-wrap items-center justify-between gap-3">
+        <div class="settings-group-head sr-only">
           <h2
             tabindex="-1"
             data-settings-panel-heading
@@ -539,7 +539,7 @@ const permissionRows = computed(() => [
         <div class="settings-row">
           <div class="settings-row__label">
             <label for="settings-language" class="block v-text-body font-medium text-[var(--ink)]">{{ msg.general.language }}</label>
-            <span class="block v-text-aux text-[var(--muted)]">{{ msg.general.languageDesc }}</span>
+            <span class="sr-only">{{ msg.general.languageDesc }}</span>
           </div>
           <div class="settings-control">
             <select
@@ -605,14 +605,14 @@ const permissionRows = computed(() => [
       <section class="v-card settings-group p-5" data-testid="about-card">
         <div class="flex flex-wrap items-center justify-between gap-4">
           <div class="flex min-w-0 items-center gap-3">
-            <img :src="logoUrl" alt="Voxkite Logo" class="h-10 w-10 shrink-0" />
+            <img :src="logoUrl" alt="" class="h-10 w-10 shrink-0" />
             <div class="min-w-0">
               <h2 class="v-text-title font-semibold text-[var(--ink)]">{{ msg.about.title }}</h2>
               <p class="v-text-aux text-[var(--muted)]">{{ msg.about.subtitle }}</p>
             </div>
           </div>
           <div class="v-text-aux text-[var(--muted)]">
-            <div>{{ msg.about.versionLabel }}: {{ runtimeStore.snapshot.version || 'v2.0-dev' }}</div>
+            <div>{{ msg.about.versionLabel }}: {{ runtimeStore.snapshot.version || '—' }}</div>
           </div>
         </div>
         <div class="mt-3 space-y-1 border-t border-[var(--line)] pt-3 v-text-aux text-[var(--muted)]">
@@ -1262,43 +1262,6 @@ const permissionRows = computed(() => [
   min-height: 2.5rem;
 }
 
-.settings-switch {
-  appearance: none;
-  -webkit-appearance: none;
-  flex: none;
-  width: 2.75rem;
-  height: 1.5rem;
-  margin: 0;
-  border: 1px solid var(--line);
-  border-radius: 999px;
-  background: var(--paper);
-  position: relative;
-  cursor: pointer;
-  transition: background-color 0.15s ease, border-color 0.15s ease;
-}
-
-.settings-switch::after {
-  content: '';
-  position: absolute;
-  top: 2px;
-  left: 2px;
-  width: 1.125rem;
-  height: 1.125rem;
-  border-radius: 50%;
-  background: var(--muted);
-  transition: transform 0.15s ease, background-color 0.15s ease;
-}
-
-.settings-switch:checked {
-  background: var(--accent);
-  border-color: var(--accent);
-}
-
-.settings-switch:checked::after {
-  transform: translateX(1.25rem);
-  background: #ffffff;
-}
-
 .settings-switch:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 2px;
@@ -1337,4 +1300,19 @@ const permissionRows = computed(() => [
   min-width: 0;
   overflow-wrap: anywhere;
 }
+
+.settings-sticky-header { padding-bottom:0; margin-bottom:0; }
+.settings-sticky-header .settings-tabs { margin:0; }
+.settings-tabs button svg { display:none; }
+.settings-btn { min-height:2.18rem; }
+.settings-group { padding:0; border:0; background:transparent; }
+.settings-panel { padding-top:6px; }
+.settings-panel .settings-group + .settings-group { margin-top:26px; }
+.settings-row { min-height:3.75rem; padding-block:.78rem; }
+.settings-group-head:not(.sr-only) { margin-bottom:12px; }
+.settings-group-head h2,[data-testid=about-card] h2 { font-size:var(--text-body); }
+.settings-control { flex:0 1 auto; min-width:min(9rem,100%); max-width:min(19rem,100%); }
+.settings-field { font-size:.824rem; height:2.24rem; min-width:min(9rem,100%); }
+[data-testid=about-card] { background:var(--surface); border-radius:14px; padding:16px 19px; }
+[data-testid=about-card] > div:last-child { display:flex; gap:8px 18px; flex-wrap:wrap; }
 </style>

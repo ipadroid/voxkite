@@ -1,0 +1,23 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="52" height="52" viewBox="0 0 54 54" fill="none">
+  <defs>
+    <linearGradient id="polish-a" x1=".2" y1="0" x2=".95" y2="1">
+      <stop stop-color="#FFBB75"/>
+      <stop offset=".77" stop-color="#ED6547"/>
+      <stop offset="1" stop-color="#EA4E33"/>
+    </linearGradient>
+    <linearGradient id="polish-b" x1=".1" y1="0" x2=".83" y2="1">
+      <stop stop-color="#FFBB75"/>
+      <stop offset="1" stop-color="#FFA49A"/>
+    </linearGradient>
+    <linearGradient id="polish-c" x1=".5" y1="0" x2=".5" y2="1">
+      <stop stop-color="#FFF" stop-opacity=".97"/>
+      <stop offset="1" stop-color="#FFF" stop-opacity=".73"/>
+    </linearGradient>
+  </defs>
+  <path d="M7 15Q7 9 14 9H30Q37 9 37 16V39Q37 46 30 46H14Q7 46 7 39Z" fill="url(#polish-a)"/>
+  <g stroke="white" stroke-width="2.8" stroke-linecap="round">
+    <path d="M15 21h13M15 28h12M15 35h8"/>
+  </g>
+  <path d="M39 4C42 14 43 15 51 17C43 20 42 21 39 30C36 21 35 20 27 17C35 15 36 14 39 4Z" fill="url(#polish-b)" stroke="white" stroke-width="1.5" stroke-linejoin="round"/>
+  <path d="M43 29L45 34L50 36L45 38L43 43L41 38L36 36L41 34Z" fill="url(#polish-b)" stroke="white" stroke-linejoin="round"/>
+</svg>

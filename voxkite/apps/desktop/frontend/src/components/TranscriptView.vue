@@ -90,39 +90,39 @@ function formatWarning(raw: string): string {
 </script>
 
 <template>
-  <div class="v-card flex h-full flex-col p-5">
-    <div class="mb-3 flex items-center justify-between gap-2">
-      <h3 class="text-base font-semibold text-[var(--ink)]">识别结果</h3>
-      <span class="rounded-full bg-[var(--bg)] px-2.5 py-0.5 text-xs font-medium text-[var(--muted)]">
-        {{ statusLabel }}
-      </span>
-    </div>
+  <section class="transcript v-card">
+    <div class="transcript-header">
+      <h3 class="sr-only">{{ locale === 'en' ? 'Transcript' : '转写结果' }}</h3>
+      <div class="segmented">
+        <button type="button" :aria-pressed="viewTab === 'selected'" @click="emit('update:viewTab', 'selected')">
+          {{ msg.selectedTitle }}
+        </button>
+        <button type="button" :aria-pressed="viewTab === 'raw'" @click="emit('update:viewTab', 'raw')">
+          {{ msg.rawTitleNoTs }}
+        </button>
+      </div>
+      <div class="flex flex-wrap items-center gap-2">
+        <button
+          type="button"
+          class="v-btn v-btn-secondary"
+          :disabled="!displayText.trim()"
+          @click="copyText"
+        >
+          <Check v-if="copied" class="h-4 w-4 text-[var(--green)]" />
+          <Copy v-else class="h-4 w-4" />
+          {{ copied ? (locale === 'en' ? 'Copied' : '已复制') : (locale === 'en' ? 'Copy text' : '复制文本') }}
+        </button>
 
-    <div class="mb-4 inline-flex w-fit rounded-[var(--radius-control)] bg-[var(--bg)] p-1">
-      <button
-        type="button"
-        class="rounded-[5px] px-3 py-1 text-xs font-medium transition-colors"
-        :class="
-          viewTab === 'selected'
-            ? 'bg-[var(--paper)] text-[var(--accent)] shadow-xs'
-            : 'text-[var(--muted)] hover:text-[var(--ink)]'
-        "
-        @click="emit('update:viewTab', 'selected')"
-      >
-        整理文本
-      </button>
-      <button
-        type="button"
-        class="rounded-[5px] px-3 py-1 text-xs font-medium transition-colors"
-        :class="
-          viewTab === 'raw'
-            ? 'bg-[var(--paper)] text-[var(--accent)] shadow-xs'
-            : 'text-[var(--muted)] hover:text-[var(--ink)]'
-        "
-        @click="emit('update:viewTab', 'raw')"
-      >
-        原始文本
-      </button>
+        <button
+          type="button"
+          class="v-btn v-btn-secondary"
+          :disabled="!displayText.trim()"
+          @click="emit('export-txt')"
+        >
+          <Download class="h-4 w-4" />
+          {{ locale === 'en' ? 'Export TXT' : '导出 TXT' }}
+        </button>
+      </div>
     </div>
 
     <div class="min-h-[220px] flex-1 overflow-y-auto">
@@ -135,8 +135,8 @@ function formatWarning(raw: string): string {
       </div>
 
       <div v-else class="space-y-3 text-sm leading-relaxed">
-        <template v-if="viewTab === 'selected'">
-          <template v-if="segments.length > 0 && selectedText === rawText">
+        <template v-if="viewTab === 'selected' || segments.length">
+          <template v-if="segments.length > 0 && (viewTab === 'raw' || !selectedText || selectedText === rawText)">
             <div v-for="seg in segments" :key="`${seg.segmentId}-${seg.revision}`" class="flex gap-3">
               <span
                 v-if="seg.startMs !== undefined"
@@ -166,31 +166,6 @@ function formatWarning(raw: string): string {
         </div>
       </div>
     </div>
-
-    <div class="mt-4 border-t border-[var(--line)] pt-3">
-      <p class="mb-2.5 text-xs text-[var(--muted)]">原始结果保留，最终文本可复制或导出</p>
-      <div class="flex flex-wrap items-center gap-2">
-        <button
-          type="button"
-          class="v-btn v-btn-secondary"
-          :disabled="!displayText.trim()"
-          @click="copyText"
-        >
-          <Check v-if="copied" class="h-4 w-4 text-[var(--green)]" />
-          <Copy v-else class="h-4 w-4" />
-          {{ copied ? '已复制' : '复制文本' }}
-        </button>
-
-        <button
-          type="button"
-          class="v-btn v-btn-secondary"
-          :disabled="!displayText.trim()"
-          @click="emit('export-txt')"
-        >
-          <Download class="h-4 w-4" />
-          导出 TXT
-        </button>
-      </div>
       <p v-if="exportNotice" class="mt-2 text-xs text-[var(--green)]">{{ exportNotice }}</p>
       <div v-if="manualCopyText" class="mt-3 space-y-2" role="status">
         <p class="text-xs text-[var(--warn)]">{{ msg.realtimeCopyFailed }}</p>
@@ -205,10 +180,20 @@ function formatWarning(raw: string): string {
           @focus="($event.target as HTMLTextAreaElement).select()"
         />
       </div>
-    </div>
-
-    <div class="mt-3 rounded-[var(--radius-control)] border border-[var(--accent-line)] bg-[var(--accent-light)] px-3 py-2 text-xs text-[var(--muted)]">
-      音频默认不持久化；仅在服务端返回真实采样偏移时显示时间戳。
-    </div>
-  </div>
+    <footer>
+      <span>{{ locale === 'en' ? 'Original audio is not saved by default.' : '默认不保留原始录音' }}</span>
+      <span>{{ statusLabel }}</span>
+    </footer>
+  </section>
 </template>
+<style scoped>
+.transcript { display:flex; flex-direction:column; min-height:clamp(20rem,calc(100vh - 334px),48rem); padding:0 23px; }
+.transcript-header,footer { display:flex; gap:12px; align-items:center; justify-content:space-between; flex-wrap:wrap; }
+.transcript-header { padding:16px 0; margin-bottom:18px; border-bottom:1px solid var(--line); }
+.transcript-header .v-btn { color:var(--muted); background:transparent; padding:3px 6px; border:0; box-shadow:none; }
+.transcript-header .v-btn:hover:not(:disabled) { color:var(--accent); }
+.transcript p { font-size:.935rem; line-height:2; }
+.transcript p.italic { color:var(--accent); font-style:normal; }
+footer { margin:18px -23px 0; padding:15px 23px; font-size:var(--text-aux); color:var(--muted);
+  border-top:1px solid var(--line); background:var(--surface); border-radius:0 0 var(--radius-card) var(--radius-card); }
+</style>

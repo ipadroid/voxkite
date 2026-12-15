@@ -60,7 +60,7 @@ async function handlePreviewContext() {
           <div class="flex items-center gap-2">
             <Sparkles class="h-4 w-4 text-[var(--accent)]" />
             <h3 class="text-sm font-semibold text-[var(--ink)]">
-              {{ isEn ? 'Automatic Vocabulary Learning' : '自动词汇学习' }}
+              {{ isEn ? 'Learn from your edits' : '从你的修改中学习' }}
             </h3>
             <span
               class="rounded-full px-2 py-0.5 text-xs font-medium"
@@ -84,8 +84,8 @@ async function handlePreviewContext() {
           <p class="text-xs text-[var(--muted)]">
             {{
               isEn
-                ? 'Only learns after a verified delivery to the same trusted, editable, non-sensitive field, within 15 seconds. Ignores full rewrites, secrets, tokens, and URLs.'
-                : '仅在向同一可信、可编辑、非敏感控件成功投递后的 15 秒内学习。自动拦截密码框、应用切换、整句重写与疑似密钥/Token。'
+                ? 'Off by default. Checks just the text you dictated for up to 15 seconds. No clipboard or keystroke access.'
+                : '默认关闭。开启后，只观察刚输入的片段，最长 15 秒；不读剪贴板、不记录按键。'
             }}
           </p>
         </div>
@@ -128,7 +128,7 @@ async function handlePreviewContext() {
           </span>
         </div>
         <div>
-          <span class="text-[var(--muted)]">{{ isEn ? 'Min Repeats:' : '自动晋升阈值：' }}</span>
+          <span class="text-[var(--muted)]">{{ isEn ? 'Min Repeats:' : '自动加入所需次数：' }}</span>
           <span class="font-medium text-[var(--ink)]">
             {{ learningStore.state.config.minOccurrences }} {{ isEn ? 'times' : '次' }}
           </span>
@@ -139,7 +139,7 @@ async function handlePreviewContext() {
     <!-- D14 观察范围与限制说明（中英） -->
     <details class="text-sm leading-relaxed text-[var(--muted)]" data-testid="auto-learn-boundary-note">
       <summary class="cursor-pointer font-medium text-[var(--ink)]">
-        {{ isEn ? 'What is read and how to undo learning' : '读取范围与撤销方式' }}
+        {{ isEn ? 'What is read and how to undo learning' : '查看读取范围' }}
       </summary>
       <p v-if="isEn" class="mt-2">
         Learning is off by default. For up to 15 seconds after delivery, it checks only the just-inserted
@@ -159,7 +159,7 @@ async function handlePreviewContext() {
     <div class="rounded-xl border border-[var(--line)] bg-[var(--paper-strong)] p-4 space-y-3">
       <div class="flex items-center justify-between">
         <h3 class="text-sm font-semibold text-[var(--ink)]">
-          {{ isEn ? 'Candidate Corrections' : '待审核候选词条' }}
+          {{ isEn ? 'Candidate Corrections' : '建议词条' }}
           <span class="ml-1 text-xs font-normal text-[var(--muted)]">
             ({{ learningStore.state.candidates.length }})
           </span>
@@ -171,7 +171,7 @@ async function handlePreviewContext() {
         class="rounded-lg border border-dashed border-[var(--line)] py-5 text-center text-xs text-[var(--muted)]"
         data-testid="learning-candidates-empty"
       >
-        {{ isEn ? 'No candidate corrections yet.' : '暂无待审核候选词条' }}
+        {{ isEn ? 'No candidate corrections yet.' : '还没有建议词条' }}
       </div>
 
       <div v-else class="divide-y divide-[var(--line)]">
@@ -206,7 +206,7 @@ async function handlePreviewContext() {
               @click="learningStore.adoptCandidate(cand.id)"
             >
               <Check class="h-3 w-3" />
-              {{ isEn ? 'Adopt' : '采纳' }}
+              {{ isEn ? 'Add to dictionary' : '加入词典' }}
             </button>
             <button
               type="button"
@@ -227,7 +227,7 @@ async function handlePreviewContext() {
     <div class="rounded-xl border border-[var(--line)] bg-[var(--paper-strong)] p-4 space-y-3">
       <div class="flex items-center justify-between">
         <h3 class="text-sm font-semibold text-[var(--ink)]">
-          {{ isEn ? 'Learned Vocabulary' : '已学习词条（联动个人词典）' }}
+          {{ isEn ? 'Learned Vocabulary' : '已学习词条' }}
           <span class="ml-1 text-xs font-normal text-[var(--muted)]">
             ({{ learningStore.state.learned.length }})
           </span>
@@ -299,7 +299,7 @@ async function handlePreviewContext() {
               @click="learningStore.revokeLearnedTerm(term.id)"
             >
               <RotateCcw class="h-3 w-3" />
-              {{ isEn ? 'Revoke' : '一键撤销' }}
+              {{ isEn ? 'Undo learning' : '撤销学习' }}
             </button>
           </div>
         </div>
@@ -313,7 +313,7 @@ async function handlePreviewContext() {
           <div class="flex items-center gap-2">
             <ShieldCheck class="h-4 w-4 text-emerald-600" />
             <h3 class="text-sm font-semibold text-[var(--ink)]">
-              {{ isEn ? 'Context Awareness (Read-Only Data Boundary)' : '上下文感知（默认关闭）' }}
+              {{ isEn ? 'Context assistance' : '上下文辅助' }}
             </h3>
             <span
               class="rounded-full px-2 py-0.5 text-xs font-medium"
@@ -337,8 +337,8 @@ async function handlePreviewContext() {
           <p class="text-xs text-[var(--muted)]">
             {{
               isEn
-                ? 'Blocked on password fields & unverified targets. Raw/Fast never calls LLM. In Smart/Rewrite mode, context is strictly isolated as untrusted read-only data.'
-                : '密码框与未验证目标自动拦截；Raw/Fast 模式绝不调用 LLM 或读取上下文；仅在显式 Smart/Rewrite 时以严格隔离的不可信数据块提供参考，防 Prompt Injection。'
+                ? 'Off by default. Smart correction and rewriting can use context. Passwords and unverified fields are skipped.'
+                : '默认关闭，只在智能纠错或智能润色时为本次处理提供参考。密码框或未验证目标会跳过。'
             }}
           </p>
         </div>
@@ -359,10 +359,10 @@ async function handlePreviewContext() {
             learningStore.state.config.contextAwareEnabled
               ? isEn
                 ? 'Disable Context'
-                : '关闭上下文感知'
+                : '关闭上下文辅助'
               : isEn
                 ? 'Enable Context'
-                : '开启上下文感知'
+                : '开启上下文辅助'
           }}
         </button>
       </div>
@@ -374,7 +374,7 @@ async function handlePreviewContext() {
           type="text"
           data-testid="context-preview-input"
           class="flex-1 min-w-[200px] rounded-lg border border-[var(--line)] bg-[var(--paper)] px-3 py-1.5 text-xs text-[var(--ink)]"
-          :placeholder="isEn ? 'Sample context text to sanitize...' : '输入示例上下文以检测安全过滤与边界隔离...'"
+          :placeholder="isEn ? 'Sample context text to sanitize...' : '输入一段示例文字，查看哪些内容会被过滤'"
         />
         <button
           type="button"
@@ -383,7 +383,7 @@ async function handlePreviewContext() {
           @click="handlePreviewContext"
         >
           <Eye class="h-3.5 w-3.5" />
-          {{ isEn ? 'Inspect Boundary' : '检查安全边界' }}
+          {{ isEn ? 'Inspect Boundary' : '检查示例' }}
         </button>
       </div>
 
@@ -400,7 +400,7 @@ async function handlePreviewContext() {
               learningStore.previewPacket.allowed
                 ? isEn
                   ? 'Allowed (Isolated Data Block)'
-                  : '已通过校验（已封装为不可信数据块）'
+                  : '检查通过，仅用作参考'
                 : `${isEn ? 'Blocked:' : '已拦截：'}${learningStore.previewPacket.blockedReason}`
             }}
           </span>

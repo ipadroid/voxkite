@@ -1,7 +1,6 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { Sparkles, Zap, FileText, Wand2 } from 'lucide-vue-next'
 import type { TextMode } from '@/types/rewrite'
 import type { CapabilityStatus } from '@/types/runtime'
 
@@ -33,61 +32,17 @@ const rootRef = ref<HTMLElement | null>(null)
 
 const MODE_IDS: TextMode[] = ['raw', 'fast', 'smart', 'rewrite']
 
-interface ModeOption {
-  id: TextMode
-  label: string
-  badge?: string
-  badgeTone: 'accent' | 'neutral' | 'warn'
-  desc: string
-  requiresLLM: boolean
-}
-
-const options = computed<ModeOption[]>(() => [
-  {
-    id: 'raw',
-    label: isEn.value ? 'Raw' : '原始识别',
-    badge: isEn.value ? 'Zero edit' : '零改动',
-    badgeTone: 'neutral',
-    desc: isEn.value ? 'Keep original text, no LLM' : '保留原文，零 HTTP / LLM 调用',
-    requiresLLM: false
-  },
-  {
-    id: 'fast',
-    label: isEn.value ? 'Fast' : '快速纠错',
-    badge: isEn.value ? 'Default' : '默认 Fast',
-    badgeTone: 'accent',
-    desc: isEn.value ? 'Deterministic rules, zero LLM' : '确定性规范化与词典，零 LLM 调用',
-    requiresLLM: false
-  },
-  {
-    id: 'smart',
-    label: isEn.value ? 'Smart' : '智能纠错',
-    badge: isEn.value ? 'Local LLM' : '需本地 LLM',
-    badgeTone: props.llmAvailable ? 'neutral' : 'warn',
-    desc: props.llmAvailable
-      ? isEn.value
-        ? 'Local LLM cleanup with fallback'
-        : '本地模型纠错，失败自动回退'
-      : isEn.value
-        ? 'Model not ready (auto-fallback)'
-        : '本地模型未就绪（将安全回退）',
-    requiresLLM: true
-  },
-  {
-    id: 'rewrite',
-    label: isEn.value ? 'Rewrite' : '智能润色',
-    badge: isEn.value ? 'Local LLM' : '需本地 LLM',
-    badgeTone: props.llmAvailable ? 'neutral' : 'warn',
-    desc: props.llmAvailable
-      ? isEn.value
-        ? 'Style rewriting with protection'
-        : '按风格润色，保护关键词汇'
-      : isEn.value
-        ? 'Model not ready (auto-fallback)'
-        : '本地模型未就绪（将安全回退）',
-    requiresLLM: true
-  }
-])
+const options = computed(() => [
+  { id: 'raw', label: isEn.value ? 'Keep original' : '保留原文', badge: '', desc: isEn.value ? 'Transcribe without changes.' : '只转写，不修改内容。' },
+  { id: 'fast', label: isEn.value ? 'Quick fix' : '快速纠错', badge: isEn.value ? 'Default' : '默认',
+    desc: isEn.value ? 'Local rules for punctuation and filler words.' : '用本地规则处理口头语和标点。' },
+  { id: 'smart', label: isEn.value ? 'Smart fix' : '智能纠错', badge: isEn.value ? 'Local text model' : '需要本地文本模型',
+    desc: props.llmAvailable ? (isEn.value ? 'Correct wording using context.' : '用本地模型结合上下文修正用词。')
+      : (isEn.value ? 'The text model is unavailable.' : '本地文本模型暂不可用。') },
+  { id: 'rewrite', label: isEn.value ? 'Polish' : '智能润色', badge: isEn.value ? 'Local text model' : '需要本地文本模型',
+    desc: props.llmAvailable ? (isEn.value ? 'Improve clarity while preserving selected terms.' : '用本地模型整理语句，让表达更流畅。')
+      : (isEn.value ? 'The text model is unavailable.' : '本地文本模型暂不可用。') }
+] as const)
 
 const selectedOption = computed(
   () => options.value.find((opt) => opt.id === props.modelValue) ?? options.value[1]
@@ -132,67 +87,33 @@ function onOptionKeydown(event: KeyboardEvent, current: TextMode) {
   focusOption(next)
 }
 
-function badgeClass(tone: ModeOption['badgeTone']): string {
-  switch (tone) {
-    case 'accent':
-      return 'bg-[var(--accent-light)] text-[var(--accent)]'
-    case 'warn':
-      return 'bg-[var(--warn-light)] text-[var(--warn)]'
-    default:
-      return 'bg-[var(--side)] text-[var(--muted)]'
-  }
-}
 </script>
 
 <template>
   <div ref="rootRef">
-    <div
-      class="grid gap-2"
-      :class="compact ? 'grid-cols-2' : 'grid-cols-2 xl:grid-cols-4'"
-      role="radiogroup"
-      :aria-label="isEn ? 'Text processing mode' : '文本处理模式'"
-    >
-      <button
-        v-for="opt in options"
-        :key="opt.id"
-        type="button"
-        role="radio"
-        :aria-checked="modelValue === opt.id"
-        :data-testid="`mode-option-${opt.id}`"
-        :disabled="disabled"
-        :tabindex="disabled ? -1 : modelValue === opt.id ? 0 : -1"
-        class="flex items-center justify-between gap-2 rounded-[var(--radius-control)] border px-3 py-2 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
-        :class="
-          modelValue === opt.id
-            ? 'border-[var(--accent)] bg-[var(--accent-light)]'
-            : 'border-[var(--line)] bg-[var(--paper)] hover:bg-[var(--bg)]'
-        "
-        @click="selectMode(opt.id)"
-        @keydown="onOptionKeydown($event, opt.id)"
-      >
-        <span class="inline-flex min-w-0 items-center gap-1.5 text-sm font-semibold text-[var(--ink)]">
-          <FileText v-if="opt.id === 'raw'" class="h-3.5 w-3.5 shrink-0 text-[var(--muted)]" aria-hidden="true" />
-          <Zap v-else-if="opt.id === 'fast'" class="h-3.5 w-3.5 shrink-0 text-[var(--accent)]" aria-hidden="true" />
-          <Sparkles v-else-if="opt.id === 'smart'" class="h-3.5 w-3.5 shrink-0 text-[var(--accent)]" aria-hidden="true" />
-          <Wand2 v-else class="h-3.5 w-3.5 shrink-0 text-[var(--accent)]" aria-hidden="true" />
-          <span class="truncate">{{ opt.label }}</span>
-        </span>
-        <span
-          v-if="opt.badge"
-          class="shrink-0 rounded-full px-2 py-0.5 text-xs font-medium"
-          :class="badgeClass(opt.badgeTone)"
-        >
-          {{ opt.badge }}
-        </span>
+    <div :class="compact ? 'tiles' : 'segmented'" role="radiogroup"
+      :aria-label="isEn ? 'Text processing mode' : '文字处理'">
+      <button v-for="opt in options" :key="opt.id" type="button" role="radio"
+        :aria-checked="modelValue === opt.id" :data-testid="'mode-option-' + opt.id"
+        :disabled="disabled" :tabindex="disabled ? -1 : modelValue === opt.id ? 0 : -1"
+        :title="opt.desc" @click="selectMode(opt.id)" @keydown="onOptionKeydown($event, opt.id)">
+        <span>{{ opt.label }}</span>
+        <span v-if="opt.badge" class="sr-only">{{ opt.badge }}</span>
+        <span v-if="compact" class="block mt-1 text-xs font-normal text-[var(--muted)]">{{ opt.desc }}</span>
       </button>
     </div>
-    <p
-      v-if="!compact"
-      data-testid="mode-description"
-      :title="selectedOption.desc"
-      class="mt-2 line-clamp-1 text-xs leading-snug text-[var(--muted)]"
-    >
+    <p v-if="!compact" data-testid="mode-description" class="mt-2 text-xs text-[var(--muted)]">
       {{ selectedOption.desc }}
     </p>
   </div>
 </template>
+
+<style scoped>
+.tiles { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,17rem),1fr)); gap:15px; }
+.tiles button { position:relative; padding:18px 18px 18px 48px; font-size:var(--text-body); font-weight:500;
+  text-align:left; border:1px solid var(--line-strong); border-radius:14px; }
+.tiles button[aria-checked=true] { background:var(--accent-light); border-color:var(--accent); color:var(--accent); }
+.tiles button::before { content:""; width:17px; height:17px; border:1px solid var(--line-strong); border-radius:50%;
+  position:absolute; left:18px; top:20px; background:var(--bg); }
+.tiles button[aria-checked=true]::before { border:5px solid var(--solid); background:white; }
+</style>

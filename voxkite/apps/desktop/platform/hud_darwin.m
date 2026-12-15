@@ -220,6 +220,8 @@ static NSTextField *label(NSView *parent, NSFont *font, CGFloat opacity) {
     BOOL changed=![_phase isEqual:phase];
     BOOL fresh=!self.visible;
     BOOL recording=[phase isEqual:@"recording"];
+    BOOL previewing=[phase isEqual:@"preview"];
+    BOOL dismissed=[phase isEqual:@"dismissed"];
     BOOL success=[phase isEqual:@"success"];
     BOOL error=[phase isEqual:@"error"];
     BOOL compact=theme==0 && !error;
@@ -236,24 +238,24 @@ static NSTextField *label(NSView *parent, NSFont *font, CGFloat opacity) {
     if(changed) [_pulse stop];
     _pulse.phase=phase;
     _pulse.level=level;
-    if(!success && !error) [_pulse run];
+    if(!success && !error && !previewing && !dismissed) [_pulse run];
     _heading.stringValue=title;
     _clock.stringValue=clock;
     _caption.stringValue=preview;
     _caption.lineBreakMode=error?NSLineBreakByTruncatingTail:NSLineBreakByTruncatingHead;
     [_glass.layer removeAnimationForKey:@"fade"];
     if(!layout && !error && !success) return;
-    _pulse.hidden=success||error;
-    _symbol.hidden=!_pulse.hidden;
+    _pulse.hidden=success||error||previewing||dismissed;
+    _symbol.hidden=!_pulse.hidden||previewing||dismissed;
     _clock.hidden=!recording;
     _caption.hidden=!hasCaption;
-    _closeButton.hidden=success||[phase isEqual:@"delivering"];
-    _closeButton.toolTip=action && ![title isEqual:@"录音预览"]?@"取消语音输入 (Esc)":@"关闭";
+    _closeButton.hidden=success||dismissed||[phase isEqual:@"delivering"];
+    _closeButton.toolTip=action && !previewing?@"取消语音输入 (Esc)":@"关闭";
     [_closeButton setAccessibilityLabel:_closeButton.toolTip];
     _clipboardButton.hidden=!result.length;
     _clipboardButton.enabled=YES;
-    [self setClipboardTitle:@"复制"];
-    CGFloat w=success?134:error?364:hasCaption?332:recording?268:210;
+    [self setClipboardTitle:@"复制文字"];
+    CGFloat w=previewing?268:(success||dismissed)?134:error?462:hasCaption?332:recording?280:226;
     CGFloat h=hasCaption?88:compact?48:56;
     NSRect screen=(NSScreen.mainScreen ?: NSScreen.screens.firstObject).visibleFrame;
     NSRect frame=NSMakeRect(round(NSMidX(screen)-w/2),NSMinY(screen)+32,w,h);
@@ -286,8 +288,8 @@ static NSTextField *label(NSView *parent, NSFont *font, CGFloat opacity) {
     _clipboardButton.layer.backgroundColor=blue?tint(.05,.13,.38).CGColor:tint(.14,.345,.84).CGColor;
     [CATransaction commit];
     CGFloat mid=hasCaption?h-28:h/2;
-    CGFloat left=recording?92:success?55:54;
-    _heading.frame=NSMakeRect(left,mid-11,error?172:108,22);
+    CGFloat left=previewing?18:dismissed?44:recording?92:success?55:54;
+    _heading.frame=NSMakeRect(left,mid-11,previewing?w-left-48:error?w-left-152:120,22);
     _clock.frame=NSMakeRect(w-110,mid-10,58,20);
     _pulse.frame=NSMakeRect(recording?19:13,mid-16,recording?60:32,32);
     _symbol.frame=NSMakeRect(19,mid-12,24,24);
@@ -296,7 +298,7 @@ static NSTextField *label(NSView *parent, NSFont *font, CGFloat opacity) {
         _symbol.contentTintColor=success?(light?tint(.05,.48,.34):tint(.37,.91,.71)):(light?tint(.72,.34,.01):tint(1,.77,.36));
     }
     _closeButton.frame=NSMakeRect(w-43,mid-15,30,30);
-    _clipboardButton.frame=NSMakeRect(w-124,mid-16,70,32);
+    _clipboardButton.frame=NSMakeRect(w-138,mid-16,84,32);
     _caption.frame=NSMakeRect(20,14,w-40,22);
     [self invalidateShadow];
     self.alphaValue=1;
@@ -314,7 +316,7 @@ static NSTextField *label(NSView *parent, NSFont *font, CGFloat opacity) {
         lift.duration=.22;
         [_glass.layer addAnimation:lift forKey:@"lift"];
     }
-    if(success) [self fadeAfter:.85];
+    if(success||dismissed) [self fadeAfter:.85];
 }
 @end
 

@@ -306,7 +306,7 @@ describe('TtsPage (UI03) & AudioPlayer', () => {
     expect(wrapper.find('[data-testid="go-models-btn"]').exists()).toBe(true)
     expect(wrapper.find('[data-testid="tts-synthesize-btn"]').attributes('disabled')).toBeDefined()
     expect(wrapper.find('[data-testid="tts-disabled-reason"]').text()).toContain(
-      '请先安装并选择可用的语音合成模型'
+      '安装朗读模型后即可使用'
     )
     // 未生成完整音频：播放器不提供生成/假重播入口，也不显示导出。
     expect(wrapper.find('[data-testid="player-play-btn"]').exists()).toBe(false)
@@ -450,7 +450,7 @@ describe('TtsPage (UI03) & AudioPlayer', () => {
     await wrapper.find('[data-testid="tts-text-input"]').setValue('   ')
     expect(wrapper.find('[data-testid="tts-synthesize-btn"]').attributes('disabled')).toBeDefined()
     expect(wrapper.find('[data-testid="tts-disabled-reason"]').text()).toContain(
-      '请先在上方输入需要朗读的文本'
+      '先输入要朗读的文字。'
     )
 
     await wrapper.find('[data-testid="tts-text-input"]').setValue('第一版正文。')
@@ -483,7 +483,7 @@ describe('TtsPage (UI03) & AudioPlayer', () => {
     await flushPromises()
     expect(wrapper.find('[data-testid="tts-synthesize-btn"]').text()).toContain('重新生成并播放')
     expect(wrapper.find('[data-testid="player-export-btn"]').attributes('disabled')).toBeUndefined()
-    expect(wrapper.find('[data-testid="player-export-btn"]').text()).toContain('导出本次生成 WAV')
+    expect(wrapper.find('[data-testid="player-export-btn"]').text()).toContain('导出 WAV')
 
     await wrapper.find('[data-testid="player-export-btn"]').trigger('click')
     await flushPromises()
@@ -636,7 +636,7 @@ describe('TtsPage (UI03) & AudioPlayer', () => {
     await flushPromises()
     expect(wrapper.find('[data-testid="tts-synthesize-btn"]').text()).toContain('Regenerate & Play')
     expect(wrapper.find('[data-testid="player-export-btn"]').text()).toContain(
-      'Export this generation WAV'
+      'Export WAV'
     )
   })
 
@@ -672,12 +672,12 @@ describe('TtsPage (UI03) & AudioPlayer', () => {
     await flushPromises()
 
     expect((wrapper.find('[data-testid="tts-synthesize-btn"]').element as HTMLButtonElement).disabled).toBe(true)
-    expect(wrapper.find('[data-testid="tts-disabled-reason"]').text()).toContain('请先在上方输入需要朗读的文本')
+    expect(wrapper.find('[data-testid="tts-disabled-reason"]').text()).toContain('先输入要朗读的文字。')
 
     const banner = wrapper.find('[data-testid="tts-unloaded-model-banner"]')
     expect(banner.exists()).toBe(true)
     expect(banner.text()).toContain('kokoro-int8-multi-lang-v1_1')
-    expect(banner.text()).toContain('尚未加载到内存')
+    expect(banner.text()).toContain('首次朗读时会自动加载')
 
     await wrapper.find('[data-testid="tts-load-model-btn"]').trigger('click')
     await flushPromises()

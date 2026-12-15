@@ -4,16 +4,12 @@ import { useRoute } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import {
   AlertTriangle,
-  BookOpen,
+  Check,
   CheckCircle2,
   ExternalLink,
-  History,
   Keyboard,
   Mic,
   Shield,
-  Sliders,
-  Sparkles,
-  Play,
   Square,
   X,
   Eye,
@@ -77,6 +73,7 @@ watch(
     if (activeTab.value === 'general') {
       if (focus === 'shortcut') option.value = 'hotkeys'
       if (focus === 'permissions') option.value = 'permissions'
+      if (focus === 'mode') option.value = 'mode'
       void focusFromRoute(focus)
     }
   },
@@ -183,94 +180,32 @@ const trialStatusText = computed(() => {
   return ''
 })
 
-function tabClass(tab: DictationTab) {
-  return activeTab.value === tab
-    ? 'bg-[var(--accent-light)] text-[var(--accent)] font-semibold'
-    : 'text-[var(--muted)] hover:bg-[var(--paper)] hover:text-[var(--ink)]'
-}
+const sections = computed(() => (Object.keys(msg.value.tabs) as DictationTab[]).map(id => ({ id, label: msg.value.tabs[id] })))
+const en = computed(() => locale.value.startsWith('en'))
+const permissionHelp = computed(() => ({
+  microphone: en.value ? 'Listen while you speak.' : '用于听到你说话。',
+  accessibility: en.value ? 'Type into other apps.' : '用于把文字输入到其他应用。',
+  input_monitoring: en.value ? 'Recognize shortcuts in other apps.' : '用于识别你在其他应用按下的快捷键。'
+}))
 </script>
 
 <template>
-  <div ref="pageRoot" class="space-y-3">
+  <div ref="pageRoot">
     <PageHeader :title="msg.title" :subtitle="msg.subtitle" />
-
-    <div class="flex flex-wrap items-center gap-2 border-b border-[var(--line)] pb-2" role="tablist">
-      <button
-        type="button"
-        role="tab"
-        data-testid="tab-general"
-        :aria-selected="activeTab === 'general'"
-        class="inline-flex cursor-pointer items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-medium transition-colors"
-        :class="tabClass('general')"
-        @click="activeTab = 'general'"
-      >
-        <Sliders class="h-3.5 w-3.5" />
-        {{ msg.tabs.general }}
-      </button>
-      <button
-        type="button"
-        role="tab"
-        data-testid="tab-dictionary"
-        :aria-selected="activeTab === 'dictionary'"
-        class="inline-flex cursor-pointer items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-medium transition-colors"
-        :class="tabClass('dictionary')"
-        @click="activeTab = 'dictionary'"
-      >
-        <BookOpen class="h-3.5 w-3.5" />
-        {{ msg.tabs.dictionary }}
-      </button>
-      <button
-        type="button"
-        role="tab"
-        data-testid="tab-history"
-        :aria-selected="activeTab === 'history'"
-        class="inline-flex cursor-pointer items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-medium transition-colors"
-        :class="tabClass('history')"
-        @click="activeTab = 'history'"
-      >
-        <History class="h-3.5 w-3.5" />
-        {{ msg.tabs.history }}
-      </button>
-      <button
-        type="button"
-        role="tab"
-        data-testid="tab-profiles"
-        :aria-selected="activeTab === 'profiles'"
-        class="inline-flex cursor-pointer items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-medium transition-colors"
-        :class="tabClass('profiles')"
-        @click="activeTab = 'profiles'"
-      >
-        <Sliders class="h-3.5 w-3.5" />
-        {{ msg.tabs.profiles }}
-      </button>
-      <button
-        type="button"
-        role="tab"
-        data-testid="tab-learning"
-        :aria-selected="activeTab === 'learning'"
-        class="inline-flex cursor-pointer items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-medium transition-colors"
-        :class="tabClass('learning')"
-        @click="activeTab = 'learning'"
-      >
-        <Sparkles class="h-3.5 w-3.5" />
-        {{ msg.tabs.learning }}
-      </button>
-    </div>
-
-    <div v-if="activeTab === 'general'" class="space-y-3">
-      <!-- Keep the independent trial mounted across all four settings panels. -->
-      <section class="v-card space-y-3 p-4" :aria-label="msg.trial.title">
+    <SectionTabs prefix="tab" :label="msg.title" :items="sections" :active="activeTab" @choose="activeTab = $event" />
+    <div id="tab-panel" role="tabpanel" :aria-labelledby="'tab-' + activeTab">
+    <div v-if="activeTab === 'general'">
+      <section class="trial" :aria-label="msg.trial.title">
         <div class="flex flex-wrap items-center justify-between gap-3">
-          <div>
-            <h2 class="flex items-center gap-2 text-sm font-semibold text-[var(--ink)]">
-              <Mic class="h-4 w-4 text-[var(--accent)]" />
-              {{ msg.trial.title }}
-            </h2>
-            <p class="mt-1 text-xs text-[var(--muted)]">{{ msg.trial.desc }}</p>
-          </div>
+          <h2 class="text-sm font-medium text-[var(--muted)]">
+            {{ dictationStore.trialText ? (en ? 'Your test' : '试说结果') : msg.trial.title }}
+          </h2>
           <FeatureModelSelect kind="dictationModel" :disabled="dictationStore.isActive || dictationStore.trialActive" />
         </div>
-
+        <div class="sample" data-testid="trial-result" aria-live="polite">
+          {{ dictationStore.trialText || dictationStore.trialPartial || trialStatusText ||
+            (dictationStore.trialState === 'completed' ? (en ? 'No speech detected. Try again?' : '没听到清楚的语音，再试一次？') : msg.trial.empty) }}
+        </div>
         <div
           v-if="isModelMissing"
           data-testid="trial-model-missing"
@@ -281,17 +216,17 @@ function tabClass(tab: DictationTab) {
 
         <div class="flex flex-wrap items-center gap-2">
           <button
-            v-if="!dictationStore.trialActive"
+            v-if="!dictationStore.trialActive && dictationStore.trialState !== 'error'"
             type="button"
             data-testid="trial-start-btn"
             :disabled="dictationStore.isActive || dictationStore.shortcutCaptureActive"
             class="inline-flex cursor-pointer items-center gap-1.5 rounded-lg bg-[var(--accent)] px-4 py-1.5 text-xs font-medium text-[var(--on-accent)] hover:bg-[var(--accent-hover)] disabled:opacity-50"
             @click="dictationStore.startTrial()"
           >
-            <Play class="h-3.5 w-3.5" />
-            {{ msg.trial.start }}
+            <Mic :size="17" />
+            {{ dictationStore.trialState === 'completed' ? msg.trial.retry : msg.trial.start }}
           </button>
-          <template v-else>
+          <template v-else-if="dictationStore.trialActive">
             <button
               type="button"
               data-testid="trial-stop-btn"
@@ -322,96 +257,43 @@ function tabClass(tab: DictationTab) {
             <RotateCcw class="h-3.5 w-3.5" />
             {{ msg.trial.retry }}
           </button>
-          <span v-if="trialStatusText" class="text-xs text-[var(--accent)]" role="status">{{ trialStatusText }}</span>
+          <span class="text-xs text-[var(--muted)]">{{ msg.trial.desc }}</span>
         </div>
 
         <p v-if="trialErrorText" data-testid="trial-error" class="text-xs text-[var(--danger)]" role="alert">
           {{ trialErrorText }}
         </p>
 
-        <div
-          data-testid="trial-result"
-          class="min-h-[3rem] max-h-32 overflow-y-auto whitespace-pre-wrap rounded-lg border border-[var(--line)] bg-[var(--bg)] px-4 py-3 text-sm text-[var(--ink)]"
-          aria-live="polite"
-        >
-          <span v-if="dictationStore.trialText">{{ dictationStore.trialText }}</span>
-          <span v-else-if="dictationStore.trialPartial" class="text-[var(--muted)]">{{ dictationStore.trialPartial }}</span>
-          <span v-else class="text-[var(--muted)]">{{ msg.trial.empty }}</span>
-        </div>
       </section>
 
       <SectionTabs prefix="dictation-subtab" :label="msg.tabs.general" :items="options" :active="option"
         @choose="option = $event" />
       <div id="dictation-subtab-panel" role="tabpanel" :aria-labelledby="'dictation-subtab-' + option">
-        <section v-if="option === 'hotkeys'" class="v-card space-y-3 p-4" :aria-label="msg.hotkeySection.title">
-          <div class="flex flex-wrap items-start justify-between gap-4">
-            <div>
-              <h2 class="flex items-center gap-2 text-sm font-semibold text-[var(--ink)]">
-                <Keyboard class="h-4 w-4 text-[var(--accent)]" />
-                {{ msg.hotkeySection.title }}
-              </h2>
-              <p class="mt-1 text-xs text-[var(--muted)]">{{ msg.hotkeySection.desc }}</p>
-            </div>
-            <label class="inline-flex cursor-pointer items-center gap-2 text-xs text-[var(--ink)]">
-              <input
-                v-model="dictationStore.showHud"
-                type="checkbox"
-                class="rounded border-[var(--line)] accent-[var(--accent)]"
-              />
-              {{ msg.hotkeySection.showHudLabel }}
-            </label>
+        <section v-if="option === 'hotkeys'" :aria-label="msg.hotkeySection.title">
+          <div class="pref-row">
+            <span class="text-sm font-medium">{{ msg.hotkeySection.pttLabel }}</span>
+            <ShortcutRecorder field="ptt" :label="msg.hotkeySection.pttLabel"
+              :model-value="dictationStore.hotkey.pttHotkey" default-value="RightOption"
+              :disabled="!dictationStore.hotkey.pttEnabled"
+              :other-value="dictationStore.hotkey.toggleHotkey" :other-enabled="dictationStore.hotkey.toggleEnabled"
+              :other-label="msg.hotkeySection.toggleLabel" @update:model-value="handlePttHotkey" />
+            <input v-model="dictationStore.hotkey.pttEnabled" type="checkbox" class="v-switch"
+              :aria-label="msg.hotkeySection.pttLabel" @change="handleHotkeyInput" />
           </div>
-
-          <div class="grid gap-4 md:grid-cols-2">
-            <div class="space-y-2 rounded-lg border border-[var(--line)] bg-[var(--bg)] p-3.5">
-              <div class="flex items-center justify-between">
-                <span class="text-xs font-medium text-[var(--ink)]">{{ msg.hotkeySection.pttLabel }}</span>
-                <input
-                  v-model="dictationStore.hotkey.pttEnabled"
-                  type="checkbox"
-                  class="accent-[var(--accent)]"
-                  :aria-label="msg.hotkeySection.pttLabel"
-                  @change="handleHotkeyInput"
-                />
-              </div>
-              <ShortcutRecorder
-                field="ptt"
-                :label="msg.hotkeySection.pttLabel"
-                :model-value="dictationStore.hotkey.pttHotkey"
-                default-value="RightOption"
-                :disabled="!dictationStore.hotkey.pttEnabled"
-                :other-value="dictationStore.hotkey.toggleHotkey"
-                :other-enabled="dictationStore.hotkey.toggleEnabled"
-                :other-label="msg.hotkeySection.toggleLabel"
-                @update:model-value="handlePttHotkey"
-              />
-            </div>
-
-            <div class="space-y-2 rounded-lg border border-[var(--line)] bg-[var(--bg)] p-3.5">
-              <div class="flex items-center justify-between">
-                <span class="text-xs font-medium text-[var(--ink)]">{{ msg.hotkeySection.toggleLabel }}</span>
-                <input
-                  v-model="dictationStore.hotkey.toggleEnabled"
-                  type="checkbox"
-                  class="accent-[var(--accent)]"
-                  :aria-label="msg.hotkeySection.toggleLabel"
-                  @change="handleHotkeyInput"
-                />
-              </div>
-              <ShortcutRecorder
-                field="toggle"
-                :label="msg.hotkeySection.toggleLabel"
-                :model-value="dictationStore.hotkey.toggleHotkey"
-                default-value="Option+Space"
-                :disabled="!dictationStore.hotkey.toggleEnabled"
-                :other-value="dictationStore.hotkey.pttHotkey"
-                :other-enabled="dictationStore.hotkey.pttEnabled"
-                :other-label="msg.hotkeySection.pttLabel"
-                @update:model-value="handleToggleHotkey"
-              />
-            </div>
+          <div class="pref-row">
+            <span class="text-sm font-medium">{{ msg.hotkeySection.toggleLabel }}</span>
+            <ShortcutRecorder field="toggle" :label="msg.hotkeySection.toggleLabel"
+              :model-value="dictationStore.hotkey.toggleHotkey" default-value="Option+Space"
+              :disabled="!dictationStore.hotkey.toggleEnabled"
+              :other-value="dictationStore.hotkey.pttHotkey" :other-enabled="dictationStore.hotkey.pttEnabled"
+              :other-label="msg.hotkeySection.pttLabel" @update:model-value="handleToggleHotkey" />
+            <input v-model="dictationStore.hotkey.toggleEnabled" type="checkbox" class="v-switch"
+              :aria-label="msg.hotkeySection.toggleLabel" @change="handleHotkeyInput" />
           </div>
-
+          <label class="pref-row">
+            <span class="text-sm font-medium">{{ msg.hotkeySection.showHudLabel }}</span>
+            <input v-model="dictationStore.showHud" type="checkbox" class="v-switch" />
+          </label>
           <div v-if="dictationStore.conflicts.length > 0" data-testid="hotkey-conflicts" class="space-y-1.5">
             <div
               v-for="(cf, idx) in dictationStore.conflicts"
@@ -430,7 +312,8 @@ function tabClass(tab: DictationTab) {
 
           <div class="flex flex-wrap items-center justify-between gap-3">
             <p v-if="dictationStore.saveWarning" class="text-xs text-[var(--warn)]" role="status">
-              {{ dictationStore.saveWarning }}
+              {{ permissions?.inputMonitoring.state === 'denied' ? msg.hotkeySection.savedInactiveTip :
+                (en ? 'Shortcut saved but not active. Check permissions and retry.' : '快捷键已保存，但暂未生效。检查权限后重试。') }}
             </p>
             <p v-else-if="dictationStore.saveSuccess" class="flex items-center gap-1.5 text-xs text-[var(--green)]">
               <CheckCircle2 class="h-3.5 w-3.5" />
@@ -439,7 +322,7 @@ function tabClass(tab: DictationTab) {
             <p v-else-if="dictationStore.error" class="text-xs text-[var(--danger)]">
               {{ dictationStore.error }}
             </p>
-            <span v-else />
+            <span v-else class="text-xs text-[var(--muted)]">{{ msg.hotkeySection.desc }}</span>
             <button
               type="button"
               data-testid="save-hotkey-btn"
@@ -452,48 +335,34 @@ function tabClass(tab: DictationTab) {
           </div>
         </section>
 
-        <section v-else-if="option === 'permissions'" class="v-card p-4" :aria-label="msg.permissionSection.title">
-          <div class="flex flex-wrap items-center justify-between gap-3">
-            <h2 class="flex flex-wrap items-center gap-2 text-sm font-semibold text-[var(--ink)]">
-              <Shield class="h-4 w-4 text-[var(--accent)]" />
-              {{ msg.permissionSection.title }}
-              <span v-if="permissionItems.length && permissionItems.every(i => i.status.granted)"
-                class="text-xs font-normal text-[var(--green)]">{{ msg.permissionSection.allGranted }}</span>
-              <span v-else-if="!permissionItems.length" class="text-xs font-normal text-[var(--muted)]">{{ msg.options.unknown }}</span>
-            </h2>
+        <section v-else-if="option === 'permissions'" :aria-label="msg.permissionSection.title">
+          <div v-for="item in permissionItems" :key="item.kind" class="pref-row">
+            <div>
+              <h3 class="text-sm font-medium">{{ item.label }}</h3>
+              <p class="mt-1 text-xs text-[var(--muted)]">{{ permissionHelp[item.kind] }}</p>
+            </div>
+            <span class="text-xs" :class="item.status.granted ? 'text-[var(--green)]' : 'text-[var(--muted)]'">
+              {{ item.status.granted ? msg.permissionSection.granted
+                : item.status.state === 'restricted' ? (en ? 'Restricted' : '受限制')
+                : item.status.state === 'not_determined' ? (en ? 'Not requested' : '尚未请求')
+                : item.status.state === 'denied' ? msg.permissionSection.denied : msg.options.unknown }}
+            </span>
+            <button v-if="needsPermission(item.status)" type="button" class="v-btn bg-[var(--accent-light)] text-[var(--accent)]"
+              @click="handleOpenPermission(item.kind)">
+              <ExternalLink :size="15"/>{{ msg.permissionSection.openSettings }}
+            </button>
+          </div>
+          <div class="flex items-center justify-between gap-3">
+            <p class="text-xs text-[var(--muted)]" role="status">
+              {{ permissionItems.length && permissionItems.every(i => i.status.granted) ? msg.permissionSection.allGranted
+                : !permissionItems.length ? msg.options.unknown : '' }}
+            </p>
             <button type="button" class="v-btn v-btn-secondary" :disabled="preferenceStore.permissionsLoading"
               @click="preferenceStore.refreshPermissions()">{{ msg.options.refresh }}</button>
           </div>
-          <p class="mt-2 text-xs text-[var(--muted)]">{{ msg.permissionSection.desc }}</p>
-          <div class="mt-3 grid gap-3 md:grid-cols-3">
-            <div
-              v-for="item in permissionItems"
-              :key="item.kind"
-              class="flex flex-col justify-between rounded-lg border border-[var(--line)] bg-[var(--bg)] p-3"
-            >
-              <div class="flex items-center justify-between gap-2">
-                <span class="text-xs font-medium text-[var(--ink)]">{{ item.label }}</span>
-                <span
-                  class="rounded px-1.5 py-0.5 text-xs font-medium"
-                  :class="item.status.granted ? 'bg-[var(--green-light)] text-[var(--green)]' : 'bg-[var(--warn-light)] text-[var(--warn)]'"
-                >
-                  {{ item.status.granted ? msg.permissionSection.granted : needsPermission(item.status) ? msg.permissionSection.denied : msg.options.unknown }}
-                </span>
-              </div>
-              <button
-                v-if="needsPermission(item.status)"
-                type="button"
-                class="mt-2.5 inline-flex cursor-pointer items-center gap-1 text-xs font-medium text-[var(--accent)] hover:underline"
-                @click="handleOpenPermission(item.kind)"
-              >
-                <ExternalLink class="h-3 w-3" />
-                {{ msg.permissionSection.openSettings }}
-              </button>
-            </div>
-          </div>
         </section>
 
-        <section v-else-if="option === 'mode'" class="v-card space-y-2 p-4">
+        <section v-else-if="option === 'mode'" class="space-y-3 pt-3">
           <h2 class="v-text-body font-semibold text-[var(--ink)]">{{ msg.modeSection.title }}</h2>
           <div>
             <p class="mt-1 text-xs text-[var(--muted)]">{{ msg.modeSection.desc }}</p>
@@ -509,7 +378,7 @@ function tabClass(tab: DictationTab) {
           <p v-if="dictationStore.error" role="alert" class="text-xs text-[var(--danger)]">{{ dictationStore.error }}</p>
         </section>
 
-        <section v-else class="v-card flex flex-wrap items-center justify-between gap-3 p-4" :aria-label="msg.hudPreview.title">
+        <section v-else class="flex flex-wrap items-center justify-between gap-4 pt-3" :aria-label="msg.hudPreview.title">
           <div>
             <h2 class="flex items-center gap-2 text-sm font-semibold text-[var(--ink)]">
               <Mic class="h-4 w-4 text-[var(--accent)]" />
@@ -538,13 +407,14 @@ function tabClass(tab: DictationTab) {
             <EyeOff class="h-3.5 w-3.5" />
             {{ msg.hudPreview.hidePreview }}
           </button>
-          <div class="grid w-full grid-cols-2 gap-2 lg:grid-cols-4" role="group" :aria-label="msg.hudPreview.title">
+          <div class="grid w-full grid-cols-2 gap-3 lg:grid-cols-4" role="group" :aria-label="msg.hudPreview.title">
             <button v-for="(name, style) in msg.hudPreview.styles" :key="style"
               type="button" :data-style="style" :aria-pressed="dictationStore.hudStyle === style"
               :disabled="dictationStore.styleBusy"
               class="hud-option" @click="dictationStore.selectHudStyle(style)">
+              <Check v-if="dictationStore.hudStyle === style" class="absolute right-3 top-3 rounded-full bg-[var(--solid)] p-0.5 text-white" :size="19" aria-hidden="true" />
               <span aria-hidden="true" class="hud-sample">
-                <i v-for="h in [5, 10, 16, 9, 13, 6]" :key="h" :style="{height: h + 'px'}" />
+                <i v-for="h in [6, 13, 23, 10, 30, 18, 12, 21, 7]" :key="h" :style="{height: h + 'px'}" />
               </span>
               {{ name }}
             </button>
@@ -558,22 +428,51 @@ function tabClass(tab: DictationTab) {
     <HistoryPanel v-else-if="activeTab === 'history'" />
     <AppProfilePanel v-else-if="activeTab === 'profiles'" />
     <LearningContextPanel v-else-if="activeTab === 'learning'" />
+    </div>
   </div>
 </template>
 
 <style scoped>
+.trial {
+  position:relative; isolation:isolate; padding:21px 26px; margin-bottom:26px; overflow:hidden;
+  border-radius:19px; box-shadow:inset 0 0 0 1px var(--trial-line);
+  background:var(--trial-bg);
+}
+.trial::before {
+  content:""; position:absolute; z-index:-1; bottom:-20px; right:-15px; width:45%; height:160px;
+  background:url('@/assets/silk-trial.webp') center / 100% 100% no-repeat;
+  opacity:var(--trial-ribbon); mask-image:linear-gradient(to right,transparent,#000 42%); pointer-events:none;
+}
+.trial :deep(label) { font-size:var(--text-aux); color:var(--muted); gap:6px; }
+.trial :deep(select) { background:transparent; border:0; max-width: min(15rem,42vw); padding:4px; font-size:inherit; }
+.trial button { border-radius:22px; min-height:39px; padding-inline:19px; font-size:.84rem; }
+.trial button[data-testid="trial-start-btn"], .trial button[data-testid="trial-stop-btn"] { background:var(--solid); color:white; }
+.sample { max-width:60%; max-height:10rem; overflow:auto; white-space:pre-wrap; margin:21px 0 24px; font-size:1.18rem; font-weight:550; }
+#dictation-subtab-panel { margin-top:12px; }
+.pref-row { padding:19px 0; display:flex; gap:18px; align-items:center; flex-wrap:wrap; border-bottom:1px solid var(--line); }
+.pref-row > :first-child { flex:1 1 185px; }
+.pref-row > :nth-child(2) { max-width:100%; }
+.pref-row:has(+ div:not(.pref-row)) { margin-bottom:16px; }
+@container (max-width:40rem) {
+  .trial { padding:16px; }
+  .trial::before { opacity:.2; }
+  .sample { max-width:100%; }
+  .pref-row { gap:12px; }
+}
 .hud-option {
+  position:relative; min-height:153px;
   border: 1px solid var(--line);
   border-radius: .75rem;
   padding: .8rem .3rem .55rem;
   color: var(--ink);
-  background: var(--bg);
+  background: var(--surface);
   font-size: .85rem;
   cursor: pointer;
 }
 .hud-option:hover, .hud-option:focus-visible { border-color: var(--accent); }
 .hud-option[aria-pressed=true] {
   border-color: var(--accent);
+  background:var(--accent-light);
   box-shadow: inset 0 0 0 1px var(--accent);
   color: var(--accent);
   font-weight: 600;
@@ -584,15 +483,15 @@ function tabClass(tab: DictationTab) {
   justify-content: center;
   gap: 3px;
   margin: 0 auto .6rem;
-  width: min(90%, 84px);
-  height: 32px;
+  width: min(90%, 104px);
+  height:48px;
   border-radius: 9px;
   background: #1e222b;
   color: #82b3ff;
   box-shadow: 0 3px 9px #10182720;
 }
 .hud-sample i { background: currentColor; width: 3px; border-radius: 3px; }
-[data-style=capsule] .hud-sample { background: #101217; border-radius: 20px; width: min(90%, 68px); }
+[data-style=capsule] .hud-sample { background: #101217; border-radius: 26px; width: min(90%, 104px); }
 [data-style=frost] .hud-sample { background: #ffffffec; color: #2458d6; }
 [data-style=blue] .hud-sample { background: linear-gradient(115deg, #18378c, #2458d6); color: white; }
 </style>

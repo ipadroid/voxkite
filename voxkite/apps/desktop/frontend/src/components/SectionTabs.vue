@@ -1,4 +1,6 @@
 <script setup lang="ts" generic="Key extends string">
+import { Keyboard, ShieldCheck, WandSparkles, AppWindow } from 'lucide-vue-next'
+const settingsIcons = [Keyboard, ShieldCheck, WandSparkles, AppWindow]
 const props = defineProps<{
   prefix: string
   label: string
@@ -25,16 +27,14 @@ function navigate(event: KeyboardEvent, index: number) {
 </script>
 
 <template>
-  <div role="tablist" :aria-label="label" class="flex flex-wrap gap-x-5 border-b border-[var(--line)]">
+  <div role="tablist" :aria-label="label" :class="prefix === 'dictation-subtab' ? 'segmented' : 'section-tabs'">
     <button v-for="(item, index) in items" :key="item.id" type="button" role="tab"
       :id="prefix + '-' + item.id" :data-testid="prefix + '-' + item.id"
       :aria-selected="active === item.id" :aria-controls="prefix + '-panel'"
       :tabindex="active === item.id ? 0 : -1"
-      class="-mb-px inline-flex cursor-pointer items-center gap-1.5 border-b-2 py-2 text-sm font-medium"
-      :class="active === item.id
-        ? 'border-[var(--accent)] text-[var(--accent)] font-semibold'
-        : 'border-transparent text-[var(--muted)] hover:text-[var(--ink)]'"
+      class="inline-flex items-center gap-1.5"
       @click="emit('choose', item.id)" @keydown="navigate($event, index)">
+      <component v-if="prefix === 'dictation-subtab'" :is="settingsIcons[index]" :size="16" aria-hidden="true" />
       {{ item.label }}
       <span v-if="item.notice" class="rounded-full bg-[var(--warn-light)] px-1.5 text-xs text-[var(--warn)]">{{ item.notice }}</span>
     </button>

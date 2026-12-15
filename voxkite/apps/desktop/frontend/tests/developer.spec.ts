@@ -5,6 +5,7 @@ import { createMemoryHistory, createRouter } from 'vue-router'
 import DeveloperPage from '@/pages/DeveloperPage.vue'
 import AppShell from '@/components/AppShell.vue'
 import SidebarNav from '@/components/SidebarNav.vue'
+import PageHeader from '@/components/PageHeader.vue'
 import { routes } from '@/router'
 import { createDesktopI18n } from '@/locales'
 import { setDeveloperBridge, type DeveloperBridge } from '@/services/developer'
@@ -505,34 +506,35 @@ describe('Voxkite Desktop V2 UI08/UI08b DeveloperPage (D08)', () => {
       }
     })
     await flushPromises()
-    const footer = shell.get('footer')
-    expect(footer.html()).not.toContain('51234')
-    expect(footer.html()).not.toContain('127.0.0.1')
-    expect(footer.text()).not.toContain('Daemon')
-    expect(footer.text()).not.toContain('托管')
-    expect(footer.text()).not.toContain('外部独立服务')
-    // 保留引导、语言切换；全局订阅仍由 AppShell 挂载（深层受阻复制见 dictation.spec 全量）
-    expect(shell.find('[data-testid="open-onboarding-btn"]').exists()).toBe(true)
-    expect(footer.text()).toContain('EN')
+    // No footer when there is no retained result. Help and language now live in the titlebar.
+    expect(shell.find('footer').exists()).toBe(false)
+    expect(shell.html()).not.toContain('51234')
+    expect(shell.html()).not.toContain('127.0.0.1')
+    const header = mount(PageHeader, {
+      props: { title: '开发者中心' },
+      global: { plugins: [pinia, createDesktopI18n('zh-CN')] }
+    })
+    expect(header.find('[data-testid="open-onboarding-btn"]').exists()).toBe(true)
+    expect(header.find('[aria-label*="Switch Language"]').exists()).toBe(true)
 
     const nav = mount(SidebarNav, {
       global: { plugins: [pinia, router, createDesktopI18n('zh-CN')] }
     })
-    expect(nav.text()).toContain('语音识别')
+    expect(nav.text()).toContain('语音转写')
     expect(nav.text()).toContain('语音输入')
     expect(nav.text()).not.toContain('结果留在这里')
     expect(nav.text()).not.toContain('输入到其他应用的光标处')
     const labels = nav.findAll('button').map((b) => b.text())
     expect(
       labels.filter((t) =>
-        ['首页', '语音识别', '语音合成', '文本处理', '语音输入', '模型管理', '设置', '开发者中心'].some(
+        ['首页', '语音转写', '语音朗读', '文本处理', '语音输入', '模型管理', '设置', '开发者中心'].some(
           (k) => t.includes(k)
         )
       )
     ).toHaveLength(8)
 
     const serviceBtn = nav.get('[data-testid="sidebar-service-btn"]')
-    expect(serviceBtn.text()).toContain('运行正常')
+    expect(serviceBtn.text()).toContain('本地服务已连接')
     expect(serviceBtn.text()).not.toContain('托管')
     expect(serviceBtn.text()).not.toContain('51234')
     expect(serviceBtn.text()).not.toContain('127.0.0.1')

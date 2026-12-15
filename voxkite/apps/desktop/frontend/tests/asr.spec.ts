@@ -468,6 +468,12 @@ describe('D03 文件转写回修', () => {
     expect(wrapper.text()).toContain('智能纠错')
     expect(wrapper.find('[data-testid="item-warnings-batch-1"]').exists()).toBe(false)
 
+    for (const view of ['raw', 'selected', 'edited']) {
+      await wrapper.get('[data-testid="show-' + view + '"]').trigger('click')
+      for (const other of ['raw', 'selected', 'edited']) {
+        expect(wrapper.get('[data-testid="btn-copy-' + other + '"]').isVisible()).toBe(other === view)
+      }
+    }
     const draft = wrapper.get('[data-testid="edit-draft-batch-1"]')
     await draft.setValue('我的编辑稿')
     expect(batchStore.getEditDraft(completedItem)).toBe('我的编辑稿')
@@ -579,37 +585,37 @@ describe('D03 文件转写回修', () => {
     // 原文兜底（post-processing failed）：mode 仍为 smart，整理稿=原文，原因保留
     batchMock.emitQueue(queueSnap([mk('fb-1', 'smart', 'smart', '原文兜底文本', '原文兜底文本', ['post-processing failed: UNSUPPORTED'])]))
     await new Promise((r) => setTimeout(r, 10))
-    expect(wrapper.text()).toContain('原文兜底')
+    expect(wrapper.text()).toContain('整理未完成，已保留原文')
     expect(wrapper.text()).toContain('UNSUPPORTED')
-    expect(wrapper.text()).not.toContain('已回退到快速纠错')
+    expect(wrapper.text()).not.toContain('已改用快速纠错')
     expect(wrapper.get('[data-testid="item-warnings-fb-1"]').exists()).toBe(true)
 
     // 原文兜底（rewrite skipped）
     batchMock.emitQueue(queueSnap([mk('fb-2', 'rewrite', 'rewrite', '跳过文本', '跳过文本', ['rewrite skipped: heavy slot unavailable'])]))
     await new Promise((r) => setTimeout(r, 10))
-    expect(wrapper.text()).toContain('原文兜底')
+    expect(wrapper.text()).toContain('整理未完成，已保留原文')
     expect(wrapper.text()).toContain('heavy slot unavailable')
-    expect(wrapper.text()).not.toContain('已回退到快速纠错')
+    expect(wrapper.text()).not.toContain('已改用快速纠错')
 
     // 原文兜底（no text processor is configured）
     batchMock.emitQueue(queueSnap([mk('fb-3', 'smart', 'smart', '无处理器文本', '无处理器文本', ['no text processor is configured'])]))
     await new Promise((r) => setTimeout(r, 10))
-    expect(wrapper.text()).toContain('原文兜底')
+    expect(wrapper.text()).toContain('整理未完成，已保留原文')
     expect(wrapper.text()).toContain('no text processor is configured')
-    expect(wrapper.text()).not.toContain('已回退到快速纠错')
+    expect(wrapper.text()).not.toContain('已改用快速纠错')
 
     // 明确 fast 回退：实际模式确为 fast 才可标回退
     batchMock.emitQueue(queueSnap([mk('fb-4', 'smart', 'fast', '快速原文', '快速整理稿', [])]))
     await new Promise((r) => setTimeout(r, 10))
-    expect(wrapper.text()).toContain('已回退到快速纠错')
-    expect(wrapper.text()).not.toContain('原文兜底')
+    expect(wrapper.text()).toContain('已改用快速纠错')
+    expect(wrapper.text()).not.toContain('整理未完成，已保留原文')
     expect(wrapper.find('[data-testid="item-warnings-fb-4"]').exists()).toBe(false)
 
     // 正常：原文与整理相同且无警告，不标兜底、不显示警告框
     batchMock.emitQueue(queueSnap([mk('fb-5', 'fast', 'fast', '相同文本', '相同文本', [])]))
     await new Promise((r) => setTimeout(r, 10))
-    expect(wrapper.text()).not.toContain('原文兜底')
-    expect(wrapper.text()).not.toContain('已回退到快速纠错')
+    expect(wrapper.text()).not.toContain('整理未完成，已保留原文')
+    expect(wrapper.text()).not.toContain('已改用快速纠错')
     expect(wrapper.find('[data-testid="item-warnings-fb-5"]').exists()).toBe(false)
   })
 
@@ -818,7 +824,7 @@ describe('D03 实时模型选择与悬浮字幕', () => {
     // 结果显示实际模型（startRealtime 返回值），不是偏好里的新值
     expect(speechStore.actualModel).toBe('sensevoice-int8')
     expect(wrapper.get('[data-testid="actual-model"]').text()).toContain('sensevoice-int8')
-    expect(wrapper.get('[data-testid="actual-model"]').text()).toContain('实际模型')
+    expect(wrapper.get('[data-testid="actual-model"]').text()).toContain('正在使用')
 
     await wrapper.get('[data-testid="btn-stop-realtime"]').trigger('click')
     await flushPromises()

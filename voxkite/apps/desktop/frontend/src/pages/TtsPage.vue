@@ -8,7 +8,7 @@ import {
   Loader2,
   Play,
   RefreshCw,
-  ShieldCheck,
+    AudioLines,
   Trash2,
   Volume2
 } from 'lucide-vue-next'
@@ -180,13 +180,8 @@ async function handleLoadSelectedModel() {
   <div class="space-y-4">
     <PageHeader :title="msg.title" :subtitle="msg.subtitle">
       <template #actions>
-        <span
-          class="inline-flex items-center gap-1.5 rounded-full bg-[var(--green-light)] px-2.5 py-1 text-xs font-medium text-[var(--green)]"
-        >
-          <span class="h-1.5 w-1.5 rounded-full bg-[var(--green)]" aria-hidden="true" />
-          {{ msg.localBadge }}
-        </span>
-        <StatusIndicator :status="runtimeStore.snapshot.capabilities.tts.status" />
+        <StatusIndicator v-if="runtimeStore.snapshot.capabilities.tts.status !== 'available'"
+          :status="runtimeStore.snapshot.capabilities.tts.status" />
       </template>
     </PageHeader>
 
@@ -254,9 +249,7 @@ async function handleLoadSelectedModel() {
       </button>
     </div>
 
-    <!-- 日常合成与结果在同一列；模型、筛选与独立试听放到进阶设置 -->
-    <div class="space-y-3">
-      <!-- 输入、声音与播放结果 -->
+    <div class="reader">
       <section class="v-card flex flex-col gap-3 p-4">
         <div class="flex items-center justify-between gap-2">
           <h2 class="text-base font-semibold text-[var(--ink)]">{{ msg.inputTitle }}</h2>
@@ -282,47 +275,9 @@ async function handleLoadSelectedModel() {
           data-testid="tts-text-input"
         />
 
-        <div class="grid grid-cols-1 gap-3 sm:grid-cols-2" data-testid="tts-quick-controls">
-          <div class="min-w-0 space-y-1">
-            <label for="tts-quick-voice" class="block v-text-aux font-medium text-[var(--muted)]">
-              {{ locale === 'en' ? 'Voice' : '声音' }}
-            </label>
-            <select id="tts-quick-voice" :value="synthStore.selectedVoiceId" data-testid="tts-quick-voice"
-              class="w-full rounded-[var(--radius-control)] border border-[var(--line)] bg-[var(--paper)] px-2 py-1.5 v-text-body"
-              :disabled="synthStore.loadingVoices || !synthStore.installed || synthStore.isBusy || synthStore.isPreviewing"
-              @change="synthStore.chooseVoice(($event.target as HTMLSelectElement).value)">
-              <option v-if="!synthStore.selectedVoiceId" value="" disabled>{{ locale === 'en' ? 'Select a voice' : '选择声音' }}</option>
-              <option v-for="voice in quickVoices" :key="voice.id" :value="voice.id">{{ voiceDisplayName(voice) }}</option>
-            </select>
-          </div>
-          <!-- 语速调节 -->
-          <div class="min-w-0 space-y-1">
-            <div class="flex items-center justify-between text-xs">
-              <label for="tts-speed-range" class="font-medium text-[var(--muted)]">
-                {{ msg.speedLabel }}
-              </label>
-              <span class="font-semibold text-[var(--ink)] tabular-nums" data-testid="tts-speed-value">
-                {{ synthStore.speed.toFixed(1) }}×
-              </span>
-            </div>
-            <input
-              id="tts-speed-range"
-              v-model.number="synthStore.speed"
-              type="range"
-              :min="synthStore.minSpeed"
-              :max="synthStore.maxSpeed"
-              step="0.1"
-              :disabled="synthStore.isBusy || synthStore.isPreviewing"
-              class="w-full accent-[var(--accent)]"
-              data-testid="tts-speed-range"
-            />
-          </div>
-
-        </div>
-
         <div class="flex flex-wrap items-center justify-between gap-3">
           <div class="space-y-0.5">
-            <div class="text-xs text-[var(--muted)]">{{ msg.charLimitHint }}</div>
+            <div class="sr-only">{{ msg.charLimitHint }}</div>
             <div
               class="text-xs tabular-nums"
               :class="
@@ -360,6 +315,7 @@ async function handleLoadSelectedModel() {
             </button>
             <span
               v-if="synthesizeDisabledReason"
+              :class="{ 'sr-only': !synthStore.text }"
               id="tts-disabled-reason"
               data-testid="tts-disabled-reason"
               class="max-w-full break-words text-right text-xs text-[var(--muted)]"
@@ -368,37 +324,8 @@ async function handleLoadSelectedModel() {
             </span>
           </div>
         </div>
-
-        <div class="border-t border-[var(--line)] pt-4">
-          <p v-if="synthStore.completedSnapshot" class="mb-2 text-xs text-[var(--muted)]">{{ locale === 'en' ? 'Generated with' : '合成模型' }} · {{ synthStore.completedSnapshot.modelId }}</p>
-          <AudioPlayer
-            :synth-state="synthStore.synthState"
-            :play-state="synthStore.playState"
-            :chunk-index="synthStore.chunkIndex"
-            :total-chunks="synthStore.totalChunks"
-            :played-bytes="synthStore.playedBytes"
-            :total-bytes="synthStore.totalBytes"
-            :sample-rate="synthStore.sampleRate"
-            :duration-ms="synthStore.durationMs"
-            :progress-percent="synthStore.progressPercent"
-            :has-completed-audio="synthStore.hasCompletedAudio"
-            :is-stale-completion="synthStore.isStaleCompletion"
-            :can-export="synthStore.canExport"
-            :exporting="synthStore.exporting"
-            :export-result="synthStore.exportResult"
-            :error="synthStore.error"
-            @stop="synthStore.stopPlayback()"
-            @cancel="synthStore.cancelSynthesis()"
-            @export="synthStore.exportWAV()"
-            @dismiss-error="synthStore.clearError()"
-          />
-        </div>
       </section>
-
-      <details class="v-card space-y-3 px-4 py-3" data-testid="tts-advanced">
-        <summary class="cursor-pointer v-text-body font-semibold text-[var(--ink)]">
-          {{ locale === 'en' ? 'Advanced synthesis settings' : '高级合成设置' }}
-        </summary>
+      <aside class="voice-settings space-y-3" data-testid="tts-advanced">
         <div class="flex items-center justify-between">
           <h2 class="text-base font-semibold text-[var(--ink)]">{{ msg.settingsTitle }}</h2>
           <button
@@ -422,6 +349,7 @@ async function handleLoadSelectedModel() {
         </div>
 
         <template v-else>
+          <div class="voices-toolbar">
           <!-- 模型选择 -->
           <div class="space-y-1.5">
             <label for="tts-model-select" class="block text-xs font-medium text-[var(--muted)]">
@@ -480,6 +408,8 @@ async function handleLoadSelectedModel() {
               data-testid="tts-voice-filter"
             />
 
+          </div>
+          </div>
             <div
               class="max-h-[210px] space-y-1.5 overflow-y-auto pr-1"
               data-testid="tts-voice-list"
@@ -492,13 +422,13 @@ async function handleLoadSelectedModel() {
               </div>
 
               <div
-                v-for="voice in synthStore.filteredVoices"
+                v-for="(voice, i) in synthStore.filteredVoices"
                 :key="voice.id"
                 class="flex flex-wrap items-center justify-between gap-2 rounded-[var(--radius-control)] border px-2.5 py-2 transition"
                 :class="
                   synthStore.selectedVoiceId === voice.id
                     ? 'border-[var(--accent)] bg-[var(--accent-light)]'
-                    : 'border-[var(--line)] bg-[var(--paper)] hover:bg-[var(--bg)]'
+                    : 'border-transparent hover:bg-[var(--surface)]'
                 "
                 :data-testid="`voice-item-${voice.id}`"
               >
@@ -508,9 +438,10 @@ async function handleLoadSelectedModel() {
                     type="radio"
                     name="tts-voice"
                     :value="voice.id"
-                    class="shrink-0 accent-[var(--accent)] focus-visible:ring-2 focus-visible:ring-[var(--accent)] focus-visible:outline-none"
+                    class="sr-only" :disabled="synthStore.isBusy || synthStore.isPreviewing"
                     @change="synthStore.chooseVoice(voice.id)"
                   />
+                  <span class="voice-icon" :class="'shade-' + i % 3" aria-hidden="true"><AudioLines :size="17"/></span>
                   <div class="min-w-0">
                     <div class="flex flex-wrap items-center gap-1.5">
                       <span class="min-w-0 break-words text-sm font-medium text-[var(--ink)]">
@@ -518,7 +449,7 @@ async function handleLoadSelectedModel() {
                       </span>
                       <span
                         v-if="synthStore.selectedVoiceId === voice.id"
-                        class="rounded-full bg-[var(--accent)] px-1.5 py-0.5 text-xs font-medium text-[var(--on-accent)]"
+                        class="sr-only"
                       >
                         {{ msg.currentVoiceLabel }}
                       </span>
@@ -548,8 +479,8 @@ async function handleLoadSelectedModel() {
                   :data-testid="`preview-voice-${voice.id}`"
                   @click="handlePreviewVoice(voice)"
                 >
-                  <Volume2 class="h-3 w-3" aria-hidden="true" />
-                  <span>{{
+                  <Play :size="13" fill="currentColor" aria-hidden="true" />
+                  <span class="sr-only">{{
                     synthStore.previewVoiceId === voice.id && synthStore.isPreviewing
                       ? msg.previewingBtn
                       : msg.previewVoiceBtn
@@ -584,9 +515,44 @@ async function handleLoadSelectedModel() {
                 <span>{{ msg.stopPreviewBtn }}</span>
               </button>
             </div>
+          <!-- 语速与输出设备 -->
+          <div class="controls" data-testid="tts-quick-controls">
+          <div class="quick-voice min-w-0 space-y-1">
+            <label for="tts-quick-voice" class="block v-text-aux font-medium text-[var(--muted)]">
+              {{ locale === 'en' ? 'Voice' : '音色' }}
+            </label>
+            <select id="tts-quick-voice" :value="synthStore.selectedVoiceId" data-testid="tts-quick-voice"
+              class="w-full rounded-[var(--radius-control)] border border-[var(--line)] bg-[var(--paper)] px-2 py-1.5 v-text-body"
+              :disabled="synthStore.loadingVoices || !synthStore.installed || synthStore.isBusy || synthStore.isPreviewing"
+              @change="synthStore.chooseVoice(($event.target as HTMLSelectElement).value)">
+              <option v-if="!synthStore.selectedVoiceId" value="" disabled>{{ locale === 'en' ? 'Select a voice' : '选择音色' }}</option>
+              <option v-for="voice in quickVoices" :key="voice.id" :value="voice.id">{{ voiceDisplayName(voice) }}</option>
+            </select>
+          </div>
+          <!-- 语速调节 -->
+          <div class="quick-voice min-w-0 space-y-1">
+            <div class="flex items-center justify-between text-xs">
+              <label for="tts-speed-range" class="font-medium text-[var(--muted)]">
+                {{ msg.speedLabel }}
+              </label>
+              <span class="font-semibold text-[var(--ink)] tabular-nums" data-testid="tts-speed-value">
+                {{ synthStore.speed.toFixed(1) }}×
+              </span>
+            </div>
+            <input
+              id="tts-speed-range"
+              v-model.number="synthStore.speed"
+              type="range"
+              :min="synthStore.minSpeed"
+              :max="synthStore.maxSpeed"
+              step="0.1"
+              :disabled="synthStore.isBusy || synthStore.isPreviewing"
+              class="w-full accent-[var(--accent)]"
+              data-testid="tts-speed-range"
+            />
           </div>
 
-          <!-- 输出设备选择 -->
+        </div>
           <div class="space-y-1.5">
             <label for="tts-device-select" class="block text-xs font-medium text-[var(--muted)]">
               {{ msg.outputDeviceLabel }}
@@ -605,12 +571,33 @@ async function handleLoadSelectedModel() {
             </select>
           </div>
         </template>
-
-        <div class="mt-auto flex items-start gap-2 rounded-[var(--radius-control)] bg-[var(--bg)] px-3 py-2.5 text-xs text-[var(--muted)]">
-          <ShieldCheck class="mt-0.5 h-4 w-4 shrink-0 text-[var(--accent)]" aria-hidden="true" />
-          <span>{{ msg.settingsNote }}</span>
+      </aside>
+      <section class="playback">
+        <div class="border-t border-[var(--line)] pt-4">
+          <p v-if="synthStore.completedSnapshot" class="mb-2 text-xs text-[var(--muted)]">{{ locale === 'en' ? 'Generated with' : '朗读模型' }} · {{ synthStore.completedSnapshot.modelId }}</p>
+          <AudioPlayer
+            :synth-state="synthStore.synthState"
+            :play-state="synthStore.playState"
+            :chunk-index="synthStore.chunkIndex"
+            :total-chunks="synthStore.totalChunks"
+            :played-bytes="synthStore.playedBytes"
+            :total-bytes="synthStore.totalBytes"
+            :sample-rate="synthStore.sampleRate"
+            :duration-ms="synthStore.durationMs"
+            :progress-percent="synthStore.progressPercent"
+            :has-completed-audio="synthStore.hasCompletedAudio"
+            :is-stale-completion="synthStore.isStaleCompletion"
+            :can-export="synthStore.canExport"
+            :exporting="synthStore.exporting"
+            :export-result="synthStore.exportResult"
+            :error="synthStore.error"
+            @stop="synthStore.stopPlayback()"
+            @cancel="synthStore.cancelSynthesis()"
+            @export="synthStore.exportWAV()"
+            @dismiss-error="synthStore.clearError()"
+          />
         </div>
-      </details>
+      </section>
     </div>
 
     <!-- 划词朗读快捷卡片 -->
@@ -661,3 +648,32 @@ async function handleLoadSelectedModel() {
     </section>
   </div>
 </template>
+
+<style scoped>
+.reader { display:grid; grid-template-columns:minmax(0,1fr) minmax(16rem,35%); gap:20px 25px; }
+.reader > section:first-child { padding:22px; }
+.reader textarea { border:0; padding:4px 0; flex:1; min-height:11rem; background:transparent; line-height:2.1; font-size:.95rem; }
+.reader > section:first-child > div:last-child { border-top:1px solid var(--line); padding-top:16px; }
+.reader :is([data-testid=tts-clear-btn], [data-testid=tts-advanced] > div:first-child button) { color:var(--muted); border:0; box-shadow:none; }
+.voices-toolbar { display:grid; grid-template-columns:42% 1fr; gap:10px; }
+.voices-toolbar > div:first-child { grid-column:1 / -1; }
+:is(.voices-toolbar > div:first-child,.voice-settings > div:last-child) { display:flex; align-items:center; justify-content:space-between; gap:10px; }
+:is(.voices-toolbar > div:first-child,.voice-settings > div:last-child) select { max-width:66%; }
+.voice-settings { padding-top:1px; }
+.voice-settings :is(input[type=text],select) { height:2.18rem; padding:5px 10px; font-size:var(--text-aux); background:var(--bg); }
+[data-testid=tts-voice-list] { max-height:11.6rem; }
+[data-testid^=voice-item-]:focus-within { outline:2px solid var(--accent); outline-offset:-2px; }
+[data-testid^=preview-voice-] { padding:0!important; width:31px; min-height:31px; border:0; color:var(--ink); border-radius:50%; background:var(--well); }
+.voice-icon { display:grid; place-items:center; width:34px; height:34px; border-radius:50%; flex-shrink:0;
+  background:linear-gradient(150deg,#71d3fc,#675bf6); color:white; }
+.shade-1 { background:linear-gradient(150deg,#58d1d3,#2474a6); }
+.shade-2 { background:linear-gradient(150deg,#ffb469,#dc5874); }
+.controls,.voice-settings > div:last-child { padding-top:14px; border-top:1px solid var(--line); }
+.quick-voice { display:none; }
+.playback { grid-column:1/-1; padding:14px 20px; background:var(--surface); border-radius:14px; border:1px solid var(--line); }
+.playback > div { padding:0; border:0; }
+@container (max-width:42rem) {
+  .reader { grid-template-columns:minmax(0,1fr); }
+  .quick-voice { display:block; margin-bottom:12px; }
+}
+</style>

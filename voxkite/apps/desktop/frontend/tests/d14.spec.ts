@@ -194,7 +194,7 @@ describe('D14 自动词汇学习与受控上下文感知', () => {
     expect(wrapper.find('[data-testid="candidate-row-lc_1"]').text()).toContain('沃克斯凯特')
     expect(wrapper.find('[data-testid="learned-row-lt_1"]').text()).toContain('Kubernetes')
 
-    expect(wrapper.get('h3').text()).toBe('自动词汇学习')
+    expect(wrapper.get('h3').text()).toBe('从你的修改中学习')
     // 1. 开启自动词汇学习
     await wrapper.find('[data-testid="toggle-auto-learn"]').trigger('click')
     await flushPromises()

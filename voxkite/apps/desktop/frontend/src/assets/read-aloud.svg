@@ -1,0 +1,23 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="52" height="52" viewBox="0 0 54 54" fill="none">
+  <defs>
+    <linearGradient id="read-aloud-a" x1=".2" y1="0" x2=".95" y2="1">
+      <stop stop-color="#AA9FFF"/>
+      <stop offset=".77" stop-color="#7744E8"/>
+      <stop offset="1" stop-color="#6934D7"/>
+    </linearGradient>
+    <linearGradient id="read-aloud-b" x1=".1" y1="0" x2=".83" y2="1">
+      <stop stop-color="#AA9FFF"/>
+      <stop offset="1" stop-color="#F278CE"/>
+    </linearGradient>
+    <linearGradient id="read-aloud-c" x1=".5" y1="0" x2=".5" y2="1">
+      <stop stop-color="#FFF" stop-opacity=".97"/>
+      <stop offset="1" stop-color="#FFF" stop-opacity=".73"/>
+    </linearGradient>
+  </defs>
+  <g stroke="url(#read-aloud-b)" stroke-width="4" stroke-linecap="round">
+    <path d="M41 12C51 20 51 34 41 42"/>
+    <path d="M35.5 19C41 24 41 30 35.5 35"/>
+  </g>
+  <path d="M4 23Q4 19 9 19H14L25 9Q30 5 30 11V43Q30 49 25 45L14 35H9Q4 35 4 31Z" fill="url(#read-aloud-a)"/>
+  <path d="M14 19V35H9Q4 35 4 31V23Q4 19 9 19Z" fill="url(#read-aloud-c)" opacity=".24"/>
+</svg>

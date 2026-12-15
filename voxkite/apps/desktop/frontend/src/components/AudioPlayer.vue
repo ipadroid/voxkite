@@ -123,7 +123,10 @@ function formatSeconds(totalSec: number): string {
         <h3 class="text-sm font-semibold text-[var(--ink)]">{{ msg.playerTitle }}</h3>
       </div>
 
-      <div class="flex flex-wrap items-center gap-2 text-xs font-medium">
+      <span v-if="synthState === 'idle' && playState === 'idle'" class="text-xs text-[var(--muted)]">
+        {{ locale === 'en' ? 'Generate speech to preview it here.' : '生成语音后可在这里试听。' }}
+      </span>
+      <div :class="{ 'sr-only': synthState === 'idle' && playState === 'idle' }" class="flex flex-wrap items-center gap-2 text-xs font-medium">
         <span
           class="inline-flex items-center gap-1 rounded-full px-2.5 py-0.5"
           :class="synthPillClass"
@@ -171,7 +174,7 @@ function formatSeconds(totalSec: number): string {
       <span class="min-w-0 break-words">{{ msg.staleBanner }}</span>
     </div>
 
-    <div class="rounded-[var(--radius-card)] border border-[var(--line)] bg-[var(--bg)] px-4 py-3">
+    <div v-if="synthState !== 'idle' || playState !== 'idle'" class="rounded-[var(--radius-card)] border border-[var(--line)] bg-[var(--bg)] px-4 py-3">
       <div class="flex flex-wrap items-center gap-3">
         <button
           v-if="synthState === 'synthesizing'"

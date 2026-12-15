@@ -27,6 +27,10 @@ const prefs = usePreferenceStore()
 const batchStore = useBatchStore()
 const runtimeStore = useRuntimeStore()
 
+const showSettings = ref(false)
+const variants = ['raw', 'selected', 'edited'] as const
+const variant = ref<FileTextVariant>('raw')
+watch(() => batchStore.selectedItemId, () => { variant.value = 'raw' })
 const clearDialogOpen = ref(false)
 const pendingClearItemIds = ref<string[]>([])
 const pendingRemoveId = ref('')
@@ -357,12 +361,24 @@ function cancelClearDialog() {
       <span class="break-words">{{ batchStore.notice }}</span>
     </div>
 
-    <!-- 文件转写独立设置（可见、可改；入队冻结，不继承实时页） -->
-    <section class="v-card space-y-3 p-5" :aria-label="msg.fileSettings">
-      <div class="flex flex-wrap items-baseline justify-between gap-2">
-        <h3 class="text-base font-semibold text-[var(--ink)]">{{ msg.fileSettings }}</h3>
-        <p class="min-w-0 text-xs text-[var(--muted)]">{{ msg.fileSettingsHint }}</p>
-      </div>
+    <div class="batch-control">
+            <button
+              type="button"
+              data-testid="btn-batch-add"
+              class="v-btn v-btn-primary whitespace-normal !py-1.5 !px-3 !text-xs"
+              @click="batchStore.pickAndEnqueue()"
+            >
+              <Plus class="h-3.5 w-3.5 shrink-0" />
+              {{ msg.addFiles }}
+            </button>
+      <span class="text-xs text-[var(--muted)]">{{ msg.queueHint }}</span>
+      <button class="ml-auto text-sm text-[var(--muted)]" type="button" data-testid="file-settings-toggle"
+        :aria-expanded="showSettings" aria-controls="file-settings" @click="showSettings = !showSettings">
+        {{ msg.fileSettings }} {{ showSettings ? '⌃' : '⌄' }}
+      </button>
+    </div>
+    <section v-show="showSettings" id="file-settings" class="v-card space-y-3 p-4" :aria-label="msg.fileSettings">
+      <p class="text-xs text-[var(--muted)]">{{ msg.fileSettingsHint }}</p>
       <div class="grid grid-cols-1 gap-3 sm:grid-cols-3">
         <div class="min-w-0">
           <label for="file-model-select" class="mb-1.5 block text-xs font-medium text-[var(--muted)]">{{ msg.model }}</label>
@@ -414,7 +430,7 @@ function cancelClearDialog() {
       <p class="text-xs leading-relaxed text-[var(--muted)]">{{ msg.supportedFormats }} {{ msg.dropHint }}</p>
     </section>
 
-    <div class="grid grid-cols-1 gap-4 xl:grid-cols-[minmax(0,1.4fr)_minmax(300px,1fr)]">
+    <div class="batch-layout">
       <!-- 左侧：统一队列（选文件与拖放共用） -->
       <div
         class="v-card min-w-0 space-y-4 overflow-hidden p-5"
@@ -423,19 +439,9 @@ function cancelClearDialog() {
       >
         <div class="flex flex-wrap items-center justify-between gap-2">
           <div class="min-w-0">
-            <h3 class="text-base font-semibold text-[var(--ink)]">{{ msg.queueTitle }}</h3>
-            <p class="mt-0.5 text-xs leading-relaxed text-[var(--muted)]">{{ msg.queueHint }}</p>
+            <h3 class="text-base font-semibold text-[var(--ink)]">{{ msg.queueTitle }} · {{ batchStore.queue.totalCount }}</h3>
           </div>
           <div class="flex flex-wrap items-center gap-2">
-            <button
-              type="button"
-              data-testid="btn-batch-add"
-              class="v-btn v-btn-primary whitespace-normal !py-1.5 !px-3 !text-xs"
-              @click="batchStore.pickAndEnqueue()"
-            >
-              <Plus class="h-3.5 w-3.5 shrink-0" />
-              {{ msg.addFiles }}
-            </button>
             <button
               v-if="batchStore.queue.running"
               type="button"
@@ -458,7 +464,7 @@ function cancelClearDialog() {
           </div>
         </div>
 
-        <div class="flex flex-wrap items-center gap-x-3 gap-y-1 rounded-[var(--radius-control)] bg-[var(--bg)] px-3 py-2 text-xs text-[var(--muted)]">
+        <div class="sr-only">
           <span>{{ msg.total }} {{ batchStore.queue.totalCount }}</span>
           <span>{{ msg.pending }} {{ batchStore.queue.pendingCount }}</span>
           <span>{{ msg.running }} {{ batchStore.queue.activeCount }}</span>
@@ -561,11 +567,18 @@ function cancelClearDialog() {
           </div>
         </div>
       </div>
+        <p v-if="batchStore.queue.items.length" class="drop-hint">{{ msg.dropHint }}</p>
 
       <!-- 右侧：原文 / 整理稿 / 编辑副本 + 字幕导出 -->
       <div class="v-card flex min-w-0 flex-col gap-4 overflow-hidden p-5">
         <div class="flex flex-wrap items-center justify-between gap-2">
-          <h3 class="min-w-0 text-base font-semibold text-[var(--ink)]">{{ msg.detailTitle }}</h3>
+          <div class="segmented" v-if="selectedItem?.status === 'completed' && selectedItem.result">
+            <button v-for="view in variants" :key="view" type="button"
+              :data-testid="'show-' + view" :aria-pressed="variant === view" @click="variant = view">
+              {{ view === 'raw' ? msg.rawTitleNoTs : view === 'selected' ? msg.selectedTitle : msg.editedTitle }}
+            </button>
+          </div>
+          <h3 v-else class="text-base font-semibold">{{ msg.detailTitle }}</h3>
           <span
             v-if="selectedItem?.status === 'completed'"
             class="whitespace-normal rounded-full px-2.5 py-0.5 text-xs font-medium"
@@ -598,8 +611,8 @@ function cancelClearDialog() {
             {{ displayWarnings.map(formatWarning).join('；') }}
           </div>
 
-          <section :aria-label="selectedItem.hasRealTimestamps ? msg.rawTitle : msg.rawTitleNoTs">
-            <h4 class="mb-1.5 text-xs font-semibold text-[var(--ink)]">
+          <section v-show="variant === 'raw'" :aria-label="selectedItem.hasRealTimestamps ? msg.rawTitle : msg.rawTitleNoTs">
+            <h4 class="sr-only">
               {{ selectedItem.hasRealTimestamps ? msg.rawTitle : msg.rawTitleNoTs }}
             </h4>
             <div class="max-h-[180px] space-y-2 overflow-y-auto rounded-[var(--radius-control)] bg-[var(--bg)] p-3 text-sm text-[var(--ink)]">
@@ -615,22 +628,22 @@ function cancelClearDialog() {
             </div>
           </section>
 
-          <section :aria-label="selectedTitle">
-            <h4 class="mb-1.5 text-xs font-semibold text-[var(--ink)]">{{ selectedTitle }}</h4>
+          <section v-show="variant === 'selected'" :aria-label="selectedTitle">
+            <h4 class="sr-only">{{ selectedTitle }}</h4>
             <div class="max-h-[140px] overflow-y-auto rounded-[var(--radius-control)] bg-[var(--bg)] p-3 text-sm text-[var(--ink)]">
               <p class="whitespace-pre-wrap leading-relaxed">{{ batchStore.selectedTextOf(selectedItem) }}</p>
             </div>
           </section>
 
-          <section :aria-label="msg.editedTitle">
+          <section v-show="variant === 'edited'" :aria-label="msg.editedTitle">
             <label :for="`edit-draft-${selectedItem.id}`" class="mb-1.5 block text-xs font-semibold text-[var(--ink)]">
-              {{ msg.editedTitle }}
+              {{ locale === 'en' ? 'Edits stay in this session and do not change the original or subtitles.' : '改动只保存在当前会话，不影响原文或字幕。' }}
             </label>
             <textarea
               :id="`edit-draft-${selectedItem.id}`"
               :data-testid="`edit-draft-${selectedItem.id}`"
               :value="batchStore.getEditDraft(selectedItem)"
-              rows="4"
+              rows="9"
               class="w-full resize-y rounded-[var(--radius-control)] border border-[var(--line)] bg-[var(--paper)] px-3 py-2 text-sm text-[var(--ink)]"
               @input="onEditDraftInput(selectedItem.id, $event)"
             />
@@ -659,24 +672,24 @@ function cancelClearDialog() {
             {{ msg.noTimestampsHint }}
           </div>
 
-          <div class="grid grid-cols-2 gap-2 sm:grid-cols-3">
-            <button type="button" data-testid="btn-copy-raw" class="v-btn v-btn-secondary whitespace-normal !text-xs" @click="copyVariant(selectedItem, 'raw')">
+          <div class="batch-actions">
+            <button v-show="variant === 'raw'" type="button" data-testid="btn-copy-raw" class="v-btn v-btn-secondary whitespace-normal !text-xs" @click="copyVariant(selectedItem, 'raw')">
               <Copy class="h-3.5 w-3.5 shrink-0" />
               {{ isCopied(selectedItem.id, 'raw') ? msg.copiedRaw : msg.copyRaw }}
             </button>
-            <button type="button" data-testid="btn-copy-selected" class="v-btn v-btn-secondary whitespace-normal !text-xs" @click="copyVariant(selectedItem, 'selected')">
+            <button v-show="variant === 'selected'" type="button" data-testid="btn-copy-selected" class="v-btn v-btn-secondary whitespace-normal !text-xs" @click="copyVariant(selectedItem, 'selected')">
               <Copy class="h-3.5 w-3.5 shrink-0" />
               {{ isCopied(selectedItem.id, 'selected') ? msg.copiedSelected : msg.copySelected }}
             </button>
-            <button type="button" data-testid="btn-copy-edited" class="v-btn v-btn-secondary whitespace-normal !text-xs" @click="copyVariant(selectedItem, 'edited')">
+            <button v-show="variant === 'edited'" type="button" data-testid="btn-copy-edited" class="v-btn v-btn-secondary whitespace-normal !text-xs" @click="copyVariant(selectedItem, 'edited')">
               <Copy class="h-3.5 w-3.5 shrink-0" />
               {{ isCopied(selectedItem.id, 'edited') ? msg.copiedEdited : msg.copyEdited }}
             </button>
-            <button type="button" data-testid="btn-export-raw" class="v-btn v-btn-secondary whitespace-normal !text-xs" :disabled="batchStore.exporting" @click="handleExportText(selectedItem, 'raw')">
+            <button v-show="variant === 'raw'" type="button" data-testid="btn-export-raw" class="v-btn v-btn-secondary whitespace-normal !text-xs" :disabled="batchStore.exporting" @click="handleExportText(selectedItem, 'raw')">
               <Download class="h-3.5 w-3.5 shrink-0" />
               {{ msg.exportRaw }}
             </button>
-            <button
+            <button v-show="variant === 'selected'"
               type="button"
               data-testid="btn-export-txt"
               class="v-btn v-btn-secondary whitespace-normal !text-xs"
@@ -686,7 +699,7 @@ function cancelClearDialog() {
               <Download class="h-3.5 w-3.5 shrink-0" />
               {{ msg.exportSelected }}
             </button>
-            <button type="button" data-testid="btn-export-edited" class="v-btn v-btn-secondary whitespace-normal !text-xs" :disabled="batchStore.exporting" @click="handleExportText(selectedItem, 'edited')">
+            <button v-show="variant === 'edited'" type="button" data-testid="btn-export-edited" class="v-btn v-btn-secondary whitespace-normal !text-xs" :disabled="batchStore.exporting" @click="handleExportText(selectedItem, 'edited')">
               <Download class="h-3.5 w-3.5 shrink-0" />
               {{ msg.exportEdited }}
             </button>
@@ -739,7 +752,7 @@ function cancelClearDialog() {
             class="v-btn v-btn-secondary whitespace-normal"
             @click="cancelClearDialog"
           >
-            {{ msg.cancel }}
+            {{ locale === 'en' ? 'Keep files' : '先不清除' }}
           </button>
           <button
             type="button"
@@ -754,3 +767,19 @@ function cancelClearDialog() {
     </div>
   </div>
 </template>
+
+<style scoped>
+.batch-control,.batch-actions { display:flex; align-items:center; flex-wrap:wrap; gap:12px; }
+.batch-layout { display:grid; gap:18px; grid-template-columns:minmax(15rem,34%) minmax(0,1fr); }
+.batch-layout > div { padding:18px; min-height:clamp(18rem,calc(100vh - 258px),42rem); }
+.batch-layout > div:first-child { display:flex; flex-direction:column; }
+.batch-layout [data-testid=batch-empty-state] { flex:1; }
+.drop-hint { font-size:var(--text-aux); color:var(--muted); text-align:center; padding:18px; background:var(--surface);
+  margin-top:auto; border:1px dashed var(--line-strong); border-radius:11px; }
+.batch-layout section > div { max-height:clamp(12rem,36vh,28rem); padding:5px 0; font-size:.94rem; }
+.batch-layout section p { line-height:1.9; }
+.batch-actions { margin-top:auto; border-top:1px solid var(--line); padding-top:15px; gap:8px; }
+.batch-actions > button { padding:5px 10px; }
+.batch-layout > div:last-child > div:first-child { padding-bottom:14px; border-bottom:1px solid var(--line); }
+@container (max-width:37rem) { .batch-layout { grid-template-columns:minmax(0,1fr); } .batch-layout > div { min-height:auto; } }
+</style>

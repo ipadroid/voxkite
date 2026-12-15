@@ -37,7 +37,7 @@ const msg = computed(() =>
 )
 
 const isDeliveryBlocked = computed(
-  () => props.snapshot.state === 'completed' && props.snapshot.deliveryResult?.status === 'blocked'
+  () => props.snapshot.state === 'completed' && props.snapshot.deliveryResult?.status !== 'delivered'
 )
 
 const isEmptySpeech = computed(
@@ -46,11 +46,17 @@ const isEmptySpeech = computed(
 
 const stateLabel = computed(() => {
   const st: DictationState = props.snapshot.state || 'idle'
+  const en = locale.value.startsWith('en')
   if (st === 'completed' && isDeliveryBlocked.value) {
-    if (isEmptySpeech.value) {
-      return locale.value.startsWith('en') ? 'No Speech Detected' : '未识别到有效语音'
+    const status = props.snapshot.deliveryResult?.status
+    if (!status || status === 'unknown') return en ? 'Check whether the text was inserted.' : '请确认文字是否已输入。'
+    if (isEmptySpeech.value && !props.snapshot.error && status === 'blocked') {
+      return en ? 'No speech detected' : '没听到清楚的语音'
     }
-    return locale.value.startsWith('en') ? 'Retained for Copy' : '已拦截，可复制结果'
+    if (!copyableText.value) return en ? 'Text not inserted' : '没有输入到目标应用'
+  }
+  if (copyableText.value && (st === 'failed' || isDeliveryBlocked.value)) {
+    return en ? 'Text not inserted. You can still copy it.' : '没有输入到目标应用。文字已保留。'
   }
   return msg.value.states[st] || st
 })
@@ -73,21 +79,18 @@ const waveBars = computed(() => {
   const raw = Math.min(1, Math.max(0, props.snapshot.level || 0))
   const boosted = Math.min(1, Math.max(0.22, Math.sqrt(raw) * 1.15))
   const weights = [0.35, 0.58, 0.82, 0.96, 1.0, 0.92, 0.78, 0.55, 0.34]
-  return weights.map((w, idx) => ({
-    heightPx: Math.max(5, Math.round(boosted * w * 24)),
-    delayMs: idx * 75
-  }))
+  return weights.map(w => Math.max(5, Math.round(boosted * w * 24)))
 })
 
 const statusToneClass = computed(() => {
   if (isDeliveryBlocked.value) {
-    return 'border-[#A45B10]/30 bg-[#FEF6E7] text-[#A45B10]'
+    return 'border-[#A45B10]/30 bg-[var(--warn-light)] text-[var(--warn)]'
   }
   switch (props.snapshot.state) {
     case 'completed':
       return 'border-[#137C54]/30 bg-[#E6F4EE] text-[#137C54]'
     case 'failed':
-      return 'border-[#B54242]/30 bg-[#FDECEC] text-[#B54242]'
+      return 'border-[#B54242]/30 bg-[var(--danger-light)] text-[var(--danger)]'
     case 'cancelled':
       return 'border-[var(--line)] bg-[var(--bg)] text-[var(--muted)]'
     default:
@@ -176,7 +179,7 @@ async function handleCopy() {
               v-for="(bar, idx) in waveBars"
               :key="idx"
               class="hud-wave-bar w-[3px] rounded-full bg-[#2458D6] transition-all duration-75"
-              :style="{ height: bar.heightPx + 'px', animationDelay: bar.delayMs + 'ms' }"
+              :style="{ height: bar + 'px' }"
             />
           </div>
         </div>
@@ -216,9 +219,9 @@ async function handleCopy() {
     <!-- 投递失败或安全拦截：保留文本并提供显式复制按钮 -->
     <div
       v-if="copyableText || snapshot.error"
-      class="mt-3 rounded-lg border border-[#B54242]/30 bg-[#FDECEC]/60 p-3"
+      class="mt-3 rounded-lg border border-[#B54242]/30 bg-[var(--danger-light)]/60 p-3"
     >
-      <p v-if="snapshot.error?.message || snapshot.deliveryResult?.reason" class="text-xs font-medium text-[#B54242]">
+      <p v-if="snapshot.error?.message || snapshot.deliveryResult?.reason" class="text-xs font-medium text-[var(--danger)]">
         {{ snapshot.error?.message || snapshot.deliveryResult?.reason }}
       </p>
       <div
@@ -226,7 +229,7 @@ async function handleCopy() {
         class="mt-2 flex flex-wrap items-center justify-between gap-2 rounded border border-[#B54242]/25 bg-[var(--paper)] px-2.5 py-2"
       >
         <span class="text-xs text-[var(--muted)]">
-          {{ locale.startsWith('en') ? 'Please grant permission in Settings → Permissions (restart Voxkite after granting Input Monitoring).' : '请前往「设置 → 系统权限」完成授权（开启输入监听/辅助功能后需重启应用生效）。' }}
+          {{ locale.startsWith('en') ? 'Check permissions in Settings → Privacy & Permissions.' : '请在「设置 → 隐私与权限」中检查所需权限。' }}
         </span>
         <button
           type="button"
@@ -258,22 +261,3 @@ async function handleCopy() {
     </div>
   </div>
 </template>
-
-<style scoped>
-@keyframes hudWavePulse {
-  0%,
-  100% {
-    transform: scaleY(0.65);
-    opacity: 0.72;
-  }
-  50% {
-    transform: scaleY(1.18);
-    opacity: 1;
-  }
-}
-
-.hud-wave-bar {
-  transform-origin: center;
-  animation: hudWavePulse 0.9s ease-in-out infinite;
-}
-</style>

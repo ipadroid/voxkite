@@ -229,14 +229,23 @@ func TestD06VerifyTargetRejectsUntrustedExpected(t *testing.T) {
 	}
 }
 
+func TestD06HudPreviewIsNotRecording(t *testing.T) {
+	v := presentHUD(HudViewState{SessionID: "hud-preview", State: "recording", DurationMs: 5000, PreviewText: "sample"})
+	if v.kind != "preview" || v.title != "样式预览 · 未使用麦克风" || v.clock != "" || v.preview != "" || v.copyText != "" {
+		t.Fatalf("misleading microphone preview: %+v", v)
+	}
+}
+
 func TestD06HudPresentation(t *testing.T) {
 	full := strings.Repeat("你好。", 150)
 	for _, tc := range []struct {
 		state, result, title string
 		copyable             bool
 	}{
-		{"recording", "", "正在听", false}, {"finalizing", "", "正在识别", false}, {"rewriting", "", "正在润色", false},
-		{"completed", "blocked", "未能自动输入", true}, {"failed", "unknown", "请确认是否已输入", true},
+		{"preparing", "", "准备麦克风…", false}, {"recording", "", "正在听…", false},
+		{"finalizing", "", "正在转成文字…", false}, {"rewriting", "", "正在润色…", false},
+		{"delivering", "", "正在输入…", false}, {"cancelled", "", "已取消", false},
+		{"completed", "blocked", "没有输入到目标应用。文字已保留。", true}, {"failed", "unknown", "请确认是否已输入", true},
 		{"completed", "delivered", "已输入", false}, {"failed", "", "语音输入失败", false},
 	} {
 		v := presentHUD(HudViewState{State: tc.state, PreviewText: full, DeliveryStatus: DeliveryStatus(tc.result), DurationMs: 62400, TextMode: "fast"})

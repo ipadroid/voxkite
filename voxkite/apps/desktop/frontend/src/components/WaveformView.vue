@@ -23,19 +23,21 @@ const displayBars = computed(() => {
 </script>
 
 <template>
-  <div class="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
-    <span class="font-mono v-text-body font-semibold tabular-nums" :class="active ? 'text-[var(--danger)]' : 'text-[var(--muted)]'">
-      {{ formattedDuration }}
+  <div class="levels">
+    <span class="tabular-nums duration" :class="{ active }">{{ formattedDuration }}</span>
+    <span role="status" :class="active ? 'sr-only' : 'v-text-aux text-[var(--muted)]'">{{ statusText }}</span>
+    <span class="meter" aria-hidden="true">
+      <span v-for="(val, idx) in displayBars" :key="idx"
+        :style="{ height: active ? Math.max(2, Math.min(38, Math.round(val * 38))) + 'px' : '2px' }"/>
     </span>
-    <span class="flex h-6 w-24 items-center gap-[2px]" aria-hidden="true">
-      <span
-        v-for="(val, idx) in displayBars"
-        :key="idx"
-        class="min-w-0 flex-1 rounded-full motion-safe:transition-all motion-safe:duration-75"
-        :class="active ? 'bg-[var(--accent)]' : 'bg-[var(--wave-idle)]'"
-        :style="{ height: `${Math.max(2, Math.min(22, Math.round(val * 22)))}px` }"
-      />
-    </span>
-    <span class="v-text-aux text-[var(--muted)]">{{ statusText }}</span>
   </div>
 </template>
+<style scoped>
+.levels { display:flex; flex-wrap:wrap; flex:1 1 13rem; gap:16px; align-items:center; }
+.duration { font-size:1.26rem; font-weight:520; letter-spacing:-.03em; }
+.active:before { content:''; display:inline-block; width:8px; height:8px; border-radius:50%; margin:0 11px 3px 3px;
+  background:#e64358; box-shadow:0 0 0 4px #f4435819; }
+.meter { display:flex; flex:1; gap:3px; align-items:center; min-height:38px; }
+.meter span { border-radius:4px; background:var(--line-strong); flex:1; min-width:0; }
+.active ~ .meter span { background:var(--accent); }
+</style>
