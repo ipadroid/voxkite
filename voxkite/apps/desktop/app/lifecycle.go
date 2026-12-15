@@ -42,6 +42,7 @@ type DesktopApp struct {
 	rewrite     *services.RewriteService
 	dictation   *services.DictationService
 	model       *services.ModelService
+	updates     *services.AppUpdateService
 	preferences *services.PreferenceService
 	developer   *services.DeveloperService
 	onboarding  *services.OnboardingService
@@ -358,6 +359,16 @@ func NewDesktopApp(assetsFS embed.FS, rt *services.RuntimeService) (*DesktopApp,
 	d.profiles = profileSvc
 	d.learning = learningSvc
 
+	d.updates = services.NewAppUpdateService(rt, dictationSvc, func(page string) error {
+		if d.wailsApp == nil || d.wailsApp.Browser == nil {
+			return fmt.Errorf("browser unavailable")
+		}
+		return d.wailsApp.Browser.OpenURL(page)
+	}, func(status services.AppUpdateStatus) {
+		if d.wailsApp != nil && !d.quitting.Load() {
+			d.wailsApp.Event.Emit("app.update", status)
+		}
+	})
 	d.wailsApp = application.New(application.Options{
 		Name:        "Voxkite Desktop",
 		Description: "本地 AI 语音工作台与共享推理服务",
@@ -369,6 +380,7 @@ func NewDesktopApp(assetsFS embed.FS, rt *services.RuntimeService) (*DesktopApp,
 			application.NewService(rewriteSvc),
 			application.NewService(dictationSvc),
 			application.NewService(modelSvc),
+			application.NewService(d.updates),
 			application.NewService(prefSvc),
 			application.NewService(devSvc),
 			application.NewService(onboardingSvc),
@@ -621,6 +633,9 @@ func (d *DesktopApp) QuitUI() {
 
 // Run 启动后台服务发现/受管连接、健康监测与全局热键监听，并运行 Wails 事件循环。
 func (d *DesktopApp) Run(ctx context.Context) error {
+	updateCtx, stopUpdates := context.WithCancel(ctx)
+	defer stopUpdates()
+	go services.RunAppUpdateChecks(updateCtx, d.updates)
 	go func() {
 		_, _ = d.runtime.ConnectOrStart(false)
 		d.runtime.StartMonitor(ctx)

@@ -15,11 +15,13 @@ import {
 } from 'lucide-vue-next'
 import logoUrl from '@/assets/voxkite_logo.svg'
 import { useRuntimeStore } from '@/stores/runtime'
+import { useAppUpdate } from '@/services/appUpdate'
 
 const { t, locale } = useI18n()
 const route = useRoute()
 const router = useRouter()
 const runtimeStore = useRuntimeStore()
+const { status: update } = useAppUpdate()
 
 const workbenchItems = [
   { path: '/', key: 'home', icon: Home },
@@ -73,6 +75,9 @@ function navigate(path: string) {
           <button type="button" :aria-current="route.path === item.path ? 'page' : undefined" @click="navigate(item.path)">
             <component :is="item.icon" :size="19" :stroke-width="1.8" aria-hidden="true" />
             {{ t('nav.' + item.key) }}
+            <span v-if="item.key === 'settings' && update?.notify" data-testid="update-dot"
+              class="ml-auto h-2 w-2 rounded-full bg-[var(--accent)]" role="img"
+              :aria-label="locale === 'en' ? 'Update available' : '有新版本'" />
           </button>
         </li>
       </ul>

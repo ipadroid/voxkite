@@ -18,7 +18,7 @@ import {
 import AppearancePicker from '@/components/AppearancePicker.vue'
 import PageHeader from '@/components/PageHeader.vue'
 import StatusIndicator from '@/components/StatusIndicator.vue'
-import logoUrl from '@/assets/voxkite_logo.svg'
+import AppUpdate from '@/components/AppUpdate.vue'
 import { useRuntimeStore } from '@/stores/runtime'
 import { useModelsStore } from '@/stores/models'
 import { isOfflineAsrModel, isSelectableInstalledModel, isStreamingAsrModel } from '@/stores/speech'
@@ -602,24 +602,7 @@ const permissionRows = computed(() => [
       </section>
 
       <!-- 关于 Voxkite（通用页签末尾） -->
-      <section class="v-card settings-group p-5" data-testid="about-card">
-        <div class="flex flex-wrap items-center justify-between gap-4">
-          <div class="flex min-w-0 items-center gap-3">
-            <img :src="logoUrl" alt="" class="h-10 w-10 shrink-0" />
-            <div class="min-w-0">
-              <h2 class="v-text-title font-semibold text-[var(--ink)]">{{ msg.about.title }}</h2>
-              <p class="v-text-aux text-[var(--muted)]">{{ msg.about.subtitle }}</p>
-            </div>
-          </div>
-          <div class="v-text-aux text-[var(--muted)]">
-            <div>{{ msg.about.versionLabel }}: {{ runtimeStore.snapshot.version || '—' }}</div>
-          </div>
-        </div>
-        <div class="mt-3 space-y-1 border-t border-[var(--line)] pt-3 v-text-aux text-[var(--muted)]">
-          <p>{{ msg.about.licenseNote }}</p>
-          <p>{{ msg.about.updateNote }}</p>
-        </div>
-      </section>
+      <AppUpdate class="settings-group" />
       </div>
 
       <div
@@ -1313,9 +1296,8 @@ const permissionRows = computed(() => [
 .settings-panel .settings-group + .settings-group { margin-top:26px; }
 .settings-row { min-height:3.75rem; padding-block:.78rem; }
 .settings-group-head:not(.sr-only) { margin-bottom:12px; }
-.settings-group-head h2,[data-testid=about-card] h2 { font-size:var(--text-body); }
+.settings-group-head h2 { font-size:var(--text-body); }
 .settings-control { flex:0 1 auto; min-width:min(9rem,100%); max-width:min(19rem,100%); }
 .settings-field { font-size:.824rem; height:2.24rem; min-width:min(9rem,100%); }
 [data-testid=about-card] { background:var(--surface); border-radius:14px; padding:16px 19px; }
-[data-testid=about-card] > div:last-child { display:flex; gap:8px 18px; flex-wrap:wrap; }
-</style>
+ </style>
