@@ -17,6 +17,7 @@ REPO_ROOT="$(cd "$VOXKITE_DIR/.." && pwd)"
 
 OUTPUT_APP="/tmp/voxkite-desktop-dist/Voxkite.app"
 SKIP_FRONTEND=0
+SLIM=0
 
 while [ $# -gt 0 ]; do
 	case "$1" in
@@ -24,12 +25,16 @@ while [ $# -gt 0 ]; do
 		OUTPUT_APP="$2"
 		shift 2
 		;;
+	--slim)
+		SLIM=1
+		shift
+		;;
 	--skip-frontend)
 		SKIP_FRONTEND=1
 		shift
 		;;
 	-h|--help)
-		echo "Usage: $0 [--output /path/to/Voxkite.app] [--skip-frontend]"
+		echo "Usage: $0 [--output /path/to/Voxkite.app] [--skip-frontend] [--slim]"
 		exit 0
 		;;
 	*)
@@ -122,6 +127,17 @@ for dylib in libsherpa-onnx-c-api.dylib libsherpa-onnx-cxx-api.dylib libonnxrunt
 	fi
 	cp -f "$SHERPA_LIB_DIR/$dylib" "$FRAMEWORKS_DIR/$dylib"
 	chmod 755 "$FRAMEWORKS_DIR/$dylib"
+	if [ "$SLIM" -eq 1 ]; then
+		# Only strip local symbols from the copies; keep dynamic exports,
+		# the pinned runtime itself and the unmodified Go module cache.
+		exports_before="$(nm -gjU "$FRAMEWORKS_DIR/$dylib" | LC_ALL=C sort)"
+		strip -x "$FRAMEWORKS_DIR/$dylib"
+		exports_after="$(nm -gjU "$FRAMEWORKS_DIR/$dylib" | LC_ALL=C sort)"
+		if [[ -z "$exports_before" || "$exports_before" != "$exports_after" ]]; then
+			echo "ERROR: dynamic symbol set changed after stripping: $dylib" >&2
+			exit 1
+		fi
+	fi
 done
 
 # 6) 清除 voxkite / voxkite-worker 绝对 LC_RPATH 并添加 @executable_path/../Frameworks

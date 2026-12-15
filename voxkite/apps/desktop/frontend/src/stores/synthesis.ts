@@ -112,7 +112,7 @@ export const useSynthesisStore = defineStore('synthesis', () => {
   const speed = ref(1.0)
 
   const outputDevices = ref<AudioDevice[]>([])
-  const selectedDeviceId = ref('')
+  const selectedDeviceId = computed(() => prefs.activeOutputId ?? prefs.preferences.audio.outputDeviceId ?? '')
 
   const currentTaskId = ref<string | null>(null)
   const previewTaskId = ref<string | null>(null)
@@ -423,8 +423,7 @@ export const useSynthesisStore = defineStore('synthesis', () => {
 
   async function selectOutputDevice(id: string) {
     try {
-      await getSynthesisBridge().selectOutputDevice(id)
-      selectedDeviceId.value = id
+      await prefs.selectOutputDevice(id)
     } catch (err) {
       error.value = normalizeSynthesisError(err)
     }
@@ -565,7 +564,7 @@ export const useSynthesisStore = defineStore('synthesis', () => {
     try {
       if (id) {
         if (cancel) await getSynthesisBridge().cancelSynthesis(id)
-        else await getSynthesisBridge().stopPlayback()
+        else await getSynthesisBridge().stopPlayback(id)
       }
       if (seq !== bodyLaunchSeq || (id && retiredBodyId === id)) return
       retiredBodyId = id ?? ''
@@ -583,7 +582,7 @@ export const useSynthesisStore = defineStore('synthesis', () => {
     const id = previewTaskId.value
     previewLaunching = false
     try {
-      if (id) await getSynthesisBridge().stopPlayback()
+      if (id) await getSynthesisBridge().stopPlayback(id)
       if (seq !== previewLaunchSeq || previewTaskId.value !== id) return
       previewSynthState.value = 'canceled'
       previewPlayState.value = 'stopped'

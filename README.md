@@ -200,6 +200,26 @@ GOPROXY=off go -C voxkite test -race ./examples/web
 `voxkite/examples/mic/README.md`（macOS 麦克风验收）、
 `voxkite/examples/web/README.md`（浏览器测试页与 mock 冒烟）。
 
+## macOS 瘦身安装包
+
+在目标架构的 Mac 上构建。瘦身构建只移除捆绑推理库中的局部符号，验证导出符号未变，随后重新签名；不删除组件、不替换推理引擎、不内嵌模型。普通调试包可以省略 `--slim`。
+
+```bash
+bash voxkite/apps/desktop/build/package-macos.sh --slim
+bash voxkite/apps/desktop/build/package-macos-dmg.sh \
+  /tmp/voxkite-desktop-dist/Voxkite.app /tmp/VoxKite-macOS.dmg
+```
+
+默认使用 macOS 原生 LZMA（ULMO）磁盘镜像。脚本验证镜像、挂载后校验签名和可执行文件内容，并输出 SHA-256。可用最后一个参数 `UDZO` 构建传统 zlib 镜像。预览包为本地 ad-hoc 签名，不等于 Developer ID 公证发行包。
+
+网络传输特别受限时，可把同一已签名的应用制成更小的 Intel 归档（构建端需要 `xz`；用户用 macOS 自带的 `tar -xf 文件.tar.xz` 解包，得到相同的 `Voxkite.app`）：
+
+```bash
+set -o pipefail
+cd /tmp/voxkite-desktop-dist
+tar --format pax -cf - Voxkite.app | xz -T1 --x86 --lzma2=preset=9e > VoxKite-macOS-Intel.tar.xz
+```
+
 ## macOS 开发环境清理
 
 维护者每周一 10:00（本机时间）清理一次。若有任务正在使用相关目录，顺延至当天空闲时段。每轮开发验收后同时清理该轮闲置的 worktree、分支和可重建制品。[协作规则](AGENTS.md#定期清理开发环境)

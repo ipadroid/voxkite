@@ -777,7 +777,7 @@ func (a *preferenceHistoryAdapter) AppendHistory(rec dictation.HistoryRecord) er
 		Text:      rec.FinalText,
 		Mode:      rec.Mode,
 		Source:    "dictation",
-		Status:    "delivered",
+		Status:    string(rec.DeliveryStatus),
 		TargetApp: rec.TargetApp,
 	})
 	return err

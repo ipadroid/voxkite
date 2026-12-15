@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -204,7 +203,11 @@ func (s *ModelService) SetProgressCallback(cb func(ModelProgressEvent)) {
 
 func (s *ModelService) handleProgressEvent(ev ModelProgressEvent) {
 	s.mu.Lock()
-	s.activeOps[ev.ModelID] = ev
+	if isTerminalStage(ev.Stage) {
+		delete(s.activeOps, ev.ModelID)
+	} else {
+		s.activeOps[ev.ModelID] = ev
+	}
 	cb := s.userProgress
 	s.mu.Unlock()
 
@@ -250,6 +253,14 @@ func (s *ModelService) GetModelDirectory() ModelDirectoryInfo {
 
 // SetModelDirectory 更新并持久化模型存储目录，必要时优雅重启受管服务使其立即生效。
 func (s *ModelService) SetModelDirectory(dir string) (ModelDirectoryInfo, error) {
+	s.installer.startMu.Lock()
+	defer s.installer.startMu.Unlock()
+	s.installer.mu.RLock()
+	downloading := len(s.installer.opsByModel) != 0
+	s.installer.mu.RUnlock()
+	if downloading {
+		return s.GetModelDirectory(), &ServiceError{Code: "BUSY", Message: "请在下载结束或取消后再更改模型目录"}
+	}
 	cleaned := strings.TrimSpace(dir)
 	if cleaned != "" {
 		cleaned = filepath.Clean(cleaned)
@@ -445,8 +456,7 @@ func (s *ModelService) LoadModel(id string) (ModelActionResult, error) {
 	if err != nil {
 		return ModelActionResult{}, err
 	}
-	installedOnDisk, _, _ := inspectLocalModelCache(s.effectiveCacheDir(), status.ID, status.Version)
-	if isUninstalledState(status.State) && !installedOnDisk {
+	if isUninstalledState(status.State) {
 		return ModelActionResult{}, &ServiceError{
 			Code:      "NOT_INSTALLED",
 			Message:   fmt.Sprintf("模型 %s 尚未下载，请先下载并校验", id),
@@ -662,8 +672,7 @@ func (s *ModelService) AutoLoadConfiguredModels(ctx context.Context) {
 		if isLoadedState(st.State) || isBusyState(st.State) {
 			continue
 		}
-		installedOnDisk, _, _ := inspectLocalModelCache(s.effectiveCacheDir(), st.ID, st.Version)
-		if isUninstalledState(st.State) && !installedOnDisk {
+		if isUninstalledState(st.State) {
 			continue
 		}
 		if _, loadErr := s.LoadModel(id); loadErr != nil {
@@ -861,9 +870,6 @@ func (s *ModelService) checkDeletableUnloadedStatus(status ModelResidencyInfo) e
 	case "VERIFIED", "INSTALLED":
 		return nil
 	case "ABSENT", "NOT_INSTALLED":
-		if installed, _, _ := inspectLocalModelCache(s.effectiveCacheDir(), status.ID, status.Version); installed {
-			return nil
-		}
 		return &ServiceError{
 			Code:      "NOT_FOUND",
 			Message:   fmt.Sprintf("模型 %s 尚未安装到本地缓存", status.ID),
@@ -948,8 +954,16 @@ func (s *ModelService) buildViewItem(
 	meta extendedCatalogEntry,
 	ops map[string]ModelProgressEvent,
 ) ModelViewItem {
-	installedOnDisk, localPath, diskSizeBytes := inspectLocalModelCache(s.effectiveCacheDir(), item.ID, item.Version)
-	downloadable := meta.Archive != nil && strings.TrimSpace(meta.Archive.URL) != ""
+	installedOnDisk := item.diskInstalled
+	var localPath string
+	var diskSizeBytes int64
+	if installedOnDisk {
+		diskSizeBytes = item.InstallBytes
+		if s.runtime == nil || s.runtime.Snapshot().Ownership == OwnershipManaged {
+			localPath = filepath.Join(s.effectiveCacheDir(), item.ID, item.Version)
+		}
+	}
+	downloadable := item.CanDownload
 	autoLoad := false
 	for _, configuredID := range s.GetAutoLoadModels() {
 		if configuredID == item.ID {
@@ -993,21 +1007,10 @@ func (s *ModelService) buildViewItem(
 		}
 	}
 
-	isBusy := isBusyState(item.State)
+	isBusy := isBusyState(item.State) || view.ActiveOperation != nil || view.KitProgress != nil
 	isLoaded := isLoadedState(item.State)
 
-	// Core /v1/models/{id}/status 仅查询内存生命周期表，未加载的模型常返回 ABSENT；
-	// 若本地磁盘目录已有完整权重文件，则应准确识别为 INSTALLED（已下载）。
-	if isUninstalledState(item.State) && installedOnDisk {
-		view.State = "INSTALLED"
-		view.CanLoad = item.Verification != "blocked"
-		view.CanUnload = false
-		view.CanDelete = true
-		view.LeaseProtected = false
-		return view
-	}
-
-	isInstalled := !isUninstalledState(item.State)
+	isInstalled := installedOnDisk || isLoaded || strings.EqualFold(item.State, "INSTALLED") || strings.EqualFold(item.State, "VERIFIED")
 	view.CanLoad = item.Verification != "blocked" && isInstalled && !isLoaded && !isBusy
 	view.CanUnload = isLoaded && item.RefCount == 0
 	view.CanDelete = isInstalled && item.RefCount == 0 && !isBusy
@@ -1026,67 +1029,6 @@ func (s *ModelService) effectiveCacheDir() string {
 		return s.runtime.GetModelCacheDir()
 	}
 	return resolveModelCacheDir()
-}
-
-// inspectLocalModelCache 检测本地模型缓存目录是否存在非空模型权重文件。
-// 优先检查 <cacheDir>/<modelID>/<version>，并兜底兼容 <cacheDir>/<modelID>。
-// 忽略 .lock / .tmp 及隐藏临时文件。
-func inspectLocalModelCache(cacheDir, modelID, version string) (bool, string, int64) {
-	cacheDir = strings.TrimSpace(cacheDir)
-	modelID = strings.TrimSpace(modelID)
-	version = strings.TrimSpace(version)
-	if cacheDir == "" || modelID == "" {
-		return false, "", 0
-	}
-
-	candidates := make([]string, 0, 2)
-	if version != "" {
-		candidates = append(candidates, filepath.Join(cacheDir, modelID, version))
-	}
-	candidates = append(candidates, filepath.Join(cacheDir, modelID))
-
-	for _, dir := range candidates {
-		info, err := os.Stat(dir)
-		if err != nil || !info.IsDir() {
-			continue
-		}
-		var totalSize int64
-		var fileCount int
-		_ = filepath.WalkDir(dir, func(path string, d fs.DirEntry, walkErr error) error {
-			if walkErr != nil || d == nil {
-				return nil
-			}
-			name := d.Name()
-			if d.IsDir() {
-				if path != dir && strings.HasPrefix(name, ".") {
-					return filepath.SkipDir
-				}
-				return nil
-			}
-			if isIgnoredCacheFile(name) {
-				return nil
-			}
-			fi, statErr := d.Info()
-			if statErr != nil || fi.Size() <= 0 {
-				return nil
-			}
-			fileCount++
-			totalSize += fi.Size()
-			return nil
-		})
-		if fileCount > 0 && totalSize > 0 {
-			return true, dir, totalSize
-		}
-	}
-	return false, "", 0
-}
-
-func isIgnoredCacheFile(name string) bool {
-	if strings.HasPrefix(name, ".") {
-		return true
-	}
-	lower := strings.ToLower(name)
-	return strings.HasSuffix(lower, ".lock") || strings.HasSuffix(lower, ".tmp") || strings.HasSuffix(lower, ".part")
 }
 
 func (s *ModelService) findInstallerOpID(modelID string) (string, bool) {

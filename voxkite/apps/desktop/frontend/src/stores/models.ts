@@ -105,6 +105,11 @@ export const useModelsStore = defineStore('models', () => {
       // 默认展示全部支持的模型列表，高级模式仅控制详细技术字段展示
       const list = await getModelsBridge().listCatalog(true)
       models.value = list
+      const kit = list.find(m => m.kitProgress)?.kitProgress
+      if (kit) progressByModel.value['dictation-basic'] = kit
+      for (const item of list) {
+        if (item.activeOperation) progressByModel.value[item.id] = item.activeOperation
+      }
       actionError.value = null
     } catch (err) {
       actionError.value = normalizeError(err)
@@ -208,6 +213,7 @@ export const useModelsStore = defineStore('models', () => {
     actionError.value = null
     try {
       const ref = await getModelsBridge().installModel(id, accepted)
+      if (progressByModel.value[id]?.operationId === ref.operationId) return true
       progressByModel.value = {
         ...progressByModel.value,
         [id]: {
@@ -229,7 +235,7 @@ export const useModelsStore = defineStore('models', () => {
   }
 
   async function cancelInstall(id: string): Promise<void> {
-    const opID = progressByModel.value[id]?.operationId
+    const opID = progressByModel.value[id]?.operationId ?? models.value.find(m => m.id === id)?.activeOperation?.operationId
     if (!opID) return
     setModelBusy(id, true)
     actionError.value = null

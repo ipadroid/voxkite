@@ -219,6 +219,9 @@ func (d *Downloader) pullUnchecked(ctx context.Context, entry Entry) error {
 		return storeContextError(err)
 	}
 	key := entry.ID + "@" + entry.Version
+	if entry.Archive != nil {
+		key += ":" + entry.Archive.SHA256
+	}
 
 	d.mu.Lock()
 	if call, ok := d.inflight[key]; ok {
@@ -457,7 +460,7 @@ func (d *Downloader) fetch(ctx context.Context, archive Archive, dest string) er
 		return speech.WrapError(speech.CodeInternal, err, "cannot create the download file")
 	}
 	digest := sha256.New()
-	written, copyErr := storeCopyContext(ctx, io.MultiWriter(f, digest), io.LimitReader(resp.Body, archive.Size+1))
+	written, copyErr := storeCopyContext(ctx, io.MultiWriter(f, digest, downloadObserver(ctx)), io.LimitReader(resp.Body, archive.Size+1))
 	closeErr := f.Close()
 	if copyErr != nil {
 		if ctxErr := ctx.Err(); ctxErr != nil {

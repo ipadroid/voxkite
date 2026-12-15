@@ -391,3 +391,35 @@ func decodeAPIError(status int, body []byte) *ServiceError {
 		Retryable: status == http.StatusServiceUnavailable || status == http.StatusTooManyRequests,
 	}
 }
+
+const dictationKitID = "dictation-basic"
+
+type installationInfo struct {
+	Version      string `json:"version"`
+	Installed    bool   `json:"installed"`
+	Downloadable bool   `json:"downloadable"`
+	Transfer     int64  `json:"transfer_bytes"`
+	Size         int64  `json:"installed_bytes"`
+}
+
+type apiInventory struct {
+	Items  map[string]installationInfo `json:"items"`
+	Active map[string]string           `json:"active"`
+}
+
+// Older servers may not expose inventory. Never infer disk contents from a
+// different local cache, nor convert unknown / failed residency to installed.
+func (c *RuntimeClient) inventory(ctx context.Context) apiInventory {
+	var inv apiInventory
+	if err := c.doJSON(ctx, http.MethodGet, "/v1/model-inventory", c.tokens.Admin, &inv); err != nil {
+		return apiInventory{}
+	}
+	return inv
+}
+func (inv apiInventory) state(id, version, residency string) string {
+	if it, ok := inv.Items[id]; ok && it.Version == version && it.Installed &&
+		(strings.EqualFold(residency, "absent") || strings.EqualFold(residency, "not_installed")) {
+		return "INSTALLED"
+	}
+	return residency
+}

@@ -31,7 +31,7 @@ type AudioService struct {
 	micTestActive   bool
 	micTestCancel   context.CancelFunc
 	micTestDone     chan struct{}
-	micTestStream   audio.CaptureStream
+	micTestStop     func() error
 	micTestSeq      atomic.Uint64
 	onLevel         func(AudioLevelEvent)
 }
@@ -137,6 +137,7 @@ func (s *AudioService) StartMicTest() (TaskRef, error) {
 	sessionID := fmt.Sprintf("mic-test-%d", s.micTestSeq.Add(1))
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
+	stop := sync.OnceValue(stream.Stop)
 
 	s.mu.Lock()
 	if s.micTestActive {
@@ -152,10 +153,10 @@ func (s *AudioService) StartMicTest() (TaskRef, error) {
 	s.micTestActive = true
 	s.micTestCancel = cancel
 	s.micTestDone = done
-	s.micTestStream = stream
+	s.micTestStop = stop
 	s.mu.Unlock()
 
-	go s.runMicTestLoop(ctx, sessionID, stream, done)
+	go s.runMicTestLoop(ctx, sessionID, stream, done, cancel, stop)
 
 	return TaskRef{
 		TaskID:    sessionID,
@@ -163,13 +164,17 @@ func (s *AudioService) StartMicTest() (TaskRef, error) {
 	}, nil
 }
 
-func (s *AudioService) runMicTestLoop(ctx context.Context, sessionID string, stream audio.CaptureStream, done chan struct{}) {
+func (s *AudioService) runMicTestLoop(ctx context.Context, sessionID string, stream audio.CaptureStream, done chan struct{}, cancel context.CancelFunc, stop func() error) {
 	defer close(done)
 	defer func() {
+		// A device-disconnect callback ends Read without closing the native handle.
+		// Share one stop with StopMicTest and retire the slot only after release.
+		cancel()
+		_ = stop() // The caller of StopMicTest observes the memoized error.
 		s.mu.Lock()
 		s.micTestActive = false
 		s.micTestCancel = nil
-		s.micTestStream = nil
+		s.micTestStop = nil
 		s.mu.Unlock()
 	}()
 
@@ -221,7 +226,7 @@ func (s *AudioService) StopMicTest() error {
 		return nil
 	}
 	cancel := s.micTestCancel
-	stream := s.micTestStream
+	stop := s.micTestStop
 	done := s.micTestDone
 	s.mu.Unlock()
 
@@ -229,8 +234,8 @@ func (s *AudioService) StopMicTest() error {
 		cancel()
 	}
 	var stopErr error
-	if stream != nil {
-		stopErr = stream.Stop()
+	if stop != nil {
+		stopErr = stop()
 	}
 	if done != nil {
 		<-done

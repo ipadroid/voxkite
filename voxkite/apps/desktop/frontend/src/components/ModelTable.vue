@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import DownloadMeter from './DownloadMeter.vue'
 import { LOCAL_PARAKEET_ID } from '@/types/models'
 import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
@@ -77,7 +78,7 @@ function isFailed(item: ModelViewItem): boolean {
 }
 
 function isInstalled(item: ModelViewItem): boolean {
-  return item.installedOnDisk || item.state !== 'ABSENT' && item.state !== 'not_installed' && item.state !== 'unknown' && item.state !== ''
+  return item.installedOnDisk || /^(installed|verified|ready|loaded|loading|unloading)$/i.test(item.state)
 }
 
 function stateLabel(item: ModelViewItem): string {
@@ -136,7 +137,7 @@ function needsConsent(item: ModelViewItem) {
 }
 
 function primaryAction(item: ModelViewItem): PrimaryAction {
-  if (isDownloading(item)) return 'cancel'
+  if (isDownloading(item)) return getProgress(item)?.cancelable === false ? 'none' : 'cancel'
   if (isLoaded(item)) return 'none'
   if ((!isInstalled(item) || isFailed(item) && !item.installedOnDisk) && item.downloadable) return 'install'
   if (item.canLoad && !needsConsent(item)) return 'load'
@@ -219,9 +220,7 @@ function primaryAction(item: ModelViewItem): PrimaryAction {
                 <Lock class="h-3 w-3 shrink-0" />
                 {{ msg.table.leaseBadge.replace('{count}', String(item.refCount)) }}
               </span>
-              <span v-if="isDownloading(item)" class="h-1 w-20 shrink-0 overflow-hidden rounded-full bg-[var(--line)]">
-                <span class="block h-full w-2/5 animate-pulse rounded-full bg-[var(--accent)]" />
-              </span>
+              <DownloadMeter v-if="isDownloading(item)" compact :progress="getProgress(item)"/>
             </div>
           <div class="row-actions">
             <button

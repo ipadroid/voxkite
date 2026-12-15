@@ -205,7 +205,7 @@ func TestCoordinator_PTTMutualExclusionAndDuplicateKeyDown(t *testing.T) {
 	if rewrite.calls.Load() != 0 {
 		t.Fatalf("expected 0 LLM calls in default Fast mode, got %d", rewrite.calls.Load())
 	}
-	if len(history.records) != 1 || history.records[0].FinalText != "hello Voxkite" {
+	if len(history.records) != 1 || history.records[0].FinalText != "hello Voxkite" || history.records[0].DeliveryStatus != platform.DeliveryStatusDelivered {
 		t.Fatalf("expected history recorded once, got %+v", history.records)
 	}
 }
@@ -316,7 +316,9 @@ func TestCoordinator_TargetSwitchAndSecureFieldBlocked(t *testing.T) {
 	}
 	deliverer := &fakeTextDeliverer{focus: focus}
 
+	history := &fakeHistoryAppender{}
 	coord := NewCoordinator(Dependencies{
+		History:   history,
 		Speech:    speech,
 		Focus:     focus,
 		Deliverer: deliverer,
@@ -337,6 +339,9 @@ func TestCoordinator_TargetSwitchAndSecureFieldBlocked(t *testing.T) {
 	}
 	if snap.DeliveryResult.Status != platform.DeliveryStatusBlocked || !snap.DeliveryResult.RetainedForCopy {
 		t.Fatalf("expected blocked + retainedForCopy, got %+v", snap.DeliveryResult)
+	}
+	if len(history.records) != 1 || history.records[0].DeliveryStatus != platform.DeliveryStatusBlocked {
+		t.Error("blocked result incorrectly classified in history")
 	}
 	if snap.SelectedText != "secret text" {
 		t.Fatalf("expected text retained for manual copy, got %q", snap.SelectedText)

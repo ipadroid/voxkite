@@ -151,6 +151,19 @@ export const usePreferenceStore = defineStore('preferences', () => {
   // 真实设备枚举（经已有 audio/synthesis bridge）与拔出回退状态。
   const inputDevices = ref<AudioDevice[]>([])
   const outputDevices = ref<AudioDevice[]>([])
+  // Live selections are shared by settings and both tools. An explicit empty
+  // ID means the OS default; undefined inherits the persisted startup choice.
+  const activeInputId = ref<string>()
+  const activeOutputId = ref<string>()
+  async function selectInputDevice(id: string) {
+    await getSpeechBridge().selectInputDevice(id)
+    activeInputId.value = id
+  }
+  async function selectOutputDevice(id: string) {
+    await getSynthesisBridge().selectOutputDevice(id)
+    activeOutputId.value = id
+  }
+
   const devicesLoading = ref(false)
   const devicesError = ref<string | null>(null)
   const inputDeviceMissing = ref(false)
@@ -361,15 +374,15 @@ export const usePreferenceStore = defineStore('preferences', () => {
             audio: { ...preferences.value.audio, inputDeviceId: '' }
           }
           try {
-            await getSpeechBridge().selectInputDevice('')
+            await selectInputDevice('')
           } catch {
             // 后端本无选择时忽略：前端默认项已生效
           }
         } else {
           inputDeviceMissing.value = false
-          if (saved) {
+          if (saved || activeInputId.value !== undefined) {
             try {
-              await getSpeechBridge().selectInputDevice(saved)
+              await selectInputDevice(saved || '')
             } catch {
               inputDeviceMissing.value = true
               preferences.value = {
@@ -393,15 +406,15 @@ export const usePreferenceStore = defineStore('preferences', () => {
             audio: { ...preferences.value.audio, outputDeviceId: '' }
           }
           try {
-            await getSynthesisBridge().selectOutputDevice('')
+            await selectOutputDevice('')
           } catch {
             // 后端本无选择时忽略
           }
         } else {
           outputDeviceMissing.value = false
-          if (saved) {
+          if (saved || activeOutputId.value !== undefined) {
             try {
-              await getSynthesisBridge().selectOutputDevice(saved)
+              await selectOutputDevice(saved || '')
             } catch {
               outputDeviceMissing.value = true
               preferences.value = {
@@ -426,7 +439,7 @@ export const usePreferenceStore = defineStore('preferences', () => {
   async function applyDeviceSelections(inputDeviceId: string, outputDeviceId: string): Promise<boolean> {
     let ok = true
     try {
-      await getSpeechBridge().selectInputDevice(inputDeviceId)
+      await selectInputDevice(inputDeviceId)
       inputDeviceMissing.value = false
     } catch {
       ok = false
@@ -436,13 +449,13 @@ export const usePreferenceStore = defineStore('preferences', () => {
         audio: { ...preferences.value.audio, inputDeviceId: '' }
       }
       try {
-        await getSpeechBridge().selectInputDevice('')
+        await selectInputDevice('')
       } catch {
         // 忽略默认选择失败
       }
     }
     try {
-      await getSynthesisBridge().selectOutputDevice(outputDeviceId)
+      await selectOutputDevice(outputDeviceId)
       outputDeviceMissing.value = false
     } catch {
       ok = false
@@ -452,7 +465,7 @@ export const usePreferenceStore = defineStore('preferences', () => {
         audio: { ...preferences.value.audio, outputDeviceId: '' }
       }
       try {
-        await getSynthesisBridge().selectOutputDevice('')
+        await selectOutputDevice('')
       } catch {
         // 忽略默认选择失败
       }
@@ -488,6 +501,10 @@ export const usePreferenceStore = defineStore('preferences', () => {
     outputDevices,
     devicesLoading,
     devicesError,
+    activeInputId,
+    activeOutputId,
+    selectInputDevice,
+    selectOutputDevice,
     inputDeviceMissing,
     outputDeviceMissing,
     loadPreferences,

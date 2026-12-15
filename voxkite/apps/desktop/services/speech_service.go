@@ -112,23 +112,22 @@ type SpeechClient interface {
 type speechClientFactory func() (SpeechClient, error)
 
 type realtimeSessionHandle struct {
-	captions   platform.CaptionWindow
-	stopping   bool
-	sessionID  string
-	generation uint64
-	stream     audio.CaptureStream
-	session    speech.Session
-	cancelCtx  context.CancelFunc
-	feedDone   chan struct{}
-	feedErr    error // Written by the pump, read after feedDone.
-	eventDone  chan struct{}
+	captions    platform.CaptionWindow
+	stopping    bool
+	sessionID   string
+	generation  uint64
+	stream      audio.CaptureStream
+	session     speech.Session
+	cancelCtx   context.CancelFunc
+	feedDone    chan struct{}
+	stopCapture func() error
+	eventDone   chan struct{}
 
-	mu         sync.Mutex
-	canceled   bool
-	finished   bool
-	completed  *ASRTextEvent
-	err        error
-	finishCond chan struct{}
+	mu        sync.Mutex
+	canceled  bool
+	finished  bool
+	completed *ASRTextEvent
+	err       error
 }
 
 type fileTaskHandle struct {
@@ -396,23 +395,19 @@ func (s *SpeechService) startRealtime(parent context.Context, req RealtimeStartR
 	gen := s.generation
 	sessionID := fmt.Sprintf("rt-%d-%d", gen, s.taskSeq.Add(1))
 	handle := &realtimeSessionHandle{
-		sessionID:  sessionID,
-		generation: gen,
-		stream:     stream,
-		session:    wsSession,
-		cancelCtx:  cancel,
-		feedDone:   make(chan struct{}),
-		eventDone:  make(chan struct{}),
-		finishCond: make(chan struct{}),
+		sessionID:   sessionID,
+		generation:  gen,
+		stream:      stream,
+		session:     wsSession,
+		cancelCtx:   cancel,
+		feedDone:    make(chan struct{}),
+		eventDone:   make(chan struct{}),
+		stopCapture: sync.OnceValue(stream.Stop),
 	}
 	if req.Captions {
 		handle.captions = platform.OpenCaptions(func() {
-			if _, err := s.StopRealtime(sessionID); err != nil {
-				fail := mapSpeechError(err)
-				if fail.Code != "INVALID_ARGUMENT" && fail.Code != "BUSY" {
-					s.emitTask(EventTaskFailed, TaskProgressEvent{TaskID: sessionID, Kind: "asr.realtime", Stage: "failed", Terminal: true, Error: fail})
-				}
-			}
+			// StopRealtime owns terminal reporting for both ordinary and caption sessions.
+			_, _ = s.StopRealtime(sessionID)
 		}, platform.CaptionOptions{Style: req.CaptionStyle, FontSize: req.CaptionFontSize, Opacity: req.CaptionOpacity, Lines: req.CaptionLines})
 		if handle.captions == nil {
 			s.mu.Unlock()
@@ -436,18 +431,30 @@ func (s *SpeechService) startRealtime(parent context.Context, req RealtimeStartR
 	}, nil
 }
 
+// The audio pump must never call a public close method that waits for itself.
+// Record the first error before interrupting the transport: its cancellation
+// must not replace a precise capture/feed error with a generic WS error.
+func (h *realtimeSessionHandle) fail(err error) bool {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.canceled || h.finished || h.err != nil {
+		return false
+	}
+	h.err = err
+	return true
+}
+
+func (h *realtimeSessionHandle) interrupt(err error) {
+	// Explicit cancellation owns its own RPC. Do not race Cancel with another
+	// terminal operation if the capture read notices the cancellation first.
+	if h.fail(err) {
+		h.cancelCtx()
+		_ = h.session.Close()
+	}
+}
+
 func (s *SpeechService) pumpRealtimeAudio(ctx context.Context, h *realtimeSessionHandle) {
 	defer close(h.feedDone)
-	if h.captions != nil {
-		defer func() {
-			h.mu.Lock()
-			unexpected := !h.stopping && !h.canceled && !h.finished && h.err == nil
-			h.mu.Unlock()
-			if unexpected {
-				go func() { _ = s.CancelRealtime(h.sessionID) }()
-			}
-		}()
-	}
 
 	throttler := audio.NewLevelThrottler(audio.DefaultLevelInterval)
 	buf := make([]byte, 640) // 20ms @ 16kHz PCM16
@@ -492,29 +499,23 @@ func (s *SpeechService) pumpRealtimeAudio(ctx context.Context, h *realtimeSessio
 				Data:   buf[:n],
 			}
 			if feedErr := feedWithBackpressure(ctx, h.session, frame); feedErr != nil {
-				h.feedErr = feedErr
-				if !errors.Is(feedErr, context.Canceled) && !errors.Is(feedErr, speech.ErrCanceled) {
-					s.emitTask(EventTaskFailed, TaskProgressEvent{
-						TaskID:   h.sessionID,
-						Kind:     "asr.realtime",
-						Stage:    "failed",
-						Terminal: true,
-						Error:    mapSpeechError(feedErr),
-					})
-				}
+				h.interrupt(feedErr)
 				return
 			}
 		}
 		if err != nil {
-			if !errors.Is(err, io.EOF) && !errors.Is(err, context.Canceled) {
-				h.feedErr = mapAudioError(err)
-				s.emitTask(EventTaskFailed, TaskProgressEvent{
-					TaskID:   h.sessionID,
-					Kind:     "asr.realtime",
-					Stage:    "failed",
-					Terminal: true,
-					Error:    mapAudioError(err),
-				})
+			if !errors.Is(err, io.EOF) {
+				h.interrupt(mapAudioError(err))
+			} else {
+				// Early dictation intentionally stops before the recognizer is ready.
+				// It must still be allowed to drain on key-up.
+				_, early := h.stream.(*earlyInput)
+				h.mu.Lock()
+				unexpected := !early && !h.stopping && !h.canceled && !h.finished && h.err == nil
+				h.mu.Unlock()
+				if unexpected {
+					h.interrupt(mapAudioError(audio.ErrDeviceUnavailable))
+				}
 			}
 			return
 		}
@@ -523,20 +524,38 @@ func (s *SpeechService) pumpRealtimeAudio(ctx context.Context, h *realtimeSessio
 
 func (s *SpeechService) pumpRealtimeEvents(h *realtimeSessionHandle) {
 	defer close(h.eventDone)
-	defer close(h.finishCond)
-	if h.captions != nil {
-		defer h.captions.Close()
-		defer func() {
-			h.cancelCtx()
-			_ = h.stream.Stop()
-		}()
-	}
+	// The event pump is the single retirement owner. Never clear activeRT or
+	// expose a terminal event while a native stream can still collect frames.
 	defer func() {
+		h.mu.Lock()
+		if !h.canceled && !h.stopping && !h.finished && h.err == nil {
+			h.err = &ServiceError{Code: "UNAVAILABLE", Message: "录音连接已中断，请重试", Retryable: true}
+		}
+		h.mu.Unlock()
+		h.cancelCtx()
+		if err := h.stopCapture(); err != nil {
+			h.fail(mapAudioError(err))
+		}
+		<-h.feedDone
+		if h.captions != nil {
+			h.captions.Close()
+		}
+		h.mu.Lock()
+		failed, completed, canceled := h.err, h.completed, h.canceled
+		h.mu.Unlock()
 		s.mu.Lock()
 		if s.activeRT == h {
 			s.activeRT = nil
 		}
 		s.mu.Unlock()
+		if canceled {
+			return
+		}
+		if failed != nil {
+			s.emitTask(EventTaskFailed, TaskProgressEvent{TaskID: h.sessionID, Kind: "asr.realtime", Stage: "failed", Terminal: true, Error: mapSpeechError(failed)})
+		} else if completed != nil {
+			s.emitASR(EventASRCompleted, *completed)
+		}
 	}()
 
 	for ev := range h.session.Events() {
@@ -587,12 +606,13 @@ func (s *SpeechService) pumpRealtimeEvents(h *realtimeSessionHandle) {
 				h.completed = &completed
 				h.finished = true
 				h.mu.Unlock()
-				s.emitASR(EventASRCompleted, completed)
+				return
 			}
 		case speech.EventSessionCanceled:
-			h.mu.Lock()
-			h.canceled = true
-			h.mu.Unlock()
+			// A local CancelRealtime already owns the canceled state. An unsolicited
+			// server cancellation instead must release the UI's recording state.
+			h.fail(&ServiceError{Code: "CANCELED", Message: "录音已中断", Retryable: true})
+			return
 		case speech.EventError:
 			if ep, ok := ev.Payload.(speech.ErrorPayload); ok && ep.Terminal {
 				svcErr := &ServiceError{
@@ -600,16 +620,8 @@ func (s *SpeechService) pumpRealtimeEvents(h *realtimeSessionHandle) {
 					Message:   ep.Error.Message,
 					Retryable: ep.Error.Retryable,
 				}
-				h.mu.Lock()
-				h.err = svcErr
-				h.mu.Unlock()
-				s.emitTask(EventTaskFailed, TaskProgressEvent{
-					TaskID:   h.sessionID,
-					Kind:     "asr.realtime",
-					Stage:    "failed",
-					Terminal: true,
-					Error:    svcErr,
-				})
+				h.fail(svcErr)
+				return
 			}
 		}
 	}
@@ -625,20 +637,23 @@ func (s *SpeechService) StopRealtime(sessionID string) (ASRTextEvent, error) {
 	}
 
 	h.mu.Lock()
-	if h.stopping || h.canceled {
+	if h.stopping || h.canceled || h.err != nil || h.finished {
 		h.mu.Unlock()
 		return ASRTextEvent{}, &ServiceError{Code: "BUSY", Message: "录音已在结束中"}
 	}
 	h.stopping = true
 	h.mu.Unlock()
 	// 1. 停止麦克风并等待泵协程将环形缓冲尾段数据全部 Feed 完毕
-	_ = h.stream.Stop()
+	if stopErr := h.stopCapture(); stopErr != nil {
+		h.interrupt(mapAudioError(stopErr))
+	}
 	<-h.feedDone
-	if h.feedErr != nil {
-		h.cancelCtx()
-		_ = h.session.Close()
+	h.mu.Lock()
+	pumpErr := h.err
+	h.mu.Unlock()
+	if pumpErr != nil {
 		<-h.eventDone
-		return ASRTextEvent{}, mapSpeechError(h.feedErr)
+		return ASRTextEvent{}, mapSpeechError(pumpErr)
 	}
 
 	// 2. 调用 session.Finish 排空服务端队列并拿到完整 Transcript
@@ -646,17 +661,21 @@ func (s *SpeechService) StopRealtime(sessionID string) (ASRTextEvent, error) {
 	defer cancel()
 	tr, err := h.session.Finish(finishCtx)
 	if err != nil {
+		h.fail(err)
 		_ = h.session.Close()
 	}
 	h.cancelCtx()
 	<-h.eventDone
 
+	h.mu.Lock()
+	completed, terminalErr := h.completed, h.err
+	h.mu.Unlock()
+	if terminalErr != nil {
+		return ASRTextEvent{}, mapSpeechError(terminalErr)
+	}
 	if err != nil {
 		return ASRTextEvent{}, mapSpeechError(err)
 	}
-	h.mu.Lock()
-	completed := h.completed
-	h.mu.Unlock()
 	if completed != nil {
 		return *completed, nil
 	}
@@ -675,6 +694,11 @@ func (s *SpeechService) CancelRealtime(sessionID string) error {
 	}
 
 	h.mu.Lock()
+	if h.err != nil || h.finished {
+		h.mu.Unlock()
+		<-h.eventDone
+		return nil
+	}
 	if h.stopping || h.canceled {
 		h.mu.Unlock()
 		return nil
@@ -682,12 +706,18 @@ func (s *SpeechService) CancelRealtime(sessionID string) error {
 	h.canceled = true
 	h.mu.Unlock()
 
-	_ = h.stream.Stop()
+	stopErr := h.stopCapture()
 	h.cancelCtx()
-	_ = h.session.Cancel()
+	cancelErr := h.session.Cancel()
 
 	<-h.feedDone
 	<-h.eventDone
+	if stopErr != nil {
+		return mapAudioError(stopErr)
+	}
+	if cancelErr != nil {
+		return mapSpeechError(cancelErr)
+	}
 	return nil
 }
 

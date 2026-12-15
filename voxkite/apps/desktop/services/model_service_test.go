@@ -118,6 +118,7 @@ func TestModelServiceInstallCancelRetryAndLicenseGate(t *testing.T) {
 	var failFirst atomic.Bool
 	failFirst.Store(true)
 
+	var cancelRequested atomic.Bool
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case r.URL.Path == "/v1/models" && r.Method == http.MethodGet:
@@ -131,6 +132,11 @@ func TestModelServiceInstallCancelRetryAndLicenseGate(t *testing.T) {
 		case r.URL.Path == "/v1/models/silero-vad/download" && r.Method == http.MethodPost:
 			seq := opSeq.Add(1)
 			_ = json.NewEncoder(w).Encode(map[string]any{"operation_id": "op-" + string(rune('0'+seq))})
+		case r.URL.Path == "/v1/operations/op-3/cancel" && r.Method == http.MethodPost:
+			cancelRequested.Store(true)
+			w.WriteHeader(http.StatusAccepted)
+		case r.URL.Path == "/v1/operations/op-3" && r.Method == http.MethodGet && cancelRequested.Load():
+			_ = json.NewEncoder(w).Encode(map[string]any{"operation_id": "op-3", "state": "canceled"})
 		case strings.HasPrefix(r.URL.Path, "/v1/operations/") && r.Method == http.MethodGet:
 			opID := strings.TrimPrefix(r.URL.Path, "/v1/operations/")
 			if opID == "op-1" {
@@ -212,6 +218,7 @@ func TestModelServiceInstallCancelRetryAndLicenseGate(t *testing.T) {
 	if err := svc.CancelInstall(ref3.OperationID); err != nil {
 		t.Fatalf("CancelInstall failed: %v", err)
 	}
+	waitForOpStage(t, installer, ref3.OperationID, ModelStageCancelled, 2*time.Second)
 	ev, ok := installer.GetOperation(ref3.OperationID)
 	if !ok || ev.Stage != ModelStageCancelled {
 		t.Fatalf("expected cancelled stage, got %+v", ev)
@@ -536,6 +543,8 @@ func TestModelServiceLocalDiskCacheDetection(t *testing.T) {
 	var loadCalled atomic.Bool
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
+		case r.URL.Path == "/v1/model-inventory":
+			_ = json.NewEncoder(w).Encode(map[string]any{"items": map[string]any{"sensevoice-int8": map[string]any{"version": "2024-07-17", "installed": true, "installed_bytes": len("fake-onnx-weights"), "downloadable": true}}})
 		case r.URL.Path == "/v1/models" && r.Method == http.MethodGet:
 			_ = json.NewEncoder(w).Encode(map[string]any{
 				"models": []map[string]any{
@@ -600,7 +609,7 @@ func TestModelServiceLocalDiskCacheDetection(t *testing.T) {
 	}
 
 	vad := byID["silero-vad"]
-	if vad.State != "INSTALLED" || !vad.InstalledOnDisk || vad.DiskSizeBytes != int64(len("vad-weights")) || vad.LocalPath != vadDir {
+	if vad.State != "ABSENT" || vad.InstalledOnDisk || vad.DiskSizeBytes != 0 || vad.LocalPath != "" {
 		t.Fatalf("silero-vad fallback disk detection mismatch: %+v", vad)
 	}
 
@@ -854,7 +863,7 @@ func TestModelServiceAutoLoadModelsAndStartupTrigger(t *testing.T) {
 			})
 		case r.URL.Path == "/v1/models/sensevoice-int8/status":
 			// sensevoice-int8 尚未加载
-			_ = json.NewEncoder(w).Encode(map[string]any{"id": "sensevoice-int8", "state": "ABSENT", "ref_count": 0})
+			_ = json.NewEncoder(w).Encode(map[string]any{"id": "sensevoice-int8", "state": "INSTALLED", "ref_count": 0})
 		case r.URL.Path == "/v1/models/silero-vad/status":
 			// silero-vad 已经加载
 			_ = json.NewEncoder(w).Encode(map[string]any{"id": "silero-vad", "state": "READY", "ref_count": 0})
@@ -1055,7 +1064,7 @@ func TestModelServiceDeleteModelRequiresProvableSafeState(t *testing.T) {
 		{name: "installed unloaded deletes", cfg: deleteModelFakeCfg{state: "INSTALLED", includeInList: true}, wantCode: "", wantCalls: 1},
 		{name: "loaded unload rechecked then deletes", cfg: deleteModelFakeCfg{state: "READY", includeInList: true, afterUnloadState: "VERIFIED"}, wantCode: "", wantCalls: 1},
 		{name: "absent without disk is not found", cfg: deleteModelFakeCfg{state: "ABSENT", includeInList: true}, wantCode: "NOT_FOUND", wantCalls: 0},
-		{name: "absent with disk deletes", cfg: deleteModelFakeCfg{state: "ABSENT", includeInList: true, seedDisk: true}, wantCode: "", wantCalls: 1},
+		{name: "absent with stray weights does not delete", cfg: deleteModelFakeCfg{state: "ABSENT", includeInList: true, seedDisk: true}, wantCode: "NOT_FOUND", wantCalls: 0},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

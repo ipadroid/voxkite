@@ -275,6 +275,19 @@ describe('TtsPage (UI03) & AudioPlayer', () => {
     expect(store.exporting).toBe(false)
   })
 
+  it('uses the new output selection after changing devices in settings', async () => {
+    const { bridge } = mountTtsPage()
+    await flushPromises()
+    const store = useSynthesisStore()
+    await store.selectOutputDevice('dev-1')
+    await usePreferenceStore().applyDeviceSelections('', 'dev-2')
+    expect(store.selectedDeviceId).toBe('dev-2')
+    store.text = 'output selection'
+    await store.synthesizeAndPlay()
+    expect(bridge.synthesizeAndPlay).toHaveBeenCalledWith(expect.objectContaining({ deviceId: 'dev-2' }))
+    await store.stopPlayback()
+  })
+
   it('停止请求失败后仍可收到原任务的完成事件', async () => {
     mountTtsPage({ stopPlayback: async () => { throw new Error('无法停止') } })
     await flushPromises()
@@ -405,7 +418,7 @@ describe('TtsPage (UI03) & AudioPlayer', () => {
 
     await wrapper.find('[data-testid="tts-preview-stop-btn"]').trigger('click')
     await flushPromises()
-    expect(bridge.stopPlayback).toHaveBeenCalledTimes(1)
+    expect(bridge.stopPlayback).toHaveBeenCalledExactlyOnceWith('tts-task-1')
     expect(wrapper.find('[data-testid="tts-preview-status"]').exists()).toBe(false)
     expect(wrapper.find('[data-testid="synth-state-badge"]').text()).toContain('待命')
 
@@ -546,7 +559,7 @@ describe('TtsPage (UI03) & AudioPlayer', () => {
 
     await wrapper.find('[data-testid="player-stop-btn"]').trigger('click')
     await flushPromises()
-    expect(bridge.stopPlayback).toHaveBeenCalledTimes(1)
+    expect(bridge.stopPlayback).toHaveBeenCalledExactlyOnceWith('tts-task-1')
     expect(wrapper.find('[data-testid="play-state-badge"]').text()).toContain('已停止')
     expect(wrapper.find('[data-testid="synth-state-badge"]').text()).toContain('合成完成')
 

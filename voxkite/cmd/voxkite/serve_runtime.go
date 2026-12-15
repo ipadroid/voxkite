@@ -240,7 +240,7 @@ func newServeRuntime(opts serveRuntimeOptions) (_ *serveRuntime, retErr error) {
 		return nil, err
 	}
 	policy := model.Policy{AllowUnverified: cfg.Models.AllowUnverified}
-	downloader, err := model.NewDownloader(model.DownloadOptions{Store: store, Policy: policy})
+	downloader, err := model.NewDownloader(model.DownloadOptions{Store: store, Policy: policy, Limits: model.DownloadLimits{Timeout: 2 * time.Hour}})
 	if err != nil {
 		return nil, err
 	}
@@ -558,7 +558,7 @@ func (r *serveRuntime) handler(lifecycle context.Context, auth middleware.Authen
 		Health:    httpapi.HealthOptions{Ready: func(context.Context) bool { return lifecycle != nil && lifecycle.Err() == nil && r.ready() }, Metrics: r.metrics, Mirror: r.metricsMirror},
 		Normalize: httpapi.NormalizeOptions{Default: r.normalizer}, ModelRead: httpapi.ModelReadOptions{Catalog: r.catalog, Status: r.status, CallableModels: r.openAIModels},
 		Rewrite: httpapi.RewriteOptions{Processor: r.processor}, Embedding: r.embedding,
-		ModelAdmin: httpapi.ModelAdminOptions{Catalog: r.catalog, Policy: model.Policy{AllowUnverified: r.config.Models.AllowUnverified}, Download: r.downloader.Pull, Load: r.load, Unload: r.unload}, Resources: httpapi.ResourcesOptions{BudgetSnapshot: r.budget, QueryBudget: r.queryBudget, Metrics: r.metrics},
+		ModelAdmin: httpapi.ModelAdminOptions{Catalog: r.catalog, Store: r.store, Policy: model.Policy{AllowUnverified: r.config.Models.AllowUnverified}, Download: r.downloader.Pull, Load: r.load, Unload: r.unload}, Resources: httpapi.ResourcesOptions{BudgetSnapshot: r.budget, QueryBudget: r.queryBudget, Metrics: r.metrics},
 	})
 }
 

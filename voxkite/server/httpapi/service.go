@@ -159,6 +159,8 @@ func ServiceHandler(opts ServiceOptions) http.Handler {
 			}
 		case openAIModelsPath:
 			h = openAIModels
+		case "/v1/model-inventory", "/v1/model-downloads/dictation-basic":
+			h = modelAdmin
 		case "/v1/models":
 			h = modelList
 		case "/v1/text/normalize":
@@ -188,7 +190,7 @@ func ServiceHandler(opts ServiceOptions) http.Handler {
 				case "download", "load", "unload":
 					h = modelAdmin
 				}
-			} else if len(parts) == 4 && parts[0] == "" && parts[1] == "v1" && parts[2] == "operations" && parts[3] != "" {
+			} else if (len(parts) == 4 || len(parts) == 5 && parts[4] == "cancel") && parts[0] == "" && parts[1] == "v1" && parts[2] == "operations" && parts[3] != "" {
 				h = modelAdmin
 			}
 		}

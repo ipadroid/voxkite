@@ -1203,12 +1203,13 @@ func (c *Coordinator) runFinalizeAndDeliver(sid string, gen uint64) {
 	// 记录可选本地历史（若关闭则由 HistoryAppender 严格跳过）
 	if history != nil && strings.TrimSpace(selectedText) != "" {
 		_ = history.AppendHistory(HistoryRecord{
-			SessionID:  sid,
-			RawText:    rawText,
-			FinalText:  selectedText,
-			Mode:       actualMode,
-			TargetApp:  target.AppName,
-			DurationMs: durationMs,
+			DeliveryStatus: delRes.Status,
+			SessionID:      sid,
+			RawText:        rawText,
+			FinalText:      selectedText,
+			Mode:           actualMode,
+			TargetApp:      target.AppName,
+			DurationMs:     durationMs,
 		})
 	}
 

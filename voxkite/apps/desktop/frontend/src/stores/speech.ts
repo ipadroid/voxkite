@@ -104,7 +104,6 @@ export function loadCaptionStyleParams(): CaptionStyleParams {
 export const useSpeechStore = defineStore('speech', () => {
   const activeTab = ref<SpeechTab>('realtime')
   const devices = ref<AudioDevice[]>([])
-  const selectedDeviceId = ref<string>('')
   const devicesLoading = ref(false)
   const permission = ref<PermissionStatus>({ microphone: 'unknown' })
 
@@ -136,6 +135,21 @@ export const useSpeechStore = defineStore('speech', () => {
 
   // 普通实时模型自动跟随「设置」默认模型 preferences.audio.asrModel；开始后锁定，本次会话不被偏好变化改写
   const preferenceStore = usePreferenceStore()
+  const selectedDeviceId = computed(
+    () => preferenceStore.activeInputId ?? preferenceStore.preferences.audio.inputDeviceId ?? ''
+  )
+  let micTestId = ''
+  // The Go pumps can finish before the start RPC returns its generated ID.
+  // Buffer only terminal events, only for that handshake, and bound the map.
+  const earlyTerminal = new Map<string, () => void>()
+  function deferTerminal(id: string, apply: () => void) {
+    if (!id || realtimeState.value !== 'starting') return false
+    if (!earlyTerminal.has(id)) {
+      if (earlyTerminal.size >= 16) earlyTerminal.delete(earlyTerminal.keys().next().value!)
+      earlyTerminal.set(id, apply)
+    }
+    return true
+  }
   const preferredAsrModel = computed(
     () =>
       preferenceStore.preferences.audio.asrModel ?? ''
@@ -260,6 +274,9 @@ export const useSpeechStore = defineStore('speech', () => {
     const bridge = getSpeechBridge()
     unsubscribers.push(
       bridge.onAudioLevel((ev) => {
+        const expected = micTesting.value ? micTestId
+          : ['recording', 'finalizing'].includes(realtimeState.value) ? activeSessionId.value : ''
+        if (!expected || ev.sessionId !== expected) return
         level.value = {
           ...ev,
           bars: ev.bars?.length ? ev.bars : [...DEFAULT_BARS]
@@ -298,10 +315,7 @@ export const useSpeechStore = defineStore('speech', () => {
       }),
       bridge.onASRCompleted((ev) => {
         if (ev.sessionId) {
-          if (!acceptsRealtimeEvent(ev)) return
-          applyCompletedEvent(ev)
-          realtimeState.value = 'completed'
-          stopTimer()
+          if (!deferTerminal(ev.sessionId, () => completeRealtime(ev))) completeRealtime(ev)
           return
         }
         if (ev.taskId && ev.taskId === fileTaskId.value) {
@@ -373,7 +387,21 @@ export const useSpeechStore = defineStore('speech', () => {
     }
   }
 
+  function completeRealtime(ev: ASRTextEvent) {
+    if (!acceptsRealtimeEvent(ev)) return
+    applyCompletedEvent(ev)
+    realtimeState.value = 'completed'
+    stopTimer()
+  }
+
   function handleTaskFailed(ev: TaskProgressEvent) {
+    if (!ev.taskId) return
+    if (ev.kind === 'asr.realtime') {
+      if (deferTerminal(ev.taskId, () => handleTaskFailed(ev))) return
+      if (ev.taskId !== activeSessionId.value || !['recording', 'finalizing'].includes(realtimeState.value)) return
+    } else if (ev.kind !== 'asr.file' || ev.taskId !== fileTaskId.value || !['running', 'validating'].includes(fileState.value)) {
+      return
+    }
     lastError.value = ev.error ?? {
       code: 'INTERNAL',
       message: ev.message || '语音识别任务失败',
@@ -384,6 +412,8 @@ export const useSpeechStore = defineStore('speech', () => {
       fileStage.value = 'failed'
     } else if (ev.kind === 'asr.realtime' && ev.taskId === activeSessionId.value) {
       realtimeState.value = 'error'
+      partialSegment.value = null
+      level.value = { ...level.value, rms: 0, peak: 0, db: -60, bars: [...DEFAULT_BARS] }
       stopTimer()
     }
   }
@@ -395,10 +425,6 @@ export const useSpeechStore = defineStore('speech', () => {
       const [list, perm] = await Promise.all([bridge.listInputDevices(), bridge.getPermissionStatus()])
       devices.value = list
       permission.value = perm
-      if (!selectedDeviceId.value && list.length > 0) {
-        const def = list.find((d) => d.isDefault)
-        selectedDeviceId.value = def?.id ?? ''
-      }
     } catch (err) {
       lastError.value = normalizeError(err)
     } finally {
@@ -409,8 +435,7 @@ export const useSpeechStore = defineStore('speech', () => {
   async function selectDevice(id: string) {
     lastError.value = null
     try {
-      await getSpeechBridge().selectInputDevice(id)
-      selectedDeviceId.value = id
+      await preferenceStore.selectInputDevice(id)
     } catch (err) {
       lastError.value = normalizeError(err)
     }
@@ -426,10 +451,12 @@ export const useSpeechStore = defineStore('speech', () => {
       try {
         if (micTesting.value) {
           await bridge.stopMicTest()
+          micTestId = ''
           micTesting.value = false
           level.value = { ...level.value, rms: 0, peak: 0, db: -60, bars: [...DEFAULT_BARS] }
         } else {
-          await bridge.startMicTest()
+          const test = await bridge.startMicTest()
+          micTestId = test?.sessionId || test?.taskId || ''
           micTesting.value = true
         }
         return true
@@ -450,6 +477,7 @@ export const useSpeechStore = defineStore('speech', () => {
 
   async function startRealtime(floating = false) {
     if (['starting', 'recording', 'finalizing'].includes(realtimeState.value)) return
+    earlyTerminal.clear()
     realtimeState.value = 'starting'
     activeSessionId.value = ''
     captions.value = floating
@@ -504,12 +532,15 @@ export const useSpeechStore = defineStore('speech', () => {
       const returnedModel = refTask.model?.trim()
       actualModel.value = returnedModel || requestedModel
       activeSessionId.value = id
-      activeGeneration.value += 1
+      activeGeneration.value = 0
       realtimeState.value = 'recording'
       startTimer()
+      earlyTerminal.get(id)?.()
     } catch (err) {
       realtimeState.value = 'error'
       lastError.value = normalizeError(err)
+    } finally {
+      earlyTerminal.clear()
     }
   }
 

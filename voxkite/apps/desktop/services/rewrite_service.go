@@ -216,8 +216,8 @@ func (s *RewriteService) Cancel(taskID string) bool {
 		return false
 	}
 	s.mu.Lock()
+	defer s.mu.Unlock()
 	cancel, ok := s.tasks[taskID]
-	s.mu.Unlock()
 	if !ok || cancel == nil {
 		return false
 	}
@@ -231,7 +231,7 @@ func (s *RewriteService) ProcessText(req ProcessTextRequest) (ProcessTextResult,
 }
 
 // ProcessTextContext 执行文本处理，支持外部传入 context（供 D06 语音输入最终阶段调用）。
-func (s *RewriteService) ProcessTextContext(parent context.Context, req ProcessTextRequest) (ProcessTextResult, error) {
+func (s *RewriteService) ProcessTextContext(parent context.Context, req ProcessTextRequest) (result ProcessTextResult, retErr error) {
 	start := time.Now()
 	if parent == nil {
 		parent = context.Background()
@@ -298,12 +298,24 @@ func (s *RewriteService) ProcessTextContext(parent context.Context, req ProcessT
 	if req.TimeoutMs > 0 {
 		timeout = time.Duration(req.TimeoutMs) * time.Millisecond
 	}
-	ctx, cancel := context.WithTimeout(parent, timeout)
-	s.registerTask(taskID, cancel)
+	// Cancel owns the entire request, not only the primary model deadline.
+	taskCtx, cancelTask := context.WithCancel(parent)
+	if !s.registerTask(taskID, cancelTask) {
+		cancelTask()
+		return ProcessTextResult{}, &ServiceError{Code: "BUSY", Message: "同名文本任务正在进行", Retryable: true}
+	}
 	defer func() {
+		// Unregister and Cancel serialize on the same mutex. A successful Cancel
+		// always wins over a late HTTP response, including a normalization fallback.
 		s.unregisterTask(taskID)
-		cancel()
+		if errors.Is(taskCtx.Err(), context.Canceled) {
+			result = ProcessTextResult{}
+			retErr = &ServiceError{Code: "CANCELLED", Message: "文本处理已取消", Retryable: true}
+		}
+		cancelTask()
 	}()
+	ctx, cancel := context.WithTimeout(taskCtx, timeout)
+	defer cancel()
 
 	client, err := s.currentClient()
 	if err != nil {
@@ -359,6 +371,9 @@ func (s *RewriteService) ProcessTextContext(parent context.Context, req ProcessT
 				DurationMs:     time.Since(start).Milliseconds(),
 			}, normErr
 		}
+		if !safeNormalizedText(req, normResp.NormalizedText) {
+			return s.buildSafeFallbackFromRewrite(req, taskID, mode, apiRewriteResponse{}, "快速纠错结果为空或未保留保护词，已保留原文", []string{"已保留原文"}, start), nil
+		}
 		return ProcessTextResult{
 			TaskID:         taskID,
 			RequestedMode:  TextModeFast,
@@ -386,7 +401,7 @@ func (s *RewriteService) ProcessTextContext(parent context.Context, req ProcessT
 		}
 
 		reason := classifyFallbackReason(rewriteErr)
-		return s.fallbackToFastOrRaw(parent, client, req, taskID, mode, reason, true, start), nil
+		return s.fallbackToFastOrRaw(taskCtx, client, req, taskID, mode, reason, true, start), nil
 	}
 
 	warnings := append([]string(nil), rewriteResp.Warnings...)
@@ -440,6 +455,9 @@ func (s *RewriteService) ProcessTextContext(parent context.Context, req ProcessT
 	}, nil
 }
 
+func safeNormalizedText(req ProcessTextRequest, text string) bool {
+	return strings.TrimSpace(text) != "" && len(findMissingProtectedTerms(req.Text, text, req.ProtectedTerms)) == 0
+}
 func (s *RewriteService) buildSafeFallbackFromRewrite(
 	req ProcessTextRequest,
 	taskID string,
@@ -449,7 +467,7 @@ func (s *RewriteService) buildSafeFallbackFromRewrite(
 	warnings []string,
 	start time.Time,
 ) ProcessTextResult {
-	if resp.NormalizedText != "" && len(findMissingProtectedTerms(req.Text, resp.NormalizedText, req.ProtectedTerms)) == 0 {
+	if safeNormalizedText(req, resp.NormalizedText) {
 		return ProcessTextResult{
 			TaskID:         taskID,
 			RequestedMode:  requestedMode,
@@ -460,7 +478,7 @@ func (s *RewriteService) buildSafeFallbackFromRewrite(
 			SelectedText:   resp.NormalizedText,
 			Warnings:       warnings,
 			FallbackReason: reason,
-			LLMInvoked:     true,
+			LLMInvoked:     requestedMode == TextModeSmart || requestedMode == TextModeRewrite,
 			DurationMs:     time.Since(start).Milliseconds(),
 		}
 	}
@@ -474,7 +492,7 @@ func (s *RewriteService) buildSafeFallbackFromRewrite(
 		SelectedText:   req.Text,
 		Warnings:       warnings,
 		FallbackReason: reason,
-		LLMInvoked:     true,
+		LLMInvoked:     requestedMode == TextModeSmart || requestedMode == TextModeRewrite,
 		DurationMs:     time.Since(start).Milliseconds(),
 	}
 }
@@ -493,7 +511,7 @@ func (s *RewriteService) fallbackToFastOrRaw(
 	fbCtx, fbCancel := context.WithTimeout(parent, 3*time.Second)
 	defer fbCancel()
 
-	if normResp, err := s.callNormalize(fbCtx, client, req); err == nil {
+	if normResp, err := s.callNormalize(fbCtx, client, req); err == nil && safeNormalizedText(req, normResp.NormalizedText) {
 		return ProcessTextResult{
 			TaskID:         taskID,
 			RequestedMode:  requestedMode,
@@ -697,10 +715,14 @@ func findMissingProtectedTerms(rawText, candidateText string, terms []string) []
 	return missing
 }
 
-func (s *RewriteService) registerTask(taskID string, cancel context.CancelFunc) {
+func (s *RewriteService) registerTask(taskID string, cancel context.CancelFunc) bool {
 	s.mu.Lock()
+	defer s.mu.Unlock()
+	if _, ok := s.tasks[taskID]; ok {
+		return false
+	}
 	s.tasks[taskID] = cancel
-	s.mu.Unlock()
+	return true
 }
 
 func (s *RewriteService) unregisterTask(taskID string) {

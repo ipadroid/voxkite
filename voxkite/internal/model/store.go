@@ -140,6 +140,11 @@ func storeCheckSegments(entry Entry) error {
 // returns nil; an already installed version that does not verify returns an
 // error and is not overwritten.
 func (s *Store) Import(ctx context.Context, entry Entry, src string) error {
+	if ctx != nil {
+		if f := downloadObserver(ctx).Verifying; f != nil {
+			f()
+		}
+	}
 	if err := entry.CheckImport(); err != nil {
 		return err
 	}
@@ -224,6 +229,13 @@ func (s *Store) Import(ctx context.Context, entry Entry, src string) error {
 	} else if !errors.Is(err, os.ErrNotExist) {
 		return speech.WrapError(speech.CodeInternal, err, "cannot inspect the target directory")
 	}
+	// Once publication starts its real result wins over a late cancellation.
+	if f := downloadObserver(ctx).Publishing; f != nil {
+		f()
+	}
+	if err := storeCheckContext(ctx); err != nil {
+		return err
+	}
 	if err := os.Rename(staging, dir); err != nil {
 		return speech.WrapError(speech.CodeInternal, err, "cannot install the model directory")
 	}
@@ -242,6 +254,16 @@ func (s *Store) Import(ctx context.Context, entry Entry, src string) error {
 // returns a *speech.Error with code MODEL_NOT_READY and names the offending
 // file. Nothing is removed.
 func (s *Store) Verify(ctx context.Context, entry Entry) error {
+	return s.verifyInstallation(ctx, entry, false)
+}
+
+// Inspect checks the exact version, marker, paths and file lengths without
+// hashing weights on every UI refresh. Loading still always calls Verify.
+func (s *Store) Inspect(ctx context.Context, entry Entry) error {
+	return s.verifyInstallation(ctx, entry, true)
+}
+
+func (s *Store) verifyInstallation(ctx context.Context, entry Entry, metadataOnly bool) error {
 	if ctx == nil {
 		ctx = context.Background()
 	}
@@ -295,12 +317,12 @@ func (s *Store) Verify(ctx context.Context, entry Entry) error {
 			"model %q version %q has an unexpected file manifest", entry.ID, entry.Version)
 	}
 	for i, want := range entry.Files {
-		if marker.Files[i].RelativePath != want.RelativePath || marker.Files[i].SHA256 != want.SHA256 {
+		if marker.Files[i] != want {
 			return speech.NewError(speech.CodeModelNotReady,
 				"model %q version %q has an unexpected file manifest", entry.ID, entry.Version)
 		}
 	}
-	return s.storeVerifyRoot(ctx, root, entry.Files, speech.CodeModelNotReady, true)
+	return s.storeCheckTree(ctx, root, entry.Files, speech.CodeModelNotReady, true, metadataOnly)
 }
 
 // Exists reports whether the version is installed.
@@ -552,6 +574,9 @@ func (s *Store) storeVerifyTree(ctx context.Context, dir string, files []FileEnt
 }
 
 func (s *Store) storeVerifyRoot(ctx context.Context, root *os.Root, files []FileEntry, code speech.Code, allowMarker bool) error {
+	return s.storeCheckTree(ctx, root, files, code, allowMarker, false)
+}
+func (s *Store) storeCheckTree(ctx context.Context, root *os.Root, files []FileEntry, code speech.Code, allowMarker, metadataOnly bool) error {
 	expected := make(map[string]FileEntry, len(files))
 	for _, f := range files {
 		expected[f.RelativePath] = f
@@ -567,6 +592,13 @@ func (s *Store) storeVerifyRoot(ctx context.Context, root *os.Root, files []File
 		want, ok := expected[rel]
 		if !ok {
 			return speech.NewError(code, "the model directory contains the unexpected file %q", rel)
+		}
+		if metadataOnly {
+			if info.Size() != want.Size {
+				return speech.NewError(code, "the file %q does not match the installed size", rel)
+			}
+			found[rel] = true
+			return nil
 		}
 		f, err := storeOpenRegular(parent, name)
 		if err != nil {
