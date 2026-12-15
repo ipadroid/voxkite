@@ -14,6 +14,7 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 DESKTOP_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
 VOXKITE_DIR="$(cd "$DESKTOP_DIR/../.." && pwd)"
 REPO_ROOT="$(cd "$VOXKITE_DIR/.." && pwd)"
+source "$SCRIPT_DIR/release-metadata.sh"
 
 OUTPUT_APP="/tmp/voxkite-desktop-dist/Voxkite.app"
 SKIP_FRONTEND=0
@@ -48,6 +49,8 @@ while [ $# -gt 0 ]; do
 		;;
 	esac
 done
+
+load_release_metadata "$REPO_ROOT"
 
 ARCH="$(uname -m)"
 case "$ARCH" in
@@ -93,15 +96,15 @@ mkdir -p "$MACOS_DIR" "$FRAMEWORKS_DIR" "$RESOURCES_DIR"
 log "Building VoxkiteDesktop UI binary (darwin/$GOARCH_TARGET, no inference CGO)..."
 (
 	cd "$DESKTOP_DIR"
-	GOOS=darwin GOARCH="$GOARCH_TARGET" CGO_ENABLED=1 go build -ldflags="-s -w" -o "$MACOS_DIR/VoxkiteDesktop" .
+	GOOS=darwin GOARCH="$GOARCH_TARGET" CGO_ENABLED=1 go build -ldflags="$APP_UI_LDFLAGS" -o "$MACOS_DIR/VoxkiteDesktop" .
 )
 
 # 4) 构建 -tags native 的 voxkite 与 voxkite-worker
 log "Building native voxkite & voxkite-worker (darwin/$GOARCH_TARGET, -tags native)..."
 (
 	cd "$VOXKITE_DIR"
-	GOOS=darwin GOARCH="$GOARCH_TARGET" CGO_ENABLED=1 go build -tags native -ldflags="-s -w" -o "$MACOS_DIR/voxkite" ./cmd/voxkite
-	GOOS=darwin GOARCH="$GOARCH_TARGET" CGO_ENABLED=1 go build -tags native -ldflags="-s -w" -o "$MACOS_DIR/voxkite-worker" ./cmd/voxkite-worker
+	GOOS=darwin GOARCH="$GOARCH_TARGET" CGO_ENABLED=1 go build -tags native -ldflags="$APP_RUNTIME_LDFLAGS" -o "$MACOS_DIR/voxkite" ./cmd/voxkite
+	GOOS=darwin GOARCH="$GOARCH_TARGET" CGO_ENABLED=1 go build -tags native -ldflags="$APP_RUNTIME_LDFLAGS" -o "$MACOS_DIR/voxkite-worker" ./cmd/voxkite-worker
 )
 
 # 5) 复制 sherpa-onnx 与 onnxruntime 动态库至 Contents/Frameworks/
@@ -179,7 +182,7 @@ rewrite_rpath "$MACOS_DIR/voxkite-worker"
 
 # 7) 写入 Contents/Info.plist 与 Resources/
 log "Writing Contents/Info.plist and copying Resources..."
-cat > "$OUTPUT_APP/Contents/Info.plist" <<'PLIST'
+cat > "$OUTPUT_APP/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
@@ -201,9 +204,13 @@ cat > "$OUTPUT_APP/Contents/Info.plist" <<'PLIST'
 	<key>CFBundlePackageType</key>
 	<string>APPL</string>
 	<key>CFBundleShortVersionString</key>
-	<string>2.0.0</string>
+	<string>$APP_VERSION</string>
 	<key>CFBundleVersion</key>
-	<string>2.0.0</string>
+	<string>$APP_BUILD</string>
+	<key>VoxkiteReleaseChannel</key>
+	<string>$APP_CHANNEL</string>
+	<key>VoxkiteSourceCommit</key>
+	<string>$APP_COMMIT</string>
 	<key>LSMinimumSystemVersion</key>
 	<string>12.0</string>
 	<key>NSHighResolutionCapable</key>

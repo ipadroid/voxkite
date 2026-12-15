@@ -227,6 +227,20 @@ cd /tmp/voxkite-desktop-dist
 tar --format pax -cf - Voxkite.app | xz -T1 --x86 --lzma2=preset=9e > VoxKite-macOS-Intel.tar.xz
 ```
 
+### App 版本与更新预览
+
+打包时使用 `VOXKITE_APP_VERSION`（三段版本）、`VOXKITE_APP_BUILD`（1–9999 的
+递增整数）、`VOXKITE_APP_CHANNEL`（`preview` 或 `stable`）。默认是
+`2.0.0` / `2001` / `preview`；每次对同一渠道发布新版必须提高构建号。
+打包脚本用同一份元数据写入 App 与 Info.plist；CLI、Worker 使用对应的产品版本号。
+外部语音服务版本和桌面 App 版本仍分别显示。
+
+发布者准备好单独的可信 App 更新源后，可在构建时提供三个参数：
+`VOXKITE_APP_ANNOUNCEMENT_URL`（固定 HTTPS JSON 地址）、`VOXKITE_APP_ANNOUNCEMENT_KEY`
+（独立 Ed25519 公钥，32 字节十六进制）和 `VOXKITE_APP_RELEASE_PAGE`（固定官方
+HTTPS 发布页）。当前测试包不配置这些参数，不访问模型清单地址查询 App 更新。
+首阶段只检查签名公告、提供手动安装引导，不下载或自动替换 App。
+
 ## macOS 开发环境清理
 
 维护者每周一 10:00（本机时间）清理一次。若有任务正在使用相关目录，顺延至当天空闲时段。每轮开发验收后同时清理该轮闲置的 worktree、分支和可重建制品。[协作规则](AGENTS.md#定期清理开发环境)
