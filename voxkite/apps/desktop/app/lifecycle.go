@@ -292,6 +292,19 @@ func NewDesktopApp(assetsFS embed.FS, rt *services.RuntimeService) (*DesktopApp,
 		Installer:     installer,
 		Preferences:   prefSvc,
 		ModelCacheDir: rt.GetModelCacheDir(),
+		ImportPicker: func() (string, error) {
+			if d.wailsApp == nil || d.wailsApp.Dialog == nil {
+				return "", fmt.Errorf("dialog unavailable")
+			}
+			return d.wailsApp.Dialog.OpenFile().CanChooseDirectories(true).CanChooseFiles(true).
+				SetTitle("选择本地模型文件、压缩包或文件夹").PromptForSingleSelection()
+		},
+		OpenInbox: func(path string) error {
+			if d.wailsApp == nil || d.wailsApp.Browser == nil {
+				return fmt.Errorf("file browser unavailable")
+			}
+			return d.wailsApp.Browser.OpenFile(path)
+		},
 		DirPicker: func() (string, error) {
 			if d.wailsApp == nil || d.wailsApp.Dialog == nil {
 				return "", fmt.Errorf("dialog unavailable")

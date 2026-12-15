@@ -19,6 +19,7 @@ import {
   Volume2
 } from 'lucide-vue-next'
 import SpeechKit from '@/components/SpeechKit.vue'
+import ModelImport from '@/components/ModelImport.vue'
 import PageHeader from '@/components/PageHeader.vue'
 import StatusIndicator from '@/components/StatusIndicator.vue'
 import SectionTabs from '@/components/SectionTabs.vue'
@@ -38,6 +39,12 @@ const runtimeStore = useRuntimeStore()
 const dirInput = ref('')
 const residencyOpen = ref(false)
 const directoryOpen = ref(false)
+const importOpen = ref(false)
+const importing = ref(false)
+
+async function refreshAfterImport() {
+  await Promise.all([modelsStore.refreshAll(), runtimeStore.refreshSnapshot()])
+}
 
 watch(
   () => modelsStore.directoryInfo,
@@ -274,10 +281,17 @@ const missingLabels = computed(() => capabilityCards.value
   <div class="space-y-3">
     <PageHeader :title="msg.title" :subtitle="msg.subtitle">
       <template #actions>
+        <button type="button" class="v-btn v-btn-secondary px-3 py-1.5 text-xs"
+          data-testid="import-toggle" aria-controls="local-import" :aria-expanded="importOpen"
+          :disabled="importing" @click="importOpen = !importOpen">
+          <FolderOpen class="h-3.5 w-3.5" aria-hidden="true" />
+          {{ importOpen ? (locale === 'en' ? 'Close import' : '收起导入') : (locale === 'en' ? 'Import local model' : '导入本地模型') }}
+        </button>
         <StatusIndicator v-if="runtimeStore.snapshot.connState !== 'connected'" :status="runtimeStore.snapshot.connState" />
       </template>
     </PageHeader>
 
+    <ModelImport v-if="importOpen" id="local-import" @installing="importing = $event" @installed="refreshAfterImport" />
     <SpeechKit
       v-if="['all','asr_vad'].includes(modelsStore.abilityFilter)"
       :items="modelsStore.models"

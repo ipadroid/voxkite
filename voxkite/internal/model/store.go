@@ -140,6 +140,36 @@ func storeCheckSegments(entry Entry) error {
 // returns nil; an already installed version that does not verify returns an
 // error and is not overwritten.
 func (s *Store) Import(ctx context.Context, entry Entry, src string) error {
+	return s.importStaged(ctx, entry, func(ctx context.Context, staging string) error {
+		info, err := os.Lstat(src)
+		if err != nil {
+			return speech.WrapError(speech.CodeInvalidArgument, err, "cannot read the import source")
+		}
+		if !info.IsDir() && !info.Mode().IsRegular() {
+			return speech.NewError(speech.CodeInvalidArgument, "import source is not a regular file or directory")
+		}
+		if info.IsDir() {
+			if err := s.storeCopyTree(ctx, src, staging); err != nil {
+				return err
+			}
+		} else {
+			limits := ArchiveLimits{}
+			if entry.Archive != nil {
+				limits.StripPrefix = entry.Archive.StripPrefix
+				limits.ExcludePaths = entry.Archive.ExcludePaths
+			}
+			if err := ExtractArchive(ctx, src, staging, limits, nil); err != nil {
+				return err
+			}
+		}
+
+		return nil
+	})
+}
+
+// importStaged is the single verification, lock, marker and atomic publication
+// path for downloads, CLI imports and local desktop imports.
+func (s *Store) importStaged(ctx context.Context, entry Entry, prepare func(context.Context, string) error) error {
 	if ctx != nil {
 		if f := downloadObserver(ctx).Verifying; f != nil {
 			f()
@@ -187,26 +217,8 @@ func (s *Store) Import(ctx context.Context, entry Entry, src string) error {
 		return speech.WrapError(speech.CodeInternal, err, "cannot create the staging directory")
 	}
 
-	info, err := os.Lstat(src)
-	if err != nil {
-		return speech.WrapError(speech.CodeInvalidArgument, err, "cannot read the import source")
-	}
-	if !info.IsDir() && !info.Mode().IsRegular() {
-		return speech.NewError(speech.CodeInvalidArgument, "import source is not a regular file or directory")
-	}
-	if info.IsDir() {
-		if err := s.storeCopyTree(ctx, src, staging); err != nil {
-			return err
-		}
-	} else {
-		limits := ArchiveLimits{}
-		if entry.Archive != nil {
-			limits.StripPrefix = entry.Archive.StripPrefix
-			limits.ExcludePaths = entry.Archive.ExcludePaths
-		}
-		if err := ExtractArchive(ctx, src, staging, limits, nil); err != nil {
-			return err
-		}
+	if err := prepare(ctx, staging); err != nil {
+		return err
 	}
 
 	if err := s.storeVerifyTree(ctx, staging, entry.Files, speech.CodeInvalidArgument); err != nil {

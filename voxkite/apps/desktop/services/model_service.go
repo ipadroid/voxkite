@@ -113,6 +113,8 @@ type ModelServiceOptions struct {
 	Installer     *ModelInstaller
 	Preferences   *PreferenceService
 	DirPicker     func() (string, error)
+	ImportPicker  func() (string, error)
+	OpenInbox     func(string) error
 	CatalogPath   string
 	ModelCacheDir string
 	VoxkiteBinary string
@@ -128,6 +130,7 @@ type ModelService struct {
 	installer     *ModelInstaller
 	preferences   *PreferenceService
 	dirPicker     func() (string, error)
+	imports       modelImportSession
 	catalogPath   string
 	modelCacheDir string
 	voxkiteBinary string
@@ -166,6 +169,7 @@ func NewModelService(opts ModelServiceOptions) *ModelService {
 		runtime:       opts.Runtime,
 		preferences:   opts.Preferences,
 		dirPicker:     opts.DirPicker,
+		imports:       modelImportSession{pick: opts.ImportPicker, open: opts.OpenInbox},
 		catalogPath:   catalogPath,
 		modelCacheDir: cacheDir,
 		voxkiteBinary: bin,
