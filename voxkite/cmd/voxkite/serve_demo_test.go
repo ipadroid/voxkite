@@ -51,9 +51,14 @@ func TestASRDiscovery(t *testing.T) {
 	const sense = "sensevoice-int8"
 	const parakeet = "parakeet-tdt-0.6b-v3-int8"
 	const zipformer = "zipformer-streaming-zh-en"
+	const xasr = "x-asr-zipformer-zh-en-punct-int8"
+	const xasr160 = "x-asr-160ms-streaming-zipformer-zh-en-punct-int8"
+	const xasr480 = "x-asr-480ms-streaming-zipformer-zh-en-punct-int8"
 	const unknown = "unknown-asr"
 	both := []string{sense, parakeet}
+	bothWithXASR := []string{sense, parakeet, xasr}
 	senseOnly := []string{sense}
+	senseWithXASR := []string{sense, xasr}
 	for _, mode := range []string{"embedded", "worker"} {
 		for _, tc := range []struct {
 			name, missing, offlineID, vadID, language             string
@@ -63,11 +68,11 @@ func TestASRDiscovery(t *testing.T) {
 			compat, demo                                          []string
 		}{
 			{name: "local Parakeet", compat: both, demo: both},
-			{name: "ITN", itn: true, allowUnverified: true, compat: senseOnly, demo: senseOnly},
+			{name: "ITN", itn: true, allowUnverified: true, compat: senseWithXASR, demo: senseWithXASR},
 			{name: "configured language", language: "zh", compat: senseOnly, demo: senseOnly},
 			{name: "disabled local policy", localDisabled: true, compat: senseOnly, demo: senseOnly},
-			{name: "blocked", blocked: true, allowUnverified: true, compat: senseOnly, demo: senseOnly},
-			{name: "foreign provider", foreignProvider: true, allowUnverified: true, compat: senseOnly, demo: senseOnly},
+			{name: "blocked", blocked: true, allowUnverified: true, compat: senseWithXASR, demo: senseWithXASR},
+			{name: "foreign provider", foreignProvider: true, allowUnverified: true, compat: senseWithXASR, demo: senseWithXASR},
 			{name: "missing Parakeet", missing: parakeet, compat: senseOnly, demo: senseOnly},
 			{name: "missing VAD", missing: defaultVADModelID},
 			{name: "unavailable VAD", vadUnavailable: true},
@@ -76,7 +81,7 @@ func TestASRDiscovery(t *testing.T) {
 			{name: "capabilities down", capsDown: true},
 			{name: "mock", offlineID: mockASRModelID, vadID: mockVADModelID, missing: defaultVADModelID, demo: []string{mockASRModelID}},
 			{name: "mock VAD", vadID: mockVADModelID, missing: defaultVADModelID, compat: both, demo: both},
-			{name: "online with offline", online: true, allowUnverified: true, wantOnline: true, compat: both, demo: both},
+			{name: "online with offline", online: true, allowUnverified: true, wantOnline: true, compat: bothWithXASR, demo: bothWithXASR},
 			{name: "online without VAD", online: true, allowUnverified: true, wantOnline: true, missing: defaultVADModelID},
 			{name: "online policy", online: true, missing: defaultVADModelID},
 			{name: "online stub", online: true, onlineStub: true, allowUnverified: true, missing: defaultVADModelID},
@@ -124,7 +129,7 @@ func TestASRDiscovery(t *testing.T) {
 						if tc.foreignProvider {
 							entry.Provider = "other"
 						}
-					case zipformer:
+					case zipformer, xasr160, xasr480:
 						if tc.badOnlineLayout {
 							entry.Files = entry.Files[1:]
 						}
@@ -198,7 +203,12 @@ func TestASRDiscovery(t *testing.T) {
 				get("/v1/demo/models", http.StatusOK, &demo)
 				wantDemo := slices.Clone(tc.demo)
 				if mode == "embedded" && tc.wantOnline {
-					wantDemo = append(wantDemo, zipformer)
+					if idx := slices.Index(wantDemo, xasr); idx >= 0 {
+						wantDemo = slices.Insert(wantDemo, idx, zipformer)
+					} else {
+						wantDemo = append(wantDemo, zipformer)
+					}
+					wantDemo = append(wantDemo, xasr160, xasr480)
 				}
 				var ids []string
 				for _, item := range demo.ASR {

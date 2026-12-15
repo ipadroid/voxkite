@@ -46,3 +46,11 @@ func TestParakeetCapabilities(t *testing.T) {
 		t.Fatalf("unexpected capabilities: %+v, %v", c, err)
 	}
 }
+
+func TestXASRZipformerCapabilities(t *testing.T) {
+	p := NewProvider(Options{})
+	c, err := p.CapabilitiesFor(XASRZipformerModelID)
+	if err != nil || c.ID != XASRZipformerModelID || !reflect.DeepEqual(c.Languages, []string{"zh", "en"}) || c.ITN || c.ContextPrompt || c.Streaming != speech.StreamingOffline || c.Timestamps != speech.TimestampsNone || c.Translation {
+		t.Fatalf("unexpected capabilities: %+v, %v", c, err)
+	}
+}

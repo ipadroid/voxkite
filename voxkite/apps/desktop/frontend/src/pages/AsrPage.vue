@@ -23,7 +23,7 @@ import TranscriptView from '@/components/TranscriptView.vue'
 import WaveformView from '@/components/WaveformView.vue'
 import { useModelsStore } from '@/stores/models'
 import { useRuntimeStore } from '@/stores/runtime'
-import { useSpeechStore } from '@/stores/speech'
+import { isStreamingAsrModel, useSpeechStore } from '@/stores/speech'
 import type { SpeechMode } from '@/types/speech'
 
 const { t, locale } = useI18n()
@@ -70,9 +70,9 @@ const realtimeModelOptions = computed<string[]>(() => {
 
   const ids = new Set<string>()
   const capabilityModel = runtimeStore.snapshot.capabilities.asr.modelId
-  if (capabilityModel && capabilityModel !== 'zipformer-streaming-zh-en') ids.add(capabilityModel)
+  if (capabilityModel && !isStreamingAsrModel(capabilityModel)) ids.add(capabilityModel)
   for (const m of runtimeStore.snapshot.models ?? []) {
-    if (m.task !== 'asr' || !m.id || m.id === 'zipformer-streaming-zh-en') continue
+    if (m.task !== 'asr' || !m.id || isStreamingAsrModel(m)) continue
     if (m.capabilities?.length && !m.capabilities.includes('offline')) continue
     ids.add(m.id)
   }

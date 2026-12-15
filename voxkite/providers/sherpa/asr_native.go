@@ -199,7 +199,8 @@ func (p *Provider) Load(ctx context.Context, spec speech.ModelSpec) (asr.ASRMode
 	}
 	opts := p.opts
 	applySpecOptions(&opts, spec.Options)
-	if modelID == parakeetModelID {
+	switch modelID {
+	case parakeetModelID:
 		if spec.Options["context_prompt"] != "" {
 			return nil, speech.NewError(speech.CodeUnsupported, "sherpa: Parakeet does not support context prompts")
 		}
@@ -209,6 +210,13 @@ func (p *Provider) Load(ctx context.Context, spec speech.ModelSpec) (asr.ASRMode
 		if err := validateParakeetLanguage(opts.Language); err != nil {
 			return nil, err
 		}
+	case XASRZipformerModelID:
+		if spec.Options["context_prompt"] != "" {
+			return nil, speech.NewError(speech.CodeUnsupported, "sherpa: X-ASR Zipformer does not support context prompts")
+		}
+		if err := validateXASRZipformerLanguage(opts.Language); err != nil {
+			return nil, err
+		}
 	}
 	if err := validateOptions(opts); err != nil {
 		return nil, err
@@ -216,7 +224,8 @@ func (p *Provider) Load(ctx context.Context, spec speech.ModelSpec) (asr.ASRMode
 	config := &sherpaonnx.OfflineRecognizerConfig{}
 	config.FeatConfig.SampleRate = ModelSampleRate
 	config.FeatConfig.FeatureDim = ModelFeatureDim
-	if modelID == parakeetModelID {
+	switch modelID {
+	case parakeetModelID:
 		paths, err := resolveParakeetFiles(spec.Path)
 		if err != nil {
 			return nil, err
@@ -226,7 +235,17 @@ func (p *Provider) Load(ctx context.Context, spec speech.ModelSpec) (asr.ASRMode
 		config.ModelConfig.Transducer.Decoder = paths[1]
 		config.ModelConfig.Transducer.Joiner = paths[2]
 		config.ModelConfig.Tokens = paths[3]
-	} else {
+	case XASRZipformerModelID:
+		// X-ASR Zipformer 为离线 zipformer2 transducer，权重原生输出中英文标点。
+		paths, err := resolveXASRZipformerFiles(spec.Path)
+		if err != nil {
+			return nil, err
+		}
+		config.ModelConfig.Transducer.Encoder = paths[0]
+		config.ModelConfig.Transducer.Decoder = paths[1]
+		config.ModelConfig.Transducer.Joiner = paths[2]
+		config.ModelConfig.Tokens = paths[3]
+	default:
 		modelPath, tokensPath, err := resolveSenseVoiceFiles(spec.Path)
 		if err != nil {
 			return nil, err
@@ -307,18 +326,25 @@ func (m *model) decode(ctx context.Context, buf speech.AudioBuffer, opts asr.Dec
 	if opts.ContextPrompt != "" {
 		return asr.SegmentResult{}, speech.NewError(speech.CodeUnsupported, "sherpa: the offline model does not support context prompts")
 	}
-	if m.modelID == parakeetModelID {
+	switch m.modelID {
+	case parakeetModelID:
 		if opts.ITN {
 			return asr.SegmentResult{}, speech.NewError(speech.CodeUnsupported, "sherpa: Parakeet does not support ITN")
 		}
 		if err := validateParakeetLanguage(opts.Language); err != nil {
 			return asr.SegmentResult{}, err
 		}
-	} else if err := validateLanguage(opts.Language); err != nil {
-		return asr.SegmentResult{}, err
-	} else if opts.Language != "" && opts.Language != m.language {
-		return asr.SegmentResult{}, speech.NewError(speech.CodeUnsupported,
-			"sherpa: SenseVoice is loaded with language %q and cannot decode with language %q", m.language, opts.Language)
+	case XASRZipformerModelID:
+		if err := validateXASRZipformerLanguage(opts.Language); err != nil {
+			return asr.SegmentResult{}, err
+		}
+	default:
+		if err := validateLanguage(opts.Language); err != nil {
+			return asr.SegmentResult{}, err
+		} else if opts.Language != "" && opts.Language != m.language {
+			return asr.SegmentResult{}, speech.NewError(speech.CodeUnsupported,
+				"sherpa: SenseVoice is loaded with language %q and cannot decode with language %q", m.language, opts.Language)
+		}
 	}
 
 	samples, err := m.prepareSamples(buf)
@@ -358,9 +384,12 @@ func (m *model) decode(ctx context.Context, buf speech.AudioBuffer, opts asr.Dec
 		return asr.SegmentResult{}, speech.NewError(speech.CodeCanceled, "sherpa: the decode was canceled")
 	}
 
-	if m.modelID == parakeetModelID {
+	switch m.modelID {
+	case parakeetModelID:
 		result.Text = native.Text
-	} else {
+	case XASRZipformerModelID:
+		result.Text = strings.TrimSpace(native.Text)
+	default:
 		result.Text = stripTags(native.Text)
 		result.Language = normalizeLanguage(native.Lang)
 	}
@@ -594,11 +623,31 @@ func validateParakeetLanguage(language string) error {
 }
 
 func resolveParakeetFiles(dir string) ([4]string, error) {
+	return resolveTransducerFiles(dir, [4]string{"encoder.int8.onnx", "decoder.int8.onnx", "joiner.int8.onnx", "tokens.txt"})
+}
+
+func validateXASRZipformerLanguage(language string) error {
+	if language == "" || language == "auto" || language == "zh" || language == "en" {
+		return nil
+	}
+	return speech.NewError(speech.CodeUnsupported, "sherpa: X-ASR Zipformer language %q is not supported", language)
+}
+
+func resolveXASRZipformerFiles(dir string) ([4]string, error) {
+	return resolveTransducerFiles(dir, [4]string{
+		"encoder-epoch-99-avg-1.int8.onnx",
+		"decoder-epoch-99-avg-1.onnx",
+		"joiner-epoch-99-avg-1.int8.onnx",
+		"tokens.txt",
+	})
+}
+
+func resolveTransducerFiles(dir string, names [4]string) ([4]string, error) {
 	var paths [4]string
 	if dir == "" {
 		return paths, speech.NewError(speech.CodeInvalidArgument, "sherpa: the model path is required")
 	}
-	for i, name := range []string{"encoder.int8.onnx", "decoder.int8.onnx", "joiner.int8.onnx", "tokens.txt"} {
+	for i, name := range names {
 		paths[i] = filepath.Join(dir, name)
 		info, err := os.Stat(paths[i])
 		if err != nil {

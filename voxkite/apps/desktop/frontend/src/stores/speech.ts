@@ -24,6 +24,20 @@ export type CaptionMode = 'streaming' | 'segmented'
 export type CaptionStyle = 'capsule' | 'ink' | 'frost' | 'blue'
 
 export const ZIPFORMER_STREAMING_MODEL_ID = 'zipformer-streaming-zh-en'
+export const STREAMING_ASR_MODEL_IDS = [
+  ZIPFORMER_STREAMING_MODEL_ID,
+  'x-asr-160ms-streaming-zipformer-zh-en-punct-int8',
+  'x-asr-480ms-streaming-zipformer-zh-en-punct-int8'
+] as const
+
+// 判断模型是否为真流式（true_streaming）实时字幕模型。
+export function isStreamingAsrModel(model: { id?: string; capabilities?: string[] } | string): boolean {
+  if (typeof model === 'string') {
+    return (STREAMING_ASR_MODEL_IDS as readonly string[]).includes(model)
+  }
+  if ((model.capabilities ?? []).includes('true_streaming')) return true
+  return Boolean(model.id && (STREAMING_ASR_MODEL_IDS as readonly string[]).includes(model.id))
+}
 export const CAPTION_STYLES: CaptionStyle[] = ['capsule', 'ink', 'frost', 'blue']
 export const CAPTION_STYLE_STORAGE_KEY = 'voxkite.caption-style.v1'
 export const MIN_CAPTION_FONT_SIZE = 16
@@ -444,9 +458,10 @@ export const useSpeechStore = defineStore('speech', () => {
       realtimeState.value = 'error'
       return
     }
-    // 开始即锁定本次模型与字幕参数；实时字幕固定 Zipformer 流式模型，分段字幕用普通所选模型（空=自动）
+    // 开始即锁定本次模型与字幕参数；实时字幕优先使用偏好中的流式字幕模型，空则回落默认 Zipformer；分段字幕用普通所选模型（空=自动）
     const isStreamingCaptions = floating && captionMode.value === 'streaming'
-    const requestedModel = isStreamingCaptions ? ZIPFORMER_STREAMING_MODEL_ID : selectedModel.value
+    const streamingCaptionModel = usePreferenceStore().preferences.audio.captionModel || ZIPFORMER_STREAMING_MODEL_ID
+    const requestedModel = isStreamingCaptions ? streamingCaptionModel : selectedModel.value
     const captionFields = {
       captionMode: captionMode.value,
       captionStyle: normalizeCaptionStyle(captionStyle.value),
@@ -459,7 +474,7 @@ export const useSpeechStore = defineStore('speech', () => {
         ? {
             deviceId: selectedDeviceId.value,
             captions: true,
-            model: ZIPFORMER_STREAMING_MODEL_ID,
+            model: streamingCaptionModel,
             language: '',
             mode: 'raw' as const,
             ...captionFields

@@ -716,11 +716,19 @@ func normalizeAndValidatePreferences(in Preferences, now time.Time) (Preferences
 	default:
 		return Preferences{}, fmt.Errorf("%w: 不支持的润色模型", ErrInvalidArgument)
 	}
-	if id := out.Audio.CaptionModel; id != "" && id != "zipformer-streaming-zh-en" {
+	switch out.Audio.CaptionModel {
+	case "",
+		"zipformer-streaming-zh-en",
+		"x-asr-160ms-streaming-zipformer-zh-en-punct-int8",
+		"x-asr-480ms-streaming-zipformer-zh-en-punct-int8":
+	default:
 		return Preferences{}, fmt.Errorf("%w: 不支持的实时字幕模型", ErrInvalidArgument)
 	}
 	for _, id := range []string{out.Audio.ASRModel, out.Audio.DictationModel, out.Audio.TTSModel} {
-		if len(id) > 160 || strings.ContainsAny(id, "/\\\n\r\t ") || id == "." || id == ".." || id == "zipformer-streaming-zh-en" {
+		if len(id) > 160 || strings.ContainsAny(id, "/\\\n\r\t ") || id == "." || id == ".." ||
+			id == "zipformer-streaming-zh-en" ||
+			id == "x-asr-160ms-streaming-zipformer-zh-en-punct-int8" ||
+			id == "x-asr-480ms-streaming-zipformer-zh-en-punct-int8" {
 			return Preferences{}, fmt.Errorf("%w: 无效模型", ErrInvalidArgument)
 		}
 	}

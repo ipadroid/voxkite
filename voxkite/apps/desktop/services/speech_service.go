@@ -254,6 +254,18 @@ func parseSpeechMode(raw string) (speech.Mode, error) {
 	return mode, nil
 }
 
+// isStreamingASRModel 判断模型 ID 是否为真流式（online transducer）字幕模型。
+func isStreamingASRModel(id string) bool {
+	switch strings.TrimSpace(id) {
+	case "zipformer-streaming-zh-en",
+		"x-asr-160ms-streaming-zipformer-zh-en-punct-int8",
+		"x-asr-480ms-streaming-zipformer-zh-en-punct-int8":
+		return true
+	default:
+		return false
+	}
+}
+
 // StartRealtime 启动实时麦克风语音识别会话（单会话互斥；实时期间不调用 LLM）。
 func (s *SpeechService) StartRealtime(req RealtimeStartRequest) (TaskRef, error) {
 	return s.startRealtime(context.Background(), req)
@@ -270,12 +282,14 @@ func (s *SpeechService) startRealtime(parent context.Context, req RealtimeStartR
 		switch req.CaptionMode {
 		case "", "streaming":
 			req.Language = ""
-			req.Model = s.runtime.audioDefaults().CaptionModel
+			if !isStreamingASRModel(req.Model) {
+				req.Model = s.runtime.audioDefaults().CaptionModel
+			}
 			if req.Model == "" {
 				req.Model = "zipformer-streaming-zh-en"
 			}
 		case "segmented":
-			if req.Model == "zipformer-streaming-zh-en" {
+			if isStreamingASRModel(req.Model) {
 				return TaskRef{}, &ServiceError{Code: "INVALID_ARGUMENT", Message: "分段字幕需要离线识别模型"}
 			}
 		default:
@@ -324,7 +338,12 @@ func (s *SpeechService) startRealtime(parent context.Context, req RealtimeStartR
 	// The WebSocket creation deadline covers the handshake, not a cold model load.
 	if s.runtime != nil && s.runtime.needsASRLoad(modelID) {
 		switch modelID {
-		case "parakeet-tdt-0.6b-v3-int8", "zipformer-streaming-zh-en", "sensevoice-int8":
+		case "parakeet-tdt-0.6b-v3-int8",
+			"zipformer-streaming-zh-en",
+			"x-asr-160ms-streaming-zipformer-zh-en-punct-int8",
+			"x-asr-480ms-streaming-zipformer-zh-en-punct-int8",
+			"sensevoice-int8",
+			"x-asr-zipformer-zh-en-punct-int8":
 			// A cold status endpoint can report MODEL_NOT_READY while the
 			// inference route can still load the model or explain a policy refusal.
 			if _, err := NewModelService(ModelServiceOptions{Runtime: s.runtime}).LoadModel(modelID); err != nil && mapSpeechError(err).Code != "MODEL_NOT_READY" {

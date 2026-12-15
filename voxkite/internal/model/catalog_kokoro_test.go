@@ -104,7 +104,7 @@ func TestShippedCatalogHoldsExpectedEntries(t *testing.T) {
 	for _, e := range catalog.Entries {
 		ids = append(ids, e.ID)
 	}
-	want := []string{"sensevoice-int8", "silero-vad", kokoroModelID, "kokoro-multi-lang-v1_1", llmQwen3Q4KMID, llmQwen25Q4KMID, llmQwen3Q80ID, "qwen3.5-0.8b-q4-k-m", "qwen3-embedding-0.6b-q8_0", "qwen3-embedding-0.6b-q4_k_m", "embeddinggemma-300m-q8_0", "parakeet-tdt-0.6b-v3-int8", "zipformer-streaming-zh-en"}
+	want := []string{"sensevoice-int8", "silero-vad", kokoroModelID, "kokoro-multi-lang-v1_1", llmQwen3Q4KMID, llmQwen25Q4KMID, llmQwen3Q80ID, "qwen3.5-0.8b-q4-k-m", "qwen3-embedding-0.6b-q8_0", "qwen3-embedding-0.6b-q4_k_m", "embeddinggemma-300m-q8_0", "parakeet-tdt-0.6b-v3-int8", "zipformer-streaming-zh-en", "x-asr-zipformer-zh-en-punct-int8", "x-asr-160ms-streaming-zipformer-zh-en-punct-int8", "x-asr-480ms-streaming-zipformer-zh-en-punct-int8"}
 	if len(ids) != len(want) {
 		t.Fatalf("the catalog holds %d entries (%v), want %d", len(ids), ids, len(want))
 	}

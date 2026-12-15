@@ -21,6 +21,7 @@ import StatusIndicator from '@/components/StatusIndicator.vue'
 import logoUrl from '@/assets/voxkite_logo.svg'
 import { useRuntimeStore } from '@/stores/runtime'
 import { useModelsStore } from '@/stores/models'
+import { isStreamingAsrModel } from '@/stores/speech'
 import type { ModelViewItem } from '@/types/models'
 import { applyFontSize, FONT_SIZE_PRESETS, usePreferenceStore } from '@/stores/preferences'
 import { settingsMessages } from '@/locales/settings'
@@ -248,7 +249,6 @@ const ttsModel = makeAudioModelField('ttsModel')
 const llmModel = makeAudioModelField('llmModel')
 const captionModel = makeAudioModelField('captionModel')
 
-const STREAMING_MODEL_ID = 'zipformer-streaming-zh-en'
 type ModelOption = { id: string; unavailable?: boolean }
 
 function isSelectableInstalledModel(item: ModelViewItem): boolean {
@@ -277,7 +277,7 @@ const asrModelOptions = computed(() =>
     modelsStore.models.filter(
       (item) =>
         isSelectableInstalledModel(item) &&
-        item.id !== STREAMING_MODEL_ID &&
+        !isStreamingAsrModel(item) &&
         (item.task === 'asr' || (item.abilityGroup === 'asr_vad' && item.task !== 'vad'))
     ),
     asrModel.value
@@ -302,11 +302,11 @@ const llmModelOptions = computed(() =>
     llmModel.value
   )
 )
-// 流式仅 zipformer-streaming-zh-en；普通识别（上方）不含流式模型。
+// 流式字幕列出所有已安装的 true_streaming 模型；普通识别（上方）不含流式模型。
 const captionModelOptions = computed(() =>
   modelOptionsWithRetained(
     modelsStore.models.filter(
-      (item) => isSelectableInstalledModel(item) && item.id === STREAMING_MODEL_ID
+      (item) => isSelectableInstalledModel(item) && isStreamingAsrModel(item)
     ),
     captionModel.value
   )

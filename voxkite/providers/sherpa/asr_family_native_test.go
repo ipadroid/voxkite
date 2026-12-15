@@ -107,3 +107,61 @@ func TestParakeetRequiredFiles(t *testing.T) {
 		})
 	}
 }
+
+func TestXASRZipformerOptionsAndFiles(t *testing.T) {
+	p := NewProvider(Options{})
+	for _, opts := range []map[string]string{{"language": "ja"}, {"context_prompt": "hint"}} {
+		_, err := p.Load(context.Background(), speech.ModelSpec{ID: XASRZipformerModelID, Path: t.TempDir(), Options: opts})
+		if !errors.Is(err, speech.ErrUnsupported) {
+			t.Fatalf("options %v: %v", opts, err)
+		}
+	}
+	// 全局 ITN=true 时不拒绝加载，仅在缺文件时返回 ErrModelNotFound。
+	_, err := p.Load(context.Background(), speech.ModelSpec{ID: XASRZipformerModelID, Path: t.TempDir(), Options: map[string]string{"itn": "true", "language": "zh"}})
+	if !errors.Is(err, speech.ErrModelNotFound) {
+		t.Fatalf("missing files: %v", err)
+	}
+}
+
+func TestXASRZipformerRequiredFiles(t *testing.T) {
+	names := []string{"encoder-epoch-99-avg-1.int8.onnx", "decoder-epoch-99-avg-1.onnx", "joiner-epoch-99-avg-1.int8.onnx", "tokens.txt"}
+	for _, missing := range names {
+		t.Run(missing, func(t *testing.T) {
+			dir := t.TempDir()
+			for _, name := range names {
+				if name != missing {
+					if err := os.WriteFile(filepath.Join(dir, name), []byte("x"), 0600); err != nil {
+						t.Fatal(err)
+					}
+				}
+			}
+			if _, err := resolveXASRZipformerFiles(dir); !errors.Is(err, speech.ErrModelNotFound) {
+				t.Fatalf("missing %s: %v", missing, err)
+			}
+		})
+	}
+}
+
+func TestXASRZipformerNativeIntegration(t *testing.T) {
+	dir, wav := os.Getenv("VOXKITE_X_ASR_DIR"), os.Getenv("VOXKITE_X_ASR_WAV")
+	if dir == "" || wav == "" {
+		t.Skip("VOXKITE_X_ASR_DIR and VOXKITE_X_ASR_WAV required")
+	}
+	p := NewProvider(Options{ITN: true, Warmup: true})
+	m, err := p.Load(context.Background(), speech.ModelSpec{ID: XASRZipformerModelID, Path: dir})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer m.Close()
+	result, err := m.Decode(context.Background(), readFixture(t, wav), asr.DecodeOptions{Language: "auto", ITN: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Logf("text: %q", result.Text)
+	if result.Text == "" || !strings.ContainsAny(result.Text, "，。！？,.") {
+		t.Fatalf("expected punctuated transcript, got: %q", result.Text)
+	}
+	if _, err := m.Decode(context.Background(), speech.AudioBuffer{}, asr.DecodeOptions{Language: "ja"}); !errors.Is(err, speech.ErrUnsupported) {
+		t.Fatalf("unsupported language: %v", err)
+	}
+}

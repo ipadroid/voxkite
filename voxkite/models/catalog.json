@@ -4359,6 +4359,186 @@
       "verified_at": "",
       "verified_by": "",
       "evidence": "evidence/G25-NATIVE.md"
+    },
+    {
+      "id": "x-asr-zipformer-zh-en-punct-int8",
+      "version": "2026-06-03",
+      "provider": "sherpa-onnx",
+      "task": "asr",
+      "format": "onnx",
+      "quantization": "int8",
+      "files": [
+        {
+          "relative_path": "encoder-epoch-99-avg-1.int8.onnx",
+          "size": 161015713,
+          "sha256": "7f6aa62056efd8af9da13e0faa81cd3f284d2fb2e3b63de56fd2dfd3450910dc"
+        },
+        {
+          "relative_path": "decoder-epoch-99-avg-1.onnx",
+          "size": 11309084,
+          "sha256": "72f47405d3c1033bebccbef82f90071e7b4ba3e71b9c986f2b74244b25723aed"
+        },
+        {
+          "relative_path": "joiner-epoch-99-avg-1.int8.onnx",
+          "size": 2581422,
+          "sha256": "aedb7fa697b2ab43f20499826fff7c997eea7d67db77be97769aeeeb726e63b3"
+        },
+        {
+          "relative_path": "tokens.txt",
+          "size": 58806,
+          "sha256": "b818a60878b9aae978cbb8ad594acbd403d76d1af2e31ef4197c84e2dbdba27c"
+        }
+      ],
+      "archive": {
+        "url": "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-x-asr-zipformer-transducer-zh-en-punct-int8-2026-06-03.tar.bz2",
+        "size": 136396739,
+        "sha256": "5d02c36d7b44e886b7c8f0d8e051f8713acab96c264bb6ef9e718be39a6a2224",
+        "strip_prefix": "sherpa-onnx-x-asr-zipformer-transducer-zh-en-punct-int8-2026-06-03",
+        "exclude_paths": [
+          "README.md",
+          "bpe.model",
+          "test_onnx.py",
+          "test_wavs/0.wav",
+          "test_wavs/1.wav",
+          "test_wavs/2.wav",
+          "test_wavs/3.wav"
+        ]
+      },
+      "license": "unknown",
+      "license_url": "",
+      "redistribution": "unknown",
+      "commercial_use": "unknown",
+      "source_url": "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-x-asr-zipformer-transducer-zh-en-punct-int8-2026-06-03.tar.bz2",
+      "source_commit": "",
+      "capabilities": [
+        "offline",
+        "languages:zh,en"
+      ],
+      "native_compat": [],
+      "verification": "unverified",
+      "verified_at": "",
+      "verified_by": "",
+      "evidence": "evidence/X-ASR-ZIPFORMER.md"
+    },
+    {
+      "id": "x-asr-160ms-streaming-zipformer-zh-en-punct-int8",
+      "version": "2026-06-05",
+      "provider": "sherpa-onnx",
+      "task": "asr",
+      "format": "onnx",
+      "quantization": "int8",
+      "files": [
+        {
+          "relative_path": "encoder.int8.onnx",
+          "size": 155278641,
+          "sha256": "68633dced8b8891be5b9309496cd939bbeba9188f1c1774957196f11a491aa25"
+        },
+        {
+          "relative_path": "decoder.onnx",
+          "size": 11309084,
+          "sha256": "a1cbc9eac2d5e3fb6617a218c67ad6daaa7f4e0fd225f08b2c22ab0413c8c257"
+        },
+        {
+          "relative_path": "joiner.int8.onnx",
+          "size": 2581422,
+          "sha256": "aedb7fa697b2ab43f20499826fff7c997eea7d67db77be97769aeeeb726e63b3"
+        },
+        {
+          "relative_path": "tokens.txt",
+          "size": 58806,
+          "sha256": "b818a60878b9aae978cbb8ad594acbd403d76d1af2e31ef4197c84e2dbdba27c"
+        }
+      ],
+      "archive": {
+        "url": "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-x-asr-160ms-streaming-zipformer-transducer-zh-en-punct-int8-2026-06-05.tar.bz2",
+        "size": 133898007,
+        "sha256": "8a6fca056e1a342546edd78be4d50274e2c01898e7b8ae8fc336f6410319c399",
+        "strip_prefix": "sherpa-onnx-x-asr-160ms-streaming-zipformer-transducer-zh-en-punct-int8-2026-06-05",
+        "exclude_paths": [
+          "README.md",
+          "bpe.model",
+          "test_onnx.py",
+          "test_wavs/0.wav",
+          "test_wavs/1.wav",
+          "test_wavs/2.wav",
+          "test_wavs/3.wav"
+        ]
+      },
+      "license": "unknown",
+      "license_url": "",
+      "redistribution": "unknown",
+      "commercial_use": "unknown",
+      "source_url": "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-x-asr-160ms-streaming-zipformer-transducer-zh-en-punct-int8-2026-06-05.tar.bz2",
+      "source_commit": "",
+      "capabilities": [
+        "true_streaming",
+        "languages:zh,en"
+      ],
+      "native_compat": [],
+      "verification": "unverified",
+      "verified_at": "",
+      "verified_by": "",
+      "evidence": "evidence/X-ASR-ZIPFORMER.md"
+    },
+    {
+      "id": "x-asr-480ms-streaming-zipformer-zh-en-punct-int8",
+      "version": "2026-06-05",
+      "provider": "sherpa-onnx",
+      "task": "asr",
+      "format": "onnx",
+      "quantization": "int8",
+      "files": [
+        {
+          "relative_path": "encoder.int8.onnx",
+          "size": 155278641,
+          "sha256": "908596dcc137a73b95be908ca55e88caa1b3dbbe8027c171615f4b0609c5eb1e"
+        },
+        {
+          "relative_path": "decoder.onnx",
+          "size": 11309084,
+          "sha256": "a1cbc9eac2d5e3fb6617a218c67ad6daaa7f4e0fd225f08b2c22ab0413c8c257"
+        },
+        {
+          "relative_path": "joiner.int8.onnx",
+          "size": 2581422,
+          "sha256": "aedb7fa697b2ab43f20499826fff7c997eea7d67db77be97769aeeeb726e63b3"
+        },
+        {
+          "relative_path": "tokens.txt",
+          "size": 58806,
+          "sha256": "b818a60878b9aae978cbb8ad594acbd403d76d1af2e31ef4197c84e2dbdba27c"
+        }
+      ],
+      "archive": {
+        "url": "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-x-asr-480ms-streaming-zipformer-transducer-zh-en-punct-int8-2026-06-05.tar.bz2",
+        "size": 133895136,
+        "sha256": "fa5f63d618e5a01526e275a358bb7772e403f84808a4769fba52cffd8160bf74",
+        "strip_prefix": "sherpa-onnx-x-asr-480ms-streaming-zipformer-transducer-zh-en-punct-int8-2026-06-05",
+        "exclude_paths": [
+          "README.md",
+          "bpe.model",
+          "test_onnx.py",
+          "test_wavs/0.wav",
+          "test_wavs/1.wav",
+          "test_wavs/2.wav",
+          "test_wavs/3.wav"
+        ]
+      },
+      "license": "unknown",
+      "license_url": "",
+      "redistribution": "unknown",
+      "commercial_use": "unknown",
+      "source_url": "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-x-asr-480ms-streaming-zipformer-transducer-zh-en-punct-int8-2026-06-05.tar.bz2",
+      "source_commit": "",
+      "capabilities": [
+        "true_streaming",
+        "languages:zh,en"
+      ],
+      "native_compat": [],
+      "verification": "unverified",
+      "verified_at": "",
+      "verified_by": "",
+      "evidence": "evidence/X-ASR-ZIPFORMER.md"
     }
   ]
 }

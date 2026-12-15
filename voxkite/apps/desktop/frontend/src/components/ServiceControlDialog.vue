@@ -6,6 +6,7 @@ import StatusIndicator from './StatusIndicator.vue'
 import { useModelsStore } from '@/stores/models'
 import { usePreferenceStore } from '@/stores/preferences'
 import { useRuntimeStore } from '@/stores/runtime'
+import { isStreamingAsrModel, ZIPFORMER_STREAMING_MODEL_ID } from '@/stores/speech'
 import { useDialogFocus } from '@/composables/useDialogFocus'
 
 const { t } = useI18n()
@@ -61,10 +62,9 @@ watch(
   { immediate: true }
 )
 
-const STREAMING_MODEL_ID = 'zipformer-streaming-zh-en'
 // 用途按任务类型中文化；流式模型单列为字幕用途。界面不展示内部占用计数，只显示空闲/使用中。
-function purposeLabel(model: { id: string; task: string }): string {
-  if (model.id === STREAMING_MODEL_ID) return t('serviceDialog.purposeCaption')
+function purposeLabel(model: { id: string; task: string; capabilities?: string[] }): string {
+  if (isStreamingAsrModel(model)) return t('serviceDialog.purposeCaption')
   switch ((model.task || '').toLowerCase()) {
     case 'asr':
       return t('serviceDialog.purposeAsr')
@@ -82,9 +82,9 @@ function purposeLabel(model: { id: string; task: string }): string {
   }
 }
 
-function preferredModelIdFor(model: { id: string; task: string }): string {
+function preferredModelIdFor(model: { id: string; task: string; capabilities?: string[] }): string {
   const audio = prefStore.preferences.audio
-  if (model.id === STREAMING_MODEL_ID) return audio.captionModel || STREAMING_MODEL_ID
+  if (isStreamingAsrModel(model)) return audio.captionModel || ZIPFORMER_STREAMING_MODEL_ID
   switch ((model.task || '').toLowerCase()) {
     case 'asr':
       return audio.asrModel || store.snapshot.capabilities.asr.modelId || ''

@@ -533,8 +533,8 @@ func TestLoadRepositoryCatalog(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Load: %v", err)
 	}
-	if len(c.Entries) != 13 {
-		t.Fatalf("len(Entries) = %d, want 13", len(c.Entries))
+	if len(c.Entries) != 16 {
+		t.Fatalf("len(Entries) = %d, want 16", len(c.Entries))
 	}
 	byID := map[string]Entry{}
 	for _, e := range c.Entries {

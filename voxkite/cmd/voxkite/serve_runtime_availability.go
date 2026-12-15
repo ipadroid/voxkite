@@ -81,7 +81,7 @@ func (r *serveRuntime) offlineASRSupported(entry model.Entry, live speech.ModelC
 	if err != nil {
 		return false
 	}
-	if r.config.ASR.ITN && !capability.ITN && !resolver.ParakeetITNDisabled(entry) {
+	if r.config.ASR.ITN && !capability.ITN && !resolver.ParakeetITNDisabled(entry) && entry.ID != sherpa.XASRZipformerModelID {
 		return false
 	}
 	// The additional offline provider family uses the configured language
@@ -90,15 +90,23 @@ func (r *serveRuntime) offlineASRSupported(entry model.Entry, live speech.ModelC
 	return language == "" || language == "auto" || slices.Contains(capability.Languages, language)
 }
 
-// Without per-entry loader options, Sherpa's online transducer uses these
-// manifest paths. A catalog label alone cannot select a different layout.
+// hasOnlineASRFiles 校验在线 transducer 模型是否具备完整的 encoder/decoder/joiner/tokens 四件套。
 func hasOnlineASRFiles(entry model.Entry) bool {
-	for _, path := range []string{"encoder-epoch-99-avg-1.onnx", "decoder-epoch-99-avg-1.onnx", "joiner-epoch-99-avg-1.onnx", "tokens.txt"} {
-		if !slices.ContainsFunc(entry.Files, func(file model.FileEntry) bool { return file.RelativePath == path }) {
-			return false
+	var hasEnc, hasDec, hasJoin, hasTok bool
+	for _, file := range entry.Files {
+		p := file.RelativePath
+		switch {
+		case p == "tokens.txt":
+			hasTok = true
+		case strings.HasPrefix(p, "encoder") && strings.HasSuffix(p, ".onnx"):
+			hasEnc = true
+		case strings.HasPrefix(p, "decoder") && strings.HasSuffix(p, ".onnx"):
+			hasDec = true
+		case strings.HasPrefix(p, "joiner") && strings.HasSuffix(p, ".onnx"):
+			hasJoin = true
 		}
 	}
-	return true
+	return hasEnc && hasDec && hasJoin && hasTok
 }
 
 func (r *serveRuntime) asrVADAvailable(caps speech.Capabilities, resolver embedded.CatalogResolver) bool {
