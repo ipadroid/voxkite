@@ -5,11 +5,26 @@ description: 转写音视频、区分实时录音与文件、导出带时间戳�
 
 ## 转写已有文件
 
+<figure className="vox-docshot">
+  <a href="/screenshots/transcription-zh.webp"><img src="/screenshots/transcription-zh.webp" alt="文件转写队列与原文、时间戳和字幕导出" width="1440" height="1040" loading="lazy" /></a>
+  <figcaption>在「语音转写 → 文件转写」添加音视频，选中已完成的任务。（当前桌面界面，演示数据）</figcaption>
+</figure>
+
 1. 到「语音转写 → 文件转写」，选择语言、模型和文字处理方式。这些设置用于随后添加的文件，不改变实时录音设置。
 2. 拖入文件或点「添加音视频」，可一次添加多个文件。当前界面支持 WAV、MP3、M4A、FLAC、OGG、AAC、MP4、MOV、WEBM，单个文件上限 500 MiB。
 3. 等待解码和转写。查看原文与整理稿，必要时编辑，复制或导出 TXT；有时间戳时可导出 SRT 或 WebVTT。字幕保留原文时间轴，不会自动映射你对编辑稿做的修改。
 4. 失败可重试。清理已结束任务前，先保存未确认的编辑稿。
 
+<figure className="vox-docshot vox-docshot-detail">
+  <a href="/screenshots/transcription-result-zh.webp"><img src="/screenshots/transcription-result-zh.webp" alt="原文分段时间戳与 SRT、WebVTT 导出按钮" loading="lazy" /></a>
+  <figcaption>选中有时间戳的文件后，在结果区查看原文并导出 SRT 或 WebVTT。（当前桌面界面，演示数据）</figcaption>
+</figure>
+
 ## 实时录音与悬浮字幕
+
+<figure className="vox-docshot">
+  <a href="/screenshots/captions-zh.webp"><img src="/screenshots/captions-zh.webp" alt="实时录音页的实时字幕入口" width="1440" height="1040" loading="lazy" /></a>
+  <figcaption>在「语音转写 → 实时录音」点「悬浮字幕」来启动字幕模式。（当前桌面界面，演示数据）</figcaption>
+</figure>
 
 在「语音转写 → 实时录音」选择输入设备、语言和适用模型。桌面实时字幕与文件转写的模型选择分开；真流式模型用于字幕，普通离线识别模型用于文件。显示的中途结果可能在后续识别中再调整。

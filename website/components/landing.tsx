@@ -34,6 +34,18 @@ export function Landing({ lang }: { lang: Lang }) {
           </Link>;
         })}</div>
       </section>
+      <section className="vox-section" aria-labelledby="vox-tour">
+        <h2 id="vox-tour">{lang === 'zh' ? '操作界面' : 'Product tour'}</h2>
+        <p className="vox-tour-note">{lang === 'zh' ? '当前桌面界面，以示例数据展示。点击打开对应操作说明。' : 'Current desktop UI with demo data. Select a screen to open its guide.'}</p>
+        <div className="vox-tour">
+          {[t.cards[0], t.cards[1], t.cards[3]].map((card) => (
+            <Link key={card.slug} href={`/${lang}/docs/${card.slug}`} className="vox-tour-item">
+              <img src={`/screenshots/${card.slug}-${lang}.webp`} alt={card.title} width={1440} height={1040} loading="lazy" />
+              <span>{card.title}<ArrowUpRight size={15} aria-hidden="true" /></span>
+            </Link>
+          ))}
+        </div>
+      </section>
       <section className="vox-section vox-faq" aria-labelledby="vox-faq">
         <h2 id="vox-faq">{lang === 'zh' ? '常见问题' : 'Common questions'}</h2>
         {t.faq.map(({ q, a }) => <details key={q}><summary>{q}</summary><p>{a}</p></details>)}

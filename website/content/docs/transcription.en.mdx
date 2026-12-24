@@ -5,11 +5,26 @@ description: Transcribe media, separate live and file settings, and export timed
 
 ## Transcribe existing files
 
+<figure className="vox-docshot">
+  <a href="/screenshots/transcription-en.webp"><img src="/screenshots/transcription-en.webp" alt="File transcription queue with transcript, timestamps, and caption exports" width="1440" height="1040" loading="lazy" /></a>
+  <figcaption>In Transcription → Files, add your media, then select a completed file. (Current desktop UI, demo data.)</figcaption>
+</figure>
+
 1. Open **Transcription → File transcription**. Set the language, model, and text mode. These choices apply to new files, not microphone recordings.
 2. Drag files into the queue or use the add button. The current UI accepts WAV, MP3, M4A, FLAC, OGG, AAC, MP4, MOV, and WEBM, up to 500 MiB per file.
 3. Wait for decoding and recognition. Review the original and processed text, edit if needed, then copy or export TXT. SRT and WebVTT are available when timestamps exist. Captions keep the original transcript's timestamps; edits are not retimed automatically.
 4. Retry failed items. Save any unsaved draft before clearing completed jobs.
 
+<figure className="vox-docshot vox-docshot-detail">
+  <a href="/screenshots/transcription-result-en.webp"><img src="/screenshots/transcription-result-en.webp" alt="Original transcript with timestamps and SRT/WebVTT export buttons" loading="lazy" /></a>
+  <figcaption>Select a file with timestamps, then use the results panel to view the original transcript and export SRT or WebVTT. (Current desktop UI, demo data.)</figcaption>
+</figure>
+
 ## Live recording and floating captions
+
+<figure className="vox-docshot">
+  <a href="/screenshots/captions-en.webp"><img src="/screenshots/captions-en.webp" alt="Live captions entry point on the microphone recording view" width="1440" height="1040" loading="lazy" /></a>
+  <figcaption>Open Transcription → Live recording and choose Floating captions to start caption mode. (Current desktop UI, demo data.)</figcaption>
+</figure>
 
 Open **Transcription → Live recording** and select an input device, language, and compatible model. True-streaming caption models are selected separately from offline file-transcription models. Interim results can change as the recognizer gets more context.

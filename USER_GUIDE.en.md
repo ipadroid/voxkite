@@ -36,6 +36,10 @@ Follow signing, notarization, and install instructions for the build you chose. 
 
 ### Hold to speak or toggle recording
 
+![Hold-to-talk and toggle recording shortcuts](website/public/screenshots/dictation-en.webp)
+
+*In Dictation, configure the shortcuts for hold-to-talk and toggle recording separately. (Current desktop UI, demo data.)*
+
 Configure the two shortcuts separately in Dictation: one to hold while recording and release to finish, and one to press once to start and again to stop. Check your current key bindings rather than assuming the defaults. VoxKite verifies the original destination before delivery. If you switch focus, do not assume text was pasted; copy the last result and paste it manually.
 
 ### Pick a text mode
@@ -50,16 +54,32 @@ Use the personal dictionary for recurring names and terms. Dictation history is 
 
 ## Transcribe existing files
 
+![File transcription queue with transcript, timestamps, and caption exports](website/public/screenshots/transcription-en.webp)
+
+*In Transcription → Files, add your media, then select a completed file. (Current desktop UI, demo data.)*
+
 1. Open **Transcription → File transcription**. Set the language, model, and text mode. These choices apply to new files, not microphone recordings.
 2. Drag files into the queue or use the add button. The current UI accepts WAV, MP3, M4A, FLAC, OGG, AAC, MP4, MOV, and WEBM, up to 500 MiB per file.
 3. Wait for decoding and recognition. Review the original and processed text, edit if needed, then copy or export TXT. SRT and WebVTT are available when timestamps exist. Captions keep the original transcript's timestamps; edits are not retimed automatically.
 4. Retry failed items. Save any unsaved draft before clearing completed jobs.
 
+![Original transcript with timestamps and SRT/WebVTT export buttons](website/public/screenshots/transcription-result-en.webp)
+
+*Select a file with timestamps, then use the results panel to view the original transcript and export SRT or WebVTT. (Current desktop UI, demo data.)*
+
 ### Live recording and floating captions
+
+![Live captions entry point on the microphone recording view](website/public/screenshots/captions-en.webp)
+
+*Open Transcription → Live recording and choose Floating captions to start caption mode. (Current desktop UI, demo data.)*
 
 Open **Transcription → Live recording** and select an input device, language, and compatible model. True-streaming caption models are selected separately from offline file-transcription models. Interim results can change as the recognizer gets more context.
 
 ## Read aloud
+
+![Read Aloud text, voice, and speed controls](website/public/screenshots/read-aloud-en.webp)
+
+*Paste text, choose a voice and speed, then use Synthesize & Play. Export when you need a reusable audio file. (Current desktop UI, demo data.)*
 
 1. In Models, install a speech synthesis model that supports your text, such as Kokoro.
 2. Open **Read Aloud**, paste or type text, and pick a language, voice, and speed. Availability depends on the installed model.
@@ -69,6 +89,10 @@ Open **Transcription → Live recording** and select an input device, language, 
 If vowel or word pronunciation is unusual at reduced speed, compare it at normal speed first, then try another voice or model.
 
 ## Manage models
+
+![Model library with capability, installation, and residency states](website/public/screenshots/models-en.webp)
+
+*Expand the model guide to compare recommended, installed, loaded, and missing models by task. (Current desktop UI, demo data.)*
 
 Filter the model library by capability. Review the license before an initial download. An installed model need not already be loaded: it can load on first use, or manually where the UI offers that action. Releasing idle memory keeps the downloaded files on disk.
 

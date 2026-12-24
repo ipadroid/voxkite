@@ -35,3 +35,15 @@
 .vox-download .vox-lede { color: var(--color-fd-muted-foreground); }
 @media (max-width: 880px) { .vox-hero { grid-template-columns: 1fr; } .vox-cards { grid-template-columns: repeat(2,minmax(0,1fr)); } }
 @media (max-width: 480px) { .vox-cards { grid-template-columns: 1fr; } .vox { padding: 14px; } .vox-hero { padding: 22px; gap: 24px; } }
+
+.vox-tour { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: 13px; }
+.vox-tour-note { color: var(--color-fd-muted-foreground); font-size: 14px; margin: -8px 0 14px; }
+.vox-tour-item { display: block; overflow: hidden; border: 1px solid var(--color-fd-border); border-radius: 15px; background: var(--color-fd-card); }
+.vox-tour-item:hover { border-color: var(--color-fd-primary); }
+.vox-tour-item img { display: block; width: 100%; height: auto; background: #f5f8ff; }
+.vox-tour-item span { display: flex; justify-content: space-between; gap: 10px; align-items: center; border-top: 1px solid var(--color-fd-border); padding: 11px 14px; font-weight: 680; font-size: 14px; }
+.vox-docshot { margin-block: 1.25rem 1.75rem; }
+.vox-docshot img { width: 100%; height: auto; border: 1px solid var(--color-fd-border); border-radius: 12px; }
+.vox-docshot-detail { max-width: 26rem; }
+.vox-docshot figcaption { color: var(--color-fd-muted-foreground); font-size: .9rem; }
+@media (max-width: 620px) { .vox-tour { grid-template-columns: 1fr; } }
