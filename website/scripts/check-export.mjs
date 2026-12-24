@@ -10,6 +10,8 @@ for (const lang of ['zh', 'en']) {
     assert.match(html, new RegExp('<html lang="' + htmlLang + '"'), page);
     assert.match(html, /<title>[^<]*VoxKite/, page);
     if (!route || route === 'docs') assert.match(html, /voxkite-home\.webp/, page);
+    if (route === 'docs/transcription') assert.match(html, /live-caption-capsule\.png/, page);
+    if (route === 'docs/dictation') assert.match(html, /dictation-copy-capsule\.png/, page);
     assert.ok(!/fleetkite/i.test(html), page + ' retains reference-site content');
   }
 }
