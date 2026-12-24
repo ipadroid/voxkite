@@ -1,0 +1,13 @@
+{
+  "title": "User Guide",
+  "pages": [
+    "index",
+    "getting-started",
+    "dictation",
+    "transcription",
+    "read-aloud",
+    "models",
+    "developer",
+    "troubleshooting"
+  ]
+}

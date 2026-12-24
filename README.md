@@ -1,4 +1,8 @@
-# Voxkite
+# VoxKite
+
+[English](README.en.md) · [中文官网](https://voxkite.pages.dev/zh) · [桌面用户手册](USER_GUIDE.md) · [语音运行时手册](voxkite/docs/USER-GUIDE.md)
+
+VoxKite 桌面端提供系统听写、实时字幕、音视频转写、语音朗读和按需模型管理。第一次用请先阅读[安装与验证](https://voxkite.pages.dev/zh/docs/getting-started)。
 
 Voxkite 是本地优先、离线运行的语音运行时（Go）：在本机进程内或隔离的
 worker 子进程里做语音转写（ASR + VAD）、语音合成（TTS）、文本改写

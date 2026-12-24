@@ -1,0 +1,37 @@
+@import 'tailwindcss';
+@import 'fumadocs-ui/css/neutral.css';
+@import 'fumadocs-ui/css/preset.css';
+
+:root { --color-fd-primary: #234fd3; }
+.dark { --color-fd-primary: #aabaff; }
+.vox { --vox-accent: #234fd3; max-width: 1220px; width: 100%; margin: 0 auto; padding: clamp(20px, 4vw, 60px); }
+.vox-hero { display: grid; grid-template-columns: 0.92fr 1.08fr; gap: 34px; align-items: center; padding: clamp(22px, 4vw, 48px); border-radius: 26px; border: 1px solid #d9e4fb; color: #131d36; background: radial-gradient(ellipse at 90% 5%, #e1e5ff, transparent 58%), linear-gradient(130deg, #f4f8ff, #eef4ff); }
+.vox-eyebrow { display: flex; align-items: center; gap: 9px; letter-spacing: 0.14em; font-size: 12px; font-weight: 750; color: #244798; }
+.vox-eyebrow span { width: 9px; height: 9px; border-radius: 50%; background: #315cf5; box-shadow: 0 0 0 4px #d7e0ff; }
+.vox h1 { white-space: pre-line; text-wrap: balance; font-size: clamp(32px, 4vw, 56px); font-weight: 790; line-height: 1.05; letter-spacing: -.065em; margin: 18px 0; }
+.vox-lede { font-size: clamp(15px, 1.2vw, 18px); line-height: 1.72; color: #45536c; max-width: 44rem; }
+.vox-actions { display: flex; flex-wrap: wrap; gap: 12px; margin: 25px 0 0; }
+.vox-actions a { display: inline-flex; min-height: 42px; align-items: center; justify-content: center; gap: 7px; border-radius: 11px; padding: 10px 14px; font-weight: 700; font-size: 14px; }
+.vox-primary { background: #234fd3; color: white; }
+.vox-secondary { color: #244798; border: 1px solid #c1cff0; background: #f9fbff; }
+.vox a:focus-visible, .vox summary:focus-visible { outline: 3px solid #315cf5; outline-offset: 3px; }
+.vox-primary:hover { background: #1b3dad; }
+.vox-secondary:hover { background: #e5ebff; }
+.vox-figure { margin: 0; min-width: 0; }
+.vox-figure img { width: 100%; height: auto; border-radius: 14px; border: 1px solid #bac8e6; box-shadow: 0 12px 32px #284f9840; }
+.vox-figure figcaption { padding-top: 10px; font-size: 12px; color: #43547a; text-align: center; }
+.vox-section { margin-top: 44px; }
+.vox h2 { margin: 0 0 16px; font-size: clamp(22px, 2.4vw, 31px); font-weight: 760; letter-spacing: -.035em; }
+.vox-cards { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 13px; }
+.vox-card { display: flex; flex-direction: column; gap: 10px; padding: 19px; border: 1px solid var(--color-fd-border); border-radius: 15px; background: var(--color-fd-card); }
+.vox-card svg { color: var(--color-fd-primary); }
+.vox-card h3 { font-size: 16px; font-weight: 710; line-height: 1.3; }
+.vox-card p, .vox-faq p { color: var(--color-fd-muted-foreground); font-size: 14px; line-height: 1.6; }
+.vox-card:hover { border-color: var(--color-fd-primary); }
+.vox-faq details { border-top: 1px solid var(--color-fd-border); padding: 14px 0; }
+.vox-faq summary { cursor: pointer; font-weight: 700; }
+.vox-faq p { margin-top: 7px; }
+.vox-footer { display: flex; justify-content: space-between; margin-top: 36px; padding-top: 16px; border-top: 1px solid var(--color-fd-border); }
+.vox-download .vox-lede { color: var(--color-fd-muted-foreground); }
+@media (max-width: 880px) { .vox-hero { grid-template-columns: 1fr; } .vox-cards { grid-template-columns: repeat(2,minmax(0,1fr)); } }
+@media (max-width: 480px) { .vox-cards { grid-template-columns: 1fr; } .vox { padding: 14px; } .vox-hero { padding: 22px; gap: 24px; } }

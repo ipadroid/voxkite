@@ -1,0 +1,19 @@
+---
+title: CLI 与本地 API
+description: 查看 CLI，检查能力并安全使用本机服务。
+---
+
+如果你的发行包包含 CLI，先确认是预期版本。命令取决于构建，不要把 mock 构建的输出当成真实识别。
+
+```sh
+voxkite version
+voxkite --help
+voxkite doctor --help
+voxkite models list --help
+```
+
+如需 HTTP 集成，把服务绑定到 `127.0.0.1`，仅供本机程序访问。不要公开端口、把令牌写进网页，或把包含令牌的日志用于排查。
+
+- `/healthz`：服务进程是否活着。
+- `/readyz`：是否具备服务请求的条件。
+- 文件转写、朗读和文本处理可用的能力取决于当前构建及已安装的模型。

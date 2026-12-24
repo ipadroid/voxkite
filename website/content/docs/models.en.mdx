@@ -1,0 +1,16 @@
+---
+title: Manage models
+description: Use the right models for offline ASR, live captions, read aloud, text, and embeddings.
+---
+
+Filter the model library by capability. Review the license before an initial download. An installed model need not already be loaded: it can load on first use, or manually where the UI offers that action. Releasing idle memory keeps the downloaded files on disk.
+
+| Task | Example model or family |
+| --- | --- |
+| Offline transcription and dictation | SenseVoice Small INT8, with Silero VAD where required |
+| Live captions | Streaming Zipformer; check caption compatibility in your catalogue |
+| Read aloud | Kokoro 82M; languages and voices depend on the selected model |
+| Smart correction or rewrite | A configured local text model; Fast Correction does not need an LLM |
+| Semantic vectors | A compatible embedding model through the CLI or local service |
+
+The bundled catalogue depends on app version. Use it for size, license, checksums, and compatibility. If an installed model is unavailable, refresh, check the model directory and local service, and avoid deleting and reinstalling everything as a first step. For offline import, check `voxkite models --help` for your build.

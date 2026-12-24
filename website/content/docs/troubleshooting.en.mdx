@@ -1,0 +1,15 @@
+---
+title: Troubleshooting
+description: Check the microphone, delivery, models, and local service separately.
+---
+
+| Symptom | Check first |
+| --- | --- |
+| No recording waveform | Check Microphone permission, the selected input device, and input level. Try dictation on Home to isolate other apps. |
+| Transcription appears, but nothing reaches another app | Check Accessibility and Input Monitoring. Confirm the target still has focus; try copying the last result. |
+| Model download or verification fails | Check whether the catalogue's source is reachable and the model directory is writable with enough space. Do not disable HTTPS or file verification. |
+| A downloaded model is unavailable | Check capability compatibility, whether the model is loaded, and the local service status. |
+| Wrong language or missing punctuation | Check the chosen recognition language and model. Review raw output before applying text processing. |
+| SRT / WebVTT is unavailable | The result may not have timestamps. Export TXT instead. |
+
+When reporting a problem, include the app build, macOS version, CPU architecture, model, and minimal steps. Remove tokens, personal paths, private recordings, and private transcript text.

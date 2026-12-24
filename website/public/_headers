@@ -1,0 +1,9 @@
+# Fingerprinted assets under /_next/static never change under the same name,
+# so they can be cached forever. Everything else is either a page or a file
+# whose name is stable, so it is revalidated on every visit.
+/_next/static/*
+  Cache-Control: public, max-age=31536000, immutable
+
+/*
+  X-Content-Type-Options: nosniff
+  Referrer-Policy: strict-origin-when-cross-origin

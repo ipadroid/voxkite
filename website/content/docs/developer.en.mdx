@@ -1,0 +1,19 @@
+---
+title: CLI and local API
+description: Inspect the CLI, inspect capabilities, and use the local service safely.
+---
+
+If your package includes the CLI, verify that it is the build you intend to use. CLI commands depend on the build; mock output does not demonstrate real recognition.
+
+```sh
+voxkite version
+voxkite --help
+voxkite doctor --help
+voxkite models list --help
+```
+
+For HTTP integration, keep the service bound to `127.0.0.1` for local clients. Do not expose the port or reveal tokens in webpages, diagnostics, screenshots, or logs.
+
+- `/healthz`: whether the process is alive.
+- `/readyz`: whether the service is ready to handle requests.
+- Transcription, synthesis, and text capabilities depend on your build and installed models.

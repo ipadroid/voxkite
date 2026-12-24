@@ -1,0 +1,9 @@
+node_modules/
+.next/
+.source/
+out/
+next-env.d.ts
+*.tsbuildinfo
+.wrangler/
+
+__pycache__/
