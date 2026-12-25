@@ -71,17 +71,28 @@ for (const v of vendors) await collect('go', 'toolchain-' + v, join(goRoot, 'src
 
 const frontend = resolve('voxkite/apps/desktop/frontend')
 const packages = JSON.parse(cmd('pnpm', ['list', '--prod', '--depth', 'Infinity', '--json'], { cwd: frontend }))
-async function walk(deps) {
+async function walk(deps, optional = new Set()) {
   for (const [key, item] of Object.entries(deps ?? {})) {
-    if (!item.path) throw new Error('Unresolved production dependency ' + key)
-    const pkg = JSON.parse(await readFile(join(item.path, 'package.json'), 'utf8'))
+    if (!item.path) {
+      if (optional.has(key)) continue
+      throw new Error('Unresolved production dependency ' + key)
+    }
+    let pkg
+    try {
+      pkg = JSON.parse(await readFile(join(item.path, 'package.json'), 'utf8'))
+    } catch (error) {
+      // pnpm list includes optional packages for other OS/CPU targets even
+      // when those packages were intentionally not installed.
+      if (error.code === 'ENOENT' && optional.has(key)) continue
+      throw error
+    }
     const id = pkg.name + '@' + pkg.version
     const already = seen.has('npm-' + id.replace(/[^a-zA-Z0-9_.@-]/g, '_'))
     if (!already) {
       const fallback = pkg.license === 'MIT' ? npmLicenseFallback[id] : null
       await collect('npm', id, item.path, fallback)
-      await walk(item.dependencies)
-      await walk(item.optionalDependencies)
+      await walk(item.dependencies, new Set(Object.keys(pkg.optionalDependencies ?? {})))
+      await walk(item.optionalDependencies, new Set(Object.keys(item.optionalDependencies ?? {})))
     }
   }
 }
