@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
+import { createHash } from 'node:crypto'
 import { cp, mkdir, readFile, readdir, writeFile } from 'node:fs/promises'
 import { basename, join, resolve } from 'node:path'
 
@@ -7,6 +8,19 @@ const root = resolve(process.argv[2])
 await mkdir(root)
 const manifest = new Set()
 const seen = new Set()
+// These exact MIT npm tarballs omit their upstream LICENSE files.
+const npmLicenseFallback = {
+  '@wailsio/runtime@3.1.0': {
+    file: 'third_party/licenses/github.com_wailsapp_wails_v3@v3.1.0.LICENSE',
+    source: 'https://github.com/wailsapp/wails/blob/4b454e443f6f11ccb64679c5c3d3f3bf5e6fb440/LICENSE',
+    sha256: 'cede95c28e6e9d67d1c1e49e8ba3c20250c7d4080c3faca1579b6732327ae40d',
+  },
+  '@vue/devtools-api@6.6.4': {
+    file: 'third_party/licenses/npm_vue-devtools-api@6.6.4.LICENSE',
+    source: 'https://github.com/vuejs/devtools-v6/blob/df6ab6bb7791a7a525a97990de73b3ea5e9a1941/LICENSE',
+    sha256: '050bbca6960784db52ff387271bf2ecc5cbed7cf8581b415d528a6ecb6585015',
+  },
+}
 const licenseNames = /^(?:licen[cs]e|copying|notice|copyright|patents|unlicense)(?:$|[._ -])/i
 async function collect(kind, id, directory, fallback = null) {
   const safe = id.replace(/[^a-zA-Z0-9_.@-]/g, '_')
@@ -20,8 +34,10 @@ async function collect(kind, id, directory, fallback = null) {
   assert.ok(files.length || fallback, 'Missing source license: ' + id)
   await mkdir(dest)
   if (!files.length) {
-    await cp(fallback, join(dest, 'LICENSE'))
-    await writeFile(join(dest, 'SOURCE.txt'), 'https://github.com/wailsapp/wails/blob/v3.1.0/LICENSE\n')
+    const license = await readFile(fallback.file)
+    assert.equal(createHash('sha256').update(license).digest('hex'), fallback.sha256, 'Upstream notice digest mismatch: ' + id)
+    await writeFile(join(dest, 'LICENSE'), license)
+    await writeFile(join(dest, 'SOURCE.txt'), fallback.source + '\n')
   }
   for (const file of files) {
     await cp(join(directory, file), join(dest, file), { dereference: true })
@@ -62,9 +78,7 @@ async function walk(deps) {
     const id = pkg.name + '@' + pkg.version
     const already = seen.has('npm-' + id.replace(/[^a-zA-Z0-9_.@-]/g, '_'))
     if (!already) {
-      const fallback = id === '@wailsio/runtime@3.1.0' && pkg.license === 'MIT'
-        ? resolve('third_party/licenses/github.com_wailsapp_wails_v3@v3.1.0.LICENSE')
-        : null
+      const fallback = pkg.license === 'MIT' ? npmLicenseFallback[id] : null
       await collect('npm', id, item.path, fallback)
       await walk(item.dependencies)
       await walk(item.optionalDependencies)
