@@ -26,7 +26,7 @@ export function baseOptions(locale: string): BaseLayoutProps {
       },
       {
         type: 'main',
-        text: lang === 'zh' ? '安装' : 'Install',
+        text: lang === 'zh' ? '下载' : 'Downloads',
         url: `/${lang}/download`,
       },
       {

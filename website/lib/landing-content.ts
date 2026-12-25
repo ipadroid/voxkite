@@ -4,7 +4,7 @@ export const landing = {
     title: `说出来，
 在本机转文字。`,
     subtitle: '在当前应用里听写、批量转写音视频、查看实时字幕，或者把文字读出来。安装模型后，本地推理无需上传内容。',
-    guide: '打开用户手册', setup: '安装与验证', shot: 'VoxKite 2.0 桌面首页，中文界面',
+    guide: '打开用户手册', setup: '下载与安装', shot: 'VoxKite 2.0 桌面首页，中文界面',
     section: '四条语音工作流',
     cards: [
       { title: '系统听写', detail: '用快捷键录音，让文字落到经确认的输入目标。', slug: 'dictation' },
@@ -14,7 +14,7 @@ export const landing = {
     ],
     faq: [
       { q: '可以离线使用吗？', a: '模型首次下载需要网络。安装并校验后，本地听写、转写和朗读可离线执行。不要把可选的远程配置当作离线模式。' },
-      { q: '没有桌面安装包怎么办？', a: '本网站暂不提供公开安装包。已有内部安装包的用户请按随包说明验证；未验证的平台不作为支持承诺。' },
+      { q: '没有桌面安装包怎么办？', a: '查看「下载与版本」发布的文件和系统要求。若没有适合的安装包，请勿安装未经验证的版本。' },
     ],
   },
   en: {
@@ -22,7 +22,7 @@ export const landing = {
     title: `Speak here.
 Keep it on your Mac.`,
     subtitle: 'Dictate into the app you are using, batch-transcribe media, follow live captions, and read text aloud. With models installed, local inference does not need to upload your content.',
-    guide: 'Read the user guide', setup: 'Install and verify', shot: 'VoxKite 2.0 desktop home screen (Chinese interface)',
+    guide: 'Read the user guide', setup: 'Download and install', shot: 'VoxKite 2.0 desktop home screen (Chinese interface)',
     section: 'Four everyday voice workflows',
     cards: [
       { title: 'System dictation', detail: 'Record with a shortcut and deliver text only to a verified target.', slug: 'dictation' },
@@ -32,7 +32,7 @@ Keep it on your Mac.`,
     ],
     faq: [
       { q: 'Can I use it offline?', a: 'Initial model downloads need a connection. Once installed and verified, local dictation, transcription, and read aloud can run offline. Optional remote configurations are not offline mode.' },
-      { q: 'What if there is no matching desktop package?', a: 'A public installer is not currently listed on this website. If you already received a package, follow its install notes. Unverified platforms are not a support promise.' },
+      { q: 'What if there is no matching desktop package?', a: 'Check Downloads & releases for available files and system requirements. If none match, do not install an unverified package.' },
     ],
   },
 } as const;

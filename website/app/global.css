@@ -47,3 +47,15 @@
 .vox-docshot-detail { max-width: 26rem; }
 .vox-docshot figcaption { color: var(--color-fd-muted-foreground); font-size: .9rem; }
 @media (max-width: 620px) { .vox-tour { grid-template-columns: 1fr; } }
+
+.vox-release { max-width: 48rem; border: 1px solid var(--color-fd-border); border-radius: 17px; padding: clamp(16px, 3vw, 30px); background: var(--color-fd-card); }
+.vox-release h2 { margin: 0 0 9px; font-size: clamp(20px, 2.5vw, 26px); font-weight: 760; }
+.vox-release p, .vox-release-version span { color: var(--color-fd-muted-foreground); line-height: 1.65; }
+.vox-release-version { display: flex; align-items: baseline; gap: 12px; flex-wrap: wrap; margin-bottom: 10px; }
+.vox-release-version strong { color: var(--color-fd-primary); font-size: 1.21rem; }
+.vox-release-assets { display: grid; gap: 7px; margin-block: 10px; }
+.vox-release-assets a, .vox-release-notes { display: flex; align-items: center; gap: 7px; min-height: 44px; color: var(--color-fd-primary); overflow-wrap: anywhere; }
+.vox-release-assets a { border-radius: 8px; background: var(--color-fd-muted); padding: 6px 10px; }
+.vox-release-assets svg { flex: none; }
+.vox-release-assets a:hover, .vox-release-notes:hover { text-decoration: underline; }
+.vox-release .vox-secondary { width: fit-content; margin-top: 12px; }
