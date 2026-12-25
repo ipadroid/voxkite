@@ -11,6 +11,7 @@ import time
 app_path = pathlib.Path(sys.argv[1]).resolve()
 version, floor = sys.argv[2:4]
 home = pathlib.Path(sys.argv[4]).resolve()
+expected_arch = {"amd64": "x86_64", "arm64": "arm64"}[sys.argv[5]]
 contents = app_path / "Contents"
 mac = contents / "MacOS"
 libs = contents / "Frameworks"
@@ -28,7 +29,7 @@ def version_tuple(text):
     return tuple((n+[0, 0])[:3])
 
 for path in [*mac.iterdir(), *libs.iterdir()]:
-    assert subprocess.check_output(["lipo", "-archs", path], text=True).strip() == "x86_64"
+    assert subprocess.check_output(["lipo", "-archs", path], text=True).strip() == expected_arch
     loads = subprocess.check_output(["otool", "-l", path], text=True)
     minimums = [v for v in re.findall(r"(?m)^\s*minos\s+(\d+(?:\.\d+)+)", loads)]
     minimums += re.findall(r"LC_VERSION_MIN_MACOSX\s+cmdsize\s+\d+\s+version\s+(\d+(?:\.\d+)+)", loads)
@@ -64,4 +65,4 @@ with tempfile.TemporaryFile() as log:
             except subprocess.TimeoutExpired:
                 desktop.kill()
                 desktop.wait(timeout=5)
-print("Verified archive integrity, Intel Mach-O minimum OS, signing, native CLI/worker and desktop startup.")
+print("Verified archive integrity, native Mach-O minimum OS, signing, native CLI/worker and desktop startup.")

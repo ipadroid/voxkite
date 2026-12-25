@@ -5,10 +5,15 @@ root="$PWD"
 version=$(bash scripts/release/version.sh)
 minimum="${VOXKITE_RELEASE_OS:-15.0}"
 [[ "$minimum" =~ ^[0-9]+\.[0-9]+$ ]]
-test "$(uname -m)" = x86_64
+case "$(uname -m)" in
+  x86_64) arch=amd64 ;;
+  arm64) arch=arm64 ;;
+  *) echo 'Unsupported Mac architecture' >&2; exit 1 ;;
+esac
+test "$arch" = "${VOXKITE_RELEASE_ARCH:-$arch}"
 tmp=$(mktemp -d "${TMPDIR:-/tmp}/voxkite-release.XXXXXX")
 trap 'rm -rf "$tmp"' EXIT
-name="VoxKite-$version-macos-amd64"
+name="VoxKite-$version-macos-$arch"
 mkdir -p "$tmp/package" "$tmp/extracted" "$tmp/home" release/out
 app="$tmp/package/VoxKite.app"
 export MACOSX_DEPLOYMENT_TARGET="$minimum"
@@ -30,9 +35,9 @@ ditto -c -k --sequesterRsrc --keepParent "$tmp/package" "$archive"
 ditto -x -k "$archive" "$tmp/extracted"
 packaged="$tmp/extracted/package/VoxKite.app"
 test -d "$packaged"
-python3 scripts/release/check-macos-app.py "$packaged" "$version" "$minimum" "$tmp/home"
+python3 scripts/release/check-macos-app.py "$packaged" "$version" "$minimum" "$tmp/home" "$arch"
 (
   cd release/out
-  shasum -a 256 "$name.zip" > SHA256SUMS
-  shasum -a 256 -c SHA256SUMS
+  shasum -a 256 "$name.zip" > "$name.zip.sha256"
+  shasum -a 256 -c "$name.zip.sha256"
 )

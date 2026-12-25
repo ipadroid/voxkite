@@ -16,9 +16,15 @@ concurrency:
 
 jobs:
   macos:
-    name: macOS Intel desktop
-    runs-on: macos-15-intel
+    name: macOS desktop • ${{ matrix.arch }}
+    runs-on: ${{ matrix.runner }}
     timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { arch: amd64, runner: macos-15-intel }
+          - { arch: arm64, runner: macos-15 }
     steps:
       - uses: actions/checkout@v4
         with: { persist-credentials: false }
@@ -30,25 +36,25 @@ jobs:
             voxkite/apps/desktop/go.sum
       - uses: actions/setup-node@v4
         with: { node-version: '26' }
-      - name: Build, archive and verify the Intel app
+      - name: Build, archive and verify the native app
         env:
           MACOSX_DEPLOYMENT_TARGET: '15.0'
           VOXKITE_RELEASE_OS: '15.0'
+          VOXKITE_RELEASE_ARCH: ${{ matrix.arch }}
         shell: bash
         run: |
           set -euo pipefail
           if [[ "$GITHUB_REF_TYPE" == tag ]]; then bash scripts/release/version.sh "$GITHUB_REF_NAME"; fi
-          test "$(uname -m)" = x86_64
           npm install -g pnpm@10.28.2
           cd voxkite/apps/desktop/frontend
           pnpm install --frozen-lockfile
           pnpm test
           pnpm build
           cd ../../../..
-          bash scripts/release/build-macos-intel.sh
+          bash scripts/release/build-macos.sh
       - uses: actions/upload-artifact@v4
         with:
-          name: macos-amd64
+          name: macos-${{ matrix.arch }}
           path: release/out/*
           if-no-files-found: error
 
@@ -62,7 +68,7 @@ jobs:
       - uses: actions/checkout@v4
         with: { persist-credentials: false }
       - uses: actions/download-artifact@v4
-        with: { name: macos-amd64, path: release/out }
+        with: { path: release/out, merge-multiple: true }
       - name: Verify tag and submit verified assets as draft
         shell: bash
         env:
@@ -76,15 +82,18 @@ jobs:
           if [[ -z "$remote" ]]; then remote=$(git ls-remote origin "refs/tags/$TAG" | cut -f1); fi
           test "$remote" = "$commit"
           cd release/out
-          asset="VoxKite-$version-macos-amd64.zip"
-          test -s "$asset"
-          test "$(find . -maxdepth 1 -type f | wc -l)" -eq 2
-          test "$(wc -l < SHA256SUMS)" -eq 1
-          test "$(awk '{print $2}' SHA256SUMS)" = "$asset"
-          sha256sum --check SHA256SUMS
+          assets=("VoxKite-$version-macos-amd64.zip" "VoxKite-$version-macos-arm64.zip")
+          test "$(find . -maxdepth 1 -type f | wc -l)" -eq 4
+          for asset in "${assets[@]}"; do
+            test -s "$asset"
+            test "$(wc -l < "$asset.sha256")" -eq 1
+            test "$(awk '{print $2}' "$asset.sha256")" = "$asset"
+            sha256sum --check "$asset.sha256"
+          done
+          cat "${assets[0]}.sha256" "${assets[1]}.sha256" > SHA256SUMS
           if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
             test "$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json isDraft --jq .isDraft)" = true
           else
             gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --verify-tag --draft --title "VoxKite $TAG" --notes-file ../../docs/distribution/RELEASE_NOTES.md
           fi
-          gh release upload "$TAG" --repo "$GITHUB_REPOSITORY" --clobber "$asset" SHA256SUMS
+          gh release upload "$TAG" --repo "$GITHUB_REPOSITORY" --clobber "${assets[@]}" SHA256SUMS
