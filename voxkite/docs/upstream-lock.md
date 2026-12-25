@@ -14,7 +14,7 @@ VAD API 能力。**所有结论都来自本机真实执行的命令**，原始�
 
 | 项 | 值 | 来源命令 |
 |---|---|---|
-| 内核 | `Darwin ipadroid.local 25.6.0 Darwin Kernel Version 25.6.0: Tue Aug 18 17:46:40 PDT 2026; root:xnu-12377.161.15.700.19~2/RELEASE_X86_64 x86_64` | `uname -a` |
+| 内核 | `Darwin example-host.local 25.6.0 Darwin Kernel Version 25.6.0: Tue Aug 18 17:46:40 PDT 2026; root:xnu-12377.161.15.700.19~2/RELEASE_X86_64 x86_64` | `uname -a` |
 | OS | `ProductName: macOS` / `ProductVersion: 26.7.1` / `BuildVersion: 25G241` | `sw_vers` |
 | CPU | `Intel(R) Core(TM) i5-1038NG7 CPU @ 2.00GHz` | `sysctl -n machdep.cpu.brand_string` |
 | 内存 | `17179869184`（16 GiB） | `sysctl -n hw.memsize` |

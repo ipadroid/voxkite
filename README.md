@@ -236,3 +236,7 @@ GOPROXY=off go -C voxkite test -race ./examples/web
 2. 对每个 worktree 用 `git -C "$worktree" status --short --untracked-files=all --ignored=matching` 检查本地内容。查实任务已结束、文件均可恢复后，用 `git worktree remove -- "$worktree"` 移除。临时开发分支无 checkout 且 `git merge-base --is-ancestor "$branch" main` 成功后，用 `git branch -d -- "$branch"` 删除。独有提交已通过 cherry-pick 全部落地的分支，按 [AGENTS.md 的备份规则](AGENTS.md#定期清理开发环境) 另行核对和归档。
 3. 对选定的测试目录先用 `lsof +D "$candidate"` 查占用，对单个文件用 `lsof "$candidate"`。结合任务和进程状态确认路径闲置后，只删除明确选中的文件或目录。避免对整个系统临时目录、项目模型库或共享 Go 缓存做批量删除。
 4. 复查 Git 状态和磁盘空间，记录清理日期、数量、空间变化和恢复位置。
+
+## 开源许可
+
+项目自有源代码采用 [Apache-2.0](LICENSE)。第三方依赖和素材适用各自的许可；模型权重、品牌标识和产品截图不随源代码一并授权。详见[第三方许可说明](THIRD_PARTY_NOTICES.md)。

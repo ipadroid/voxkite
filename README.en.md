@@ -19,3 +19,7 @@ bash voxkite/apps/desktop/build/package-macos.sh
 ```
 
 For project checks, use `make check`. The [website](website/README.md) uses a separate Next.js + Fumadocs static build.
+
+## License
+
+Project-owned source code is licensed under [Apache-2.0](LICENSE). Third-party dependencies and assets retain their own terms. Model weights, brand marks, and product screenshots are not covered by the source-code license. See [Third-party notices](THIRD_PARTY_NOTICES.md).

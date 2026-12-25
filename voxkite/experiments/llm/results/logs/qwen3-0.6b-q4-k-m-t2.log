@@ -1,7 +1,7 @@
 0.00.003.768 I srv  llama_server: initializing ...
 0.00.003.799 I cmn  common_param: common_params_print_info: verbosity = 3 (adjust with the `-lv N` CLI arg)
 0.00.005.141 W srv  server_setup: security: no API key is set and CORS allows all origins (see https://github.com/ggml-org/llama.cpp/pull/25655)
-0.00.007.722 I srv    load_model: loading model '/Users/ipadroid/Library/Caches/voxkite/models/llm/Qwen3-0.6B-Q4_K_M.gguf'
+0.00.007.722 I srv    load_model: loading model '/Users/example/Library/Caches/voxkite/models/llm/Qwen3-0.6B-Q4_K_M.gguf'
 0.00.520.722 W load: control-looking token: 128247 '</s>' was not control-type; this is probably a bug in the model. its type will be overridden
 0.01.115.740 I cmn          init: llama threadpool init, n_threads = 2
 0.01.201.765 I srv    load_model: initializing, n_slots = 1, n_ctx_slot = 2048, kv_unified = 'false'
