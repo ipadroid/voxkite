@@ -8,7 +8,7 @@ await mkdir(root)
 const manifest = new Set()
 const seen = new Set()
 const licenseNames = /^(?:licen[cs]e|copying|notice|copyright|patents|unlicense)(?:$|[._ -])/i
-async function collect(kind, id, directory) {
+async function collect(kind, id, directory, fallback = null) {
   const safe = id.replace(/[^a-zA-Z0-9_.@-]/g, '_')
   const label = kind + '-' + safe
   if (seen.has(label)) return
@@ -17,8 +17,12 @@ async function collect(kind, id, directory) {
   const files = (await readdir(directory, { withFileTypes: true }))
     .filter(d => (d.isFile() || d.isSymbolicLink()) && licenseNames.test(d.name))
     .map(d => d.name).sort()
-  assert.ok(files.length, 'Missing source license: ' + id)
+  assert.ok(files.length || fallback, 'Missing source license: ' + id)
   await mkdir(dest)
+  if (!files.length) {
+    await cp(fallback, join(dest, 'LICENSE'))
+    await writeFile(join(dest, 'SOURCE.txt'), 'https://github.com/wailsapp/wails/blob/v3.1.0/LICENSE\n')
+  }
   for (const file of files) {
     await cp(join(directory, file), join(dest, file), { dereference: true })
   }
@@ -58,7 +62,10 @@ async function walk(deps) {
     const id = pkg.name + '@' + pkg.version
     const already = seen.has('npm-' + id.replace(/[^a-zA-Z0-9_.@-]/g, '_'))
     if (!already) {
-      await collect('npm', id, item.path)
+      const fallback = id === '@wailsio/runtime@3.1.0' && pkg.license === 'MIT'
+        ? resolve('third_party/licenses/github.com_wailsapp_wails_v3@v3.1.0.LICENSE')
+        : null
+      await collect('npm', id, item.path, fallback)
       await walk(item.dependencies)
       await walk(item.optionalDependencies)
     }
