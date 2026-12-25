@@ -1,0 +1,90 @@
+name: Release packages
+
+on:
+  push:
+    branches: [main]
+    paths: [VERSION, 'voxkite/**', 'scripts/release/**', 'third_party/**', 'docs/distribution/**', '.github/workflows/release.yml']
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-packages-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  macos:
+    name: macOS Intel desktop
+    runs-on: macos-15-intel
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false }
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: voxkite/go.mod
+          cache-dependency-path: |
+            voxkite/go.sum
+            voxkite/apps/desktop/go.sum
+      - uses: actions/setup-node@v4
+        with: { node-version: '26' }
+      - name: Build, archive and verify the Intel app
+        env:
+          MACOSX_DEPLOYMENT_TARGET: '15.0'
+          VOXKITE_RELEASE_OS: '15.0'
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ "$GITHUB_REF_TYPE" == tag ]]; then bash scripts/release/version.sh "$GITHUB_REF_NAME"; fi
+          test "$(uname -m)" = x86_64
+          npm install -g pnpm@10.28.2
+          cd voxkite/apps/desktop/frontend
+          pnpm install --frozen-lockfile
+          pnpm test
+          pnpm build
+          cd ../../../..
+          bash scripts/release/build-macos-intel.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: macos-amd64
+          path: release/out/*
+          if-no-files-found: error
+
+  draft:
+    if: github.ref_type == 'tag' && startsWith(github.ref_name, 'v')
+    needs: macos
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false }
+      - uses: actions/download-artifact@v4
+        with: { name: macos-amd64, path: release/out }
+      - name: Verify tag and submit verified assets as draft
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          version=$(bash scripts/release/version.sh "$TAG")
+          commit=$(git rev-parse 'HEAD^{commit}')
+          remote=$(git ls-remote origin "refs/tags/$TAG^{}" | cut -f1)
+          if [[ -z "$remote" ]]; then remote=$(git ls-remote origin "refs/tags/$TAG" | cut -f1); fi
+          test "$remote" = "$commit"
+          cd release/out
+          asset="VoxKite-$version-macos-amd64.zip"
+          test -s "$asset"
+          test "$(find . -maxdepth 1 -type f | wc -l)" -eq 2
+          test "$(wc -l < SHA256SUMS)" -eq 1
+          test "$(awk '{print $2}' SHA256SUMS)" = "$asset"
+          sha256sum --check SHA256SUMS
+          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            test "$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json isDraft --jq .isDraft)" = true
+          else
+            gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --verify-tag --draft --title "VoxKite $TAG" --notes-file ../../docs/distribution/RELEASE_NOTES.md
+          fi
+          gh release upload "$TAG" --repo "$GITHUB_REPOSITORY" --clobber "$asset" SHA256SUMS

@@ -16,6 +16,11 @@ VOXKITE_DIR="$(cd "$DESKTOP_DIR/../.." && pwd)"
 REPO_ROOT="$(cd "$VOXKITE_DIR/.." && pwd)"
 
 OUTPUT_APP="/tmp/voxkite-desktop-dist/Voxkite.app"
+PACKAGE_VERSION=${VOXKITE_PACKAGE_VERSION:-$(cat "$REPO_ROOT/VERSION")}
+if [[ ! "$PACKAGE_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+	echo "ERROR: invalid package version: $PACKAGE_VERSION" >&2
+	exit 1
+fi
 SKIP_FRONTEND=0
 
 while [ $# -gt 0 ]; do
@@ -88,15 +93,15 @@ mkdir -p "$MACOS_DIR" "$FRAMEWORKS_DIR" "$RESOURCES_DIR"
 log "Building VoxkiteDesktop UI binary (darwin/$GOARCH_TARGET, no inference CGO)..."
 (
 	cd "$DESKTOP_DIR"
-	GOOS=darwin GOARCH="$GOARCH_TARGET" CGO_ENABLED=1 go build -ldflags="-s -w" -o "$MACOS_DIR/VoxkiteDesktop" .
+	GOOS=darwin GOARCH="$GOARCH_TARGET" CGO_ENABLED=1 go build -ldflags="-s -w -X github.com/ipadroid/voxkite/apps/desktop/services.desktopAppVersion=$PACKAGE_VERSION" -o "$MACOS_DIR/VoxkiteDesktop" .
 )
 
 # 4) 构建 -tags native 的 voxkite 与 voxkite-worker
 log "Building native voxkite & voxkite-worker (darwin/$GOARCH_TARGET, -tags native)..."
 (
 	cd "$VOXKITE_DIR"
-	GOOS=darwin GOARCH="$GOARCH_TARGET" CGO_ENABLED=1 go build -tags native -ldflags="-s -w" -o "$MACOS_DIR/voxkite" ./cmd/voxkite
-	GOOS=darwin GOARCH="$GOARCH_TARGET" CGO_ENABLED=1 go build -tags native -ldflags="-s -w" -o "$MACOS_DIR/voxkite-worker" ./cmd/voxkite-worker
+	GOOS=darwin GOARCH="$GOARCH_TARGET" CGO_ENABLED=1 go build -tags native -ldflags="-s -w -X main.version=$PACKAGE_VERSION" -o "$MACOS_DIR/voxkite" ./cmd/voxkite
+	GOOS=darwin GOARCH="$GOARCH_TARGET" CGO_ENABLED=1 go build -tags native -ldflags="-s -w -X main.version=$PACKAGE_VERSION" -o "$MACOS_DIR/voxkite-worker" ./cmd/voxkite-worker
 )
 
 # 5) 复制 sherpa-onnx 与 onnxruntime 动态库至 Contents/Frameworks/
@@ -185,9 +190,9 @@ cat > "$OUTPUT_APP/Contents/Info.plist" <<'PLIST'
 	<key>CFBundlePackageType</key>
 	<string>APPL</string>
 	<key>CFBundleShortVersionString</key>
-	<string>2.0.0</string>
+	<string>0.1.0</string>
 	<key>CFBundleVersion</key>
-	<string>2.0.0</string>
+	<string>0.1.0</string>
 	<key>LSMinimumSystemVersion</key>
 	<string>12.0</string>
 	<key>NSHighResolutionCapable</key>
@@ -199,6 +204,8 @@ cat > "$OUTPUT_APP/Contents/Info.plist" <<'PLIST'
 </dict>
 </plist>
 PLIST
+plutil -replace CFBundleShortVersionString -string "$PACKAGE_VERSION" "$OUTPUT_APP/Contents/Info.plist"
+plutil -replace CFBundleVersion -string "$PACKAGE_VERSION" "$OUTPUT_APP/Contents/Info.plist"
 
 cp -f "$VOXKITE_DIR/models/catalog.json" "$RESOURCES_DIR/catalog.json"
 

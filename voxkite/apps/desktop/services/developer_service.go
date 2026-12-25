@@ -30,10 +30,11 @@ const (
 )
 
 const (
-	desktopAppVersion       = "2.0.0-desktop"
 	defaultEmbeddingTimeout = 30 * time.Second
 	maxVectorPreviewDims    = 16
 )
+
+var desktopAppVersion = "dev" // Set by the packaged build linker.
 
 var bearerPattern = regexp.MustCompile(`(?i)(bearer\s+)[A-Za-z0-9._~+/=-]+`)
 
