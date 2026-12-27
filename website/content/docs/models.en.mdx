@@ -19,3 +19,10 @@ Filter the model library by capability. Review the license before an initial dow
 | Semantic vectors | A compatible embedding model through the CLI or local service |
 
 The bundled catalogue depends on app version. Use it for size, license, checksums, and compatibility. If an installed model is unavailable, refresh, check the model directory and local service, and avoid deleting and reinstalling everything as a first step. For offline import, check `voxkite models --help` for your build.
+
+
+## Import a local model or refresh the catalog
+
+- **Import a local model:** In Models, choose an existing model archive or folder. It must match the current catalog. Review and accept the license; VoxKite verifies the files before adding them to the library. Importing does not load the model into memory.
+- **Refresh the catalog:** Manually check for a publisher-signed catalog. New compatible entries are staged only after verification; follow the restart prompt to apply them on the next launch. Refreshing does not download weights or replace verified installs.
+- **Download details:** The model details distinguish the source project, direct downloads, and required companion files. Canceling a regular model install stops the download in the local service. If a download fails, check free space, the download source, and verification status.

@@ -7,10 +7,10 @@ export const landing = {
     guide: '打开用户手册', setup: '下载与安装', shot: 'VoxKite 2.0 桌面首页，中文界面',
     section: '四条语音工作流',
     cards: [
-      { title: '系统听写', detail: '用快捷键录音，让文字落到经确认的输入目标。', slug: 'dictation' },
+      { title: '系统听写', detail: '用快捷键录音，也可主动开启本地唤醒和语音口令。', slug: 'dictation' },
       { title: '文件转写与实时字幕', detail: '把音视频变成文本；有时间戳时可导出 SRT 或 WebVTT。', slug: 'transcription' },
       { title: '本机朗读', detail: '粘贴文字、选择音色和语速，直接试听或导出 WAV。', slug: 'read-aloud' },
-      { title: '按需管理模型', detail: '依用途安装模型。下载文件与内存加载分开管理。', slug: 'models' },
+      { title: '按需管理模型', detail: '按用途下载或导入已匹配的本地模型，单独管理磁盘文件和内存加载。', slug: 'models' },
     ],
     faq: [
       { q: '可以离线使用吗？', a: '模型首次下载需要网络。安装并校验后，本地听写、转写和朗读可离线执行。不要把可选的远程配置当作离线模式。' },
@@ -25,10 +25,10 @@ Keep it on your Mac.`,
     guide: 'Read the user guide', setup: 'Download and install', shot: 'VoxKite 2.0 desktop home screen (Chinese interface)',
     section: 'Four everyday voice workflows',
     cards: [
-      { title: 'System dictation', detail: 'Record with a shortcut and deliver text only to a verified target.', slug: 'dictation' },
+      { title: 'System dictation', detail: 'Record with a shortcut, or opt in to local wake-word detection and voice commands.', slug: 'dictation' },
       { title: 'Transcription and captions', detail: 'Turn media into text and export SRT or WebVTT when timestamps are available.', slug: 'transcription' },
       { title: 'On-device read aloud', detail: 'Paste text, choose a voice and speed, then listen or export WAV.', slug: 'read-aloud' },
-      { title: 'Models on demand', detail: 'Install by capability, and manage disk files separately from models in memory.', slug: 'models' },
+      { title: 'Models on demand', detail: 'Download or import matching models by capability, and manage disk files separately from memory.', slug: 'models' },
     ],
     faq: [
       { q: 'Can I use it offline?', a: 'Initial model downloads need a connection. Once installed and verified, local dictation, transcription, and read aloud can run offline. Optional remote configurations are not offline mode.' },

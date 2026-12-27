@@ -15,7 +15,7 @@ export default async function Page({ params }: PageProps<'/[lang]/download'>) {
     <div className="vox vox-download">
       <p className="vox-eyebrow">VOXKITE · RELEASES</p>
       <h1>{zh ? '下载与版本' : 'Downloads & releases'}</h1>
-      <p className="vox-lede">{zh ? '这里显示 GitHub 的最新正式版本，不展示草稿或预览版。下载前请查看该版本的系统要求和安装说明。' : 'This page shows the latest stable GitHub release, not drafts or pre-releases. Check the release notes for system requirements and installation instructions before downloading.'}</p>
+      <p className="vox-lede">{zh ? '这里显示 GitHub 的最新正式版本，不展示草稿或预览版。下载前请查看系统版本和芯片类型；只有正式版本实际提供的安装包才会列出。' : 'This page shows the latest stable GitHub release, not drafts or pre-releases. Check your system version and chip type. Only packages attached to the published release are listed.'}</p>
       <div className="vox-actions">
         <Link className="vox-primary" href={`/${lang}/docs/getting-started`}>{zh ? '查看安装步骤' : 'View install steps'}</Link>
       </div>
