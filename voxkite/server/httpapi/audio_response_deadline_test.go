@@ -18,16 +18,42 @@ import (
 	"github.com/ipadroid/voxkite/server/middleware"
 )
 
-const deadlineResponseSize = 4 << 20
+const (
+	deadlineResponseSize = 4 << 20
+	// Healthy replies fit in the deliberately tiny fixture send buffer.
+	// Their purpose is to prove successful keep-alive reuse, not throughput.
+	deadlineHealthyResponseSize = 1 << 10
+)
+
+type deadlineBlockedResponseKey struct{}
+
+func deadlineResponseBytes(ctx context.Context) int {
+	if ctx.Value(deadlineBlockedResponseKey{}) == true {
+		return deadlineResponseSize
+	}
+	return deadlineHealthyResponseSize
+}
 
 type deadlineTranscriptRuntime struct{ stubRuntime }
 
-func (*deadlineTranscriptRuntime) Transcribe(_ context.Context, req speech.TranscribeRequest) (speech.Transcript, error) {
+func (*deadlineTranscriptRuntime) Transcribe(ctx context.Context, req speech.TranscribeRequest) (speech.Transcript, error) {
 	if _, err := io.Copy(io.Discard, req.Audio); err != nil {
 		return speech.Transcript{}, err
 	}
-	text := strings.Repeat("x", deadlineResponseSize)
+	text := strings.Repeat("x", deadlineResponseBytes(ctx))
 	return speech.Transcript{RawText: text, SelectedText: text}, nil
+}
+
+type deadlineSpeechRuntime struct {
+	*speechRuntime
+	blocked *speechRuntime
+}
+
+func (r *deadlineSpeechRuntime) Synthesize(ctx context.Context, req speech.SynthesizeRequest) (speech.AudioStream, error) {
+	if ctx.Value(deadlineBlockedResponseKey{}) == true {
+		return r.blocked.Synthesize(ctx, req)
+	}
+	return r.speechRuntime.Synthesize(ctx, req)
 }
 
 type deadlineListener struct{ net.Listener }
@@ -90,7 +116,11 @@ func TestServiceAudioResponseDeadlineHTTP11(t *testing.T) {
 					started := make(chan struct{})
 					srv := httptest.NewUnstartedServer(nil)
 					srv.Listener = deadlineListener{srv.Listener}
-					rt := &speechRuntime{models: []speech.ModelCapabilities{speechModel("kokoro", 16000)}, samples: deadlineResponseSize / 2}
+					models := []speech.ModelCapabilities{speechModel("kokoro", 16000)}
+					rt := &deadlineSpeechRuntime{
+						speechRuntime: &speechRuntime{models: models, samples: deadlineHealthyResponseSize / 2},
+						blocked:       &speechRuntime{models: models, samples: deadlineResponseSize / 2},
+					}
 					service := ServiceHandler(ServiceOptions{
 						AllowedHosts: []string{srv.Listener.Addr().String()}, AudioUploadReadTimeout: 2 * time.Second,
 						Auth: func(_ context.Context, token string) (middleware.Scopes, error) {
@@ -106,6 +136,7 @@ func TestServiceAudioResponseDeadlineHTTP11(t *testing.T) {
 						observed := &observedDeadlineWriter{ResponseWriter: w}
 						if r.Header.Get("X-Test-Blocked") == "yes" {
 							observed.started = started
+							r = r.WithContext(context.WithValue(r.Context(), deadlineBlockedResponseKey{}, true))
 						}
 						service.ServeHTTP(observed, r)
 						if r.Header.Get("X-Test-Blocked") == "yes" {
@@ -194,10 +225,10 @@ func TestServiceAudioResponseDeadlineHTTP11(t *testing.T) {
 								t.Fatalf("status %d body %.200s", resp.StatusCode, data)
 							}
 							if route == TranscriptionsPath {
-								if len(data) != deadlineResponseSize || !bytes.Equal(data, bytes.Repeat([]byte("x"), deadlineResponseSize)) {
+								if len(data) != deadlineHealthyResponseSize || !bytes.Equal(data, bytes.Repeat([]byte("x"), deadlineHealthyResponseSize)) {
 									t.Fatal("incomplete transcript")
 								}
-							} else if len(data) != deadlineResponseSize+44 || !bytes.Equal(data[:4], []byte("RIFF")) || !bytes.Equal(data[8:12], []byte("WAVE")) {
+							} else if len(data) != deadlineHealthyResponseSize+44 || !bytes.Equal(data[:4], []byte("RIFF")) || !bytes.Equal(data[8:12], []byte("WAVE")) {
 								t.Fatalf("invalid WAV length or header: %d", len(data))
 							}
 						}
