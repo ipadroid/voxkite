@@ -8,6 +8,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/ipadroid/voxkite/pkg/speech"
 )
 
 // 真实 Core /v1/system/resources 响应（对齐 server/httpapi/resources_test.go 的 snake_case 契约）。
@@ -129,5 +131,62 @@ func TestSystemResourcesRejectsMissingBudgetBadAndTimeout(t *testing.T) {
 				t.Fatalf("SystemResources(%s) expected error, got nil", tc.name)
 			}
 		})
+	}
+}
+
+func TestD03_RuntimeClientPunctuate(t *testing.T) {
+	var gotPath, gotAuth, gotMethod string
+	var gotReq speech.PunctuationRequest
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotPath = r.URL.Path
+		gotAuth = r.Header.Get("Authorization")
+		gotMethod = r.Method
+		if err := json.NewDecoder(r.Body).Decode(&gotReq); err != nil {
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		if gotReq.Text == "unavailable" {
+			w.WriteHeader(http.StatusServiceUnavailable)
+			_, _ = w.Write([]byte(`{"error":{"code":"MODEL_NOT_READY","message":"punctuation model not installed"}}`))
+			return
+		}
+		_, _ = w.Write([]byte(`{"text":"你好，世界。"}`))
+	}))
+	defer srv.Close()
+
+	client, err := NewRuntimeClient(srv.URL, TokenPair{Inference: "inf-tok", Admin: "adm-tok"})
+	if err != nil {
+		t.Fatalf("NewRuntimeClient: %v", err)
+	}
+
+	resp, err := client.Punctuate(context.Background(), speech.PunctuationRequest{
+		Text: "你好世界",
+	})
+	if err != nil {
+		t.Fatalf("Punctuate failed: %v", err)
+	}
+	if gotMethod != http.MethodPost || gotPath != "/v1/text/punctuate" || gotAuth != "Bearer inf-tok" {
+		t.Fatalf("unexpected request: method=%s path=%s auth=%s", gotMethod, gotPath, gotAuth)
+	}
+	if gotReq.Purpose != speech.PurposeGeneral || gotReq.Text != "你好世界" {
+		t.Fatalf("unexpected payload: %+v", gotReq)
+	}
+	if resp.Text != "你好，世界。" {
+		t.Fatalf("unexpected resp: %+v", resp)
+	}
+
+	// assessment 必须被客户端拒绝
+	if _, err := client.Punctuate(context.Background(), speech.PunctuationRequest{
+		Text:    "hello",
+		Purpose: speech.PurposeAssessment,
+	}); err == nil {
+		t.Fatalf("expected error for assessment purpose")
+	}
+
+	// 服务端错误正确映射
+	if _, err := client.Punctuate(context.Background(), speech.PunctuationRequest{
+		Text: "unavailable",
+	}); err == nil || mapSpeechError(err).Code != "MODEL_NOT_READY" {
+		t.Fatalf("expected MODEL_NOT_READY error, got: %v", err)
 	}
 }

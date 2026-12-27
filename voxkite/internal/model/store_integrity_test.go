@@ -145,3 +145,34 @@ func storeVerifyResult(t *testing.T, result <-chan error) error {
 		return nil
 	}
 }
+
+func TestRepublishedArchiveAcceptsOnlyPinnedInstallation(t *testing.T) {
+	old, src := storeTestEntry(t, "release", "v1", []storeTestFile{{"data", "old"}})
+	current, _ := storeTestEntry(t, "release", "v1", []storeTestFile{{"data", "new"}, {"more", "file"}})
+	s := storeTestNew(t)
+	ctx := context.Background()
+	if err := s.Import(ctx, old, src); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Verify(ctx, current); err == nil {
+		t.Fatal("unlisted marker accepted")
+	}
+	current.PreviousManifestSHA256 = manifestSHA256(old.Files)
+	files, err := s.VerifiedFiles(ctx, current)
+	if err != nil || len(files) != 1 || files[0] != old.Files[0] {
+		t.Fatalf("legacy: %v %v", files, err)
+	}
+	if err := os.WriteFile(filepath.Join(s.Dir(old.ID, old.Version), "data"), []byte("bad"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Verify(ctx, current); err == nil {
+		t.Fatal("tampered legacy data accepted")
+	}
+	forged, _ := storeTestEntry(t, "release", "v1", []storeTestFile{{"data", "bad"}})
+	if err := storeWriteMarker(s.Dir(old.ID, old.Version), forged); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Verify(ctx, current); err == nil {
+		t.Fatal("self-signed marker accepted")
+	}
+}

@@ -13,6 +13,8 @@ import { setRuntimeBridge, type RuntimeBridge } from '@/services/runtime'
 import { setSpeechBridge, type SpeechBridge } from '@/services/speech'
 import AppShell from '@/components/AppShell.vue'
 import { createEmptySnapshot, useRuntimeStore } from '@/stores/runtime'
+import { usePreferenceStore } from '@/stores/preferences'
+import { useRewriteStore } from '@/stores/rewrite'
 import { formatHotkeyLabel, useDictationStore } from '@/stores/dictation'
 import type { ASRTextEvent } from '@/types/speech'
 import type { DictationConfigView, DictationSessionSnapshot } from '@/types/dictation'
@@ -705,6 +707,9 @@ describe('UI05 DictationPage & UI11 DictationHud', () => {
     await wrapper.get('[data-testid="app-copy-retained-btn"]').trigger('click')
     await flushPromises()
     expect(wrapper.get('[data-testid="app-copy-failed-text"]').text()).toContain('仅显式复制文本')
+    for (const listener of stateListeners) listener(makeBaseSnapshot({ sessionId: '', state: 'idle', generation: 0 }))
+    await flushPromises()
+    expect(wrapper.find('[data-testid="app-copy-failed-text"]').exists()).toBe(false)
   })
 })
 
@@ -731,4 +736,111 @@ it('shows readable key names without changing shortcut codes', () => {
   expect(formatHotkeyLabel('Option+Space')).toBe('Option + 空格')
   expect(formatHotkeyLabel('Option+Space', 'en')).toBe('Option + Space')
   expect(formatHotkeyLabel('RightOption', 'en')).toBe('Right Option')
+})
+
+it('D03 语音输入模式选择处显示轻量模型提示，不把 available 当 loaded，区分已加载/按需等待/缺失/外部未知', async () => {
+  const { pinia, i18n } = setupTestDeps()
+  const runtime = useRuntimeStore()
+  const dictationStore = useDictationStore()
+
+  // 1. available 但 models 中无 LOADED/READY -> 按需加载可能等待，不能显示已加载
+  runtime.applySnapshot({
+    ...createEmptySnapshot(),
+    connState: 'connected',
+    ownership: 'managed',
+    healthy: true,
+    ready: true,
+    capabilities: {
+      ...createEmptySnapshot().capabilities,
+      text: { task: 'text', status: 'available', modelId: 'qwen3-0.6b-q4-k-m' }
+    },
+    models: []
+  })
+
+  const page = mount(DictationPage, { global: { plugins: [pinia, i18n] } })
+  await flushPromises()
+  useRewriteStore().capabilities = {
+    ...useRewriteStore().capabilities,
+    serviceConnected: true,
+    llmAvailable: true,
+    llmStatus: 'available',
+    llmModelId: 'qwen3-0.6b-q4-k-m'
+  }
+  dictationStore.textMode = 'smart'
+  await page.get('[data-testid="dictation-subtab-mode"]').trigger('click')
+  await flushPromises()
+
+  const hint = page.get('[data-testid="rewrite-model-hint"]')
+  expect(hint.text()).toContain('qwen3-0.6b-q4-k-m')
+  expect(hint.text()).toContain('首次使用时按需加载')
+  expect(hint.text()).not.toContain('未加载')
+  expect(hint.text()).not.toContain('已加载')
+
+  // 2. models 中状态为 LOADED -> 显示已加载
+  runtime.applySnapshot({
+    ...runtime.snapshot,
+    models: [
+      {
+        id: 'qwen3-0.6b-q4-k-m',
+        version: '1.0.0',
+        provider: 'llamacpp',
+        task: 'llm',
+        verification: 'verified',
+        capabilities: ['text'],
+        state: 'LOADED',
+        refCount: 0
+      }
+    ]
+  })
+  await flushPromises()
+  expect(page.get('[data-testid="rewrite-model-hint"]').text()).toContain('已加载')
+
+  // 3. 缺失或不可用 -> 提示保留原文/回退
+  runtime.applySnapshot({
+    ...runtime.snapshot,
+    models: [],
+    capabilities: {
+      ...runtime.snapshot.capabilities,
+      text: { task: 'text', status: 'missing' }
+    }
+  })
+  await flushPromises()
+  expect(page.get('[data-testid="rewrite-model-hint"]').text()).toContain('保留原文')
+
+  // 4. 外部服务 -> 状态未知，且不用本机偏好冒充远程型号
+  usePreferenceStore().preferences.audio.llmModel = 'local-only-q8'
+  runtime.applySnapshot({
+    ...createEmptySnapshot(),
+    connState: 'connected',
+    ownership: 'external',
+    healthy: true,
+    ready: true,
+    capabilities: {
+      ...createEmptySnapshot().capabilities,
+      text: { task: 'text', status: 'available' }
+    }
+  })
+  await flushPromises()
+  expect(page.get('[data-testid="rewrite-model-hint"]').text()).toContain('未知')
+  expect(page.get('[data-testid="rewrite-model-hint"]').text()).not.toContain('local-only-q8')
+
+  // 5. fast 模式不显示
+  dictationStore.textMode = 'fast'
+  await flushPromises()
+  expect(page.find('[data-testid="rewrite-model-hint"]').exists()).toBe(false)
+
+  page.unmount()
+})
+
+it('D07 /dictation?focus=voice 自动切换到语音控制子页签', async () => {
+  const { pinia, i18n } = setupTestDeps()
+  mockRouteQuery.current = { focus: 'voice' }
+  const page = mount(DictationPage, {
+    global: { plugins: [pinia, i18n] }
+  })
+  await flushPromises()
+
+  expect(page.find('[data-testid="dictation-subtab-voice"]').attributes('aria-selected')).toBe('true')
+  page.unmount()
+  mockRouteQuery.current = {}
 })

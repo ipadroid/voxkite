@@ -288,7 +288,23 @@ type TextCleanupConfig struct {
 	// an external server. The key itself is never part of the
 	// configuration.
 	APIKeyEnv string `yaml:"api_key_env"`
+	// Protection selects the rewrite safety protection policy ("strict",
+	// "balanced" or "off"). Empty defaults to "strict".
+	Protection string `yaml:"protection,omitempty"`
 }
+
+// RewriteProtection names the deterministic rewrite protection policies.
+const (
+	// RewriteProtectionStrict preserves the legacy strict negation check.
+	RewriteProtectionStrict = "strict"
+	// RewriteProtectionBalanced allows paired clause-local Chinese equivalent
+	// expressions while keeping all other checks intact.
+	RewriteProtectionBalanced = "balanced"
+	// RewriteProtectionOff explicitly disables the content consistency checks
+	// (protected tokens, negation and vocabulary) while keeping format, length
+	// and thinking residue checks.
+	RewriteProtectionOff = "off"
+)
 
 // CleanupProvider names the providers of the optional text cleanup.
 //
@@ -352,6 +368,15 @@ func (c TextCleanupConfig) validateTextCleanup(report func(string, string, ...an
 	}
 	if c.Temperature < 0 || c.Temperature > 2 {
 		report("text.cleanup.temperature", "must be between 0 and 2")
+	}
+}
+
+func (c TextCleanupConfig) validateProtection(report func(string, string, ...any)) {
+	switch c.Protection {
+	case "", RewriteProtectionStrict, RewriteProtectionBalanced, RewriteProtectionOff:
+	default:
+		report("text.cleanup.protection",
+			"must be one of strict, balanced, off (got %q)", c.Protection)
 	}
 }
 

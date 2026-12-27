@@ -1,8 +1,11 @@
 import { defineStore } from 'pinia'
 import { computed, ref, watch } from 'vue'
 import { getSpeechBridge } from '@/services/speech'
-import { usePreferenceStore } from '@/stores/preferences'
-import type { ServiceError } from '@/types/runtime'
+import { normalizeSpeechMode } from '@/stores/batch'
+import { normalizeCaptionPunctuation, usePreferenceStore } from '@/stores/preferences'
+import type { CaptionPunctuationPolicy } from '@/types/preferences'
+import type { ModelViewItem } from '@/types/models'
+import type { ModelResidencyInfo, RuntimeSnapshot, ServiceError } from '@/types/runtime'
 import type {
   ASRSegment,
   ASRTextEvent,
@@ -37,6 +40,114 @@ export function isStreamingAsrModel(model: { id?: string; capabilities?: string[
   }
   if ((model.capabilities ?? []).includes('true_streaming')) return true
   return Boolean(model.id && (STREAMING_ASR_MODEL_IDS as readonly string[]).includes(model.id))
+}
+
+function normalizeCap(cap: string): string {
+  return cap.trim().toLowerCase()
+}
+
+function hasCapability(caps: string[] | undefined, target: 'offline' | 'true_streaming'): boolean {
+  if (!caps?.length) return false
+  return caps.some((c) => {
+    const n = normalizeCap(c)
+    if (target === 'true_streaming') return n === 'true_streaming' || n === 'streaming:true_streaming'
+    return n === 'offline' || n === 'streaming:offline'
+  })
+}
+
+// 判断模型是否仅支持流式（用于排除普通识别、分段字幕和文件转写中的仅流式模型）。
+export function isStreamingOnlyAsrModel(
+  model: { id?: string; capabilities?: string[] } | string,
+  snapshotModels?: ModelResidencyInfo[]
+): boolean {
+  if (typeof model === 'string') {
+    const id = model.trim()
+    if (!id) return false
+    if ((STREAMING_ASR_MODEL_IDS as readonly string[]).includes(id)) return true
+    const matched = snapshotModels?.find((m) => m.id === id && (!m.task || m.task === 'asr'))
+    if (matched) return isStreamingOnlyAsrModel(matched)
+    return false
+  }
+  if (model.id && (STREAMING_ASR_MODEL_IDS as readonly string[]).includes(model.id)) return true
+  if (!model.capabilities?.length) return false
+  return hasCapability(model.capabilities, 'true_streaming') && !hasCapability(model.capabilities, 'offline')
+}
+
+function isBlockedAsrModelId(id: string, catalogModels: ModelViewItem[], snapshotModels?: ModelResidencyInfo[]): boolean {
+  const fromCatalog = catalogModels.find((m) => m.id === id && (!m.task || m.task === 'asr'))
+  if (fromCatalog?.verification === 'blocked') return true
+  const fromSnap = snapshotModels?.find((m) => m.id === id && (!m.task || m.task === 'asr'))
+  return fromSnap?.verification === 'blocked' || fromSnap?.state?.toLowerCase() === 'blocked'
+}
+
+// 提取离线兼容 ASR 模型列表：保持已装目录优先；目录未加载时由运行时快照兜底，统一排除仅流式与 blocked。
+export function listOfflineAsrModelOptions(params: {
+  catalogModels: ModelViewItem[]
+  snapshot: RuntimeSnapshot
+}): string[] {
+  const { catalogModels, snapshot } = params
+  if (catalogModels.length > 0) {
+    return catalogModels
+      .filter((m) => {
+        if (!m.installedOnDisk || m.verification === 'blocked' || m.task !== 'asr') return false
+        if (isStreamingOnlyAsrModel(m)) return false
+        if (m.capabilities?.length && !hasCapability(m.capabilities, 'offline')) return false
+        return true
+      })
+      .map((m) => m.id)
+      .filter(Boolean)
+  }
+
+  const ids = new Set<string>()
+  const snapshotModels = snapshot.models ?? []
+  const capabilityModel = snapshot.capabilities.asr.modelId?.trim()
+  if (
+    capabilityModel &&
+    !isStreamingOnlyAsrModel(capabilityModel, snapshotModels) &&
+    !isBlockedAsrModelId(capabilityModel, catalogModels, snapshotModels)
+  ) {
+    const capInfo = snapshotModels.find((m) => m.id === capabilityModel && (!m.task || m.task === 'asr'))
+    if (!capInfo?.capabilities?.length || hasCapability(capInfo.capabilities, 'offline')) {
+      ids.add(capabilityModel)
+    }
+  }
+  for (const m of snapshotModels) {
+    if (m.task !== 'asr' || !m.id || m.verification === 'blocked' || m.state?.toLowerCase() === 'blocked') continue
+    if (isStreamingOnlyAsrModel(m)) continue
+    if (m.capabilities?.length && !hasCapability(m.capabilities, 'offline')) continue
+    ids.add(m.id)
+  }
+  return [...ids]
+}
+
+// 解析「自动选择」选项的展示模型名，绝不误显示流式模型 ID。
+export function resolveAutoOfflineAsrLabelModel(params: {
+  preferredModel?: string
+  catalogModels: ModelViewItem[]
+  snapshot: RuntimeSnapshot
+}): string {
+  const { preferredModel, catalogModels, snapshot } = params
+  const snapshotModels = snapshot.models ?? []
+  const pref = preferredModel?.trim()
+  if (
+    pref &&
+    !isStreamingOnlyAsrModel(pref, snapshotModels) &&
+    !isBlockedAsrModelId(pref, catalogModels, snapshotModels)
+  ) {
+    return pref
+  }
+  const capId = snapshot.capabilities.asr.modelId?.trim()
+  if (
+    capId &&
+    !isStreamingOnlyAsrModel(capId, snapshotModels) &&
+    !isBlockedAsrModelId(capId, catalogModels, snapshotModels)
+  ) {
+    const capInfo = snapshotModels.find((m) => m.id === capId && (!m.task || m.task === 'asr'))
+    if (!capInfo?.capabilities?.length || hasCapability(capInfo.capabilities, 'offline')) {
+      return capId
+    }
+  }
+  return listOfflineAsrModelOptions({ catalogModels, snapshot })[0] ?? ''
 }
 export const CAPTION_STYLES: CaptionStyle[] = ['capsule', 'ink', 'frost', 'blue']
 export const CAPTION_STYLE_STORAGE_KEY = 'voxkite.caption-style.v1'
@@ -127,15 +238,39 @@ export const useSpeechStore = defineStore('speech', () => {
   const elapsedSeconds = ref(0)
   let elapsedTimer: ReturnType<typeof setInterval> | null = null
 
-  // 识别设置（默认 fast，绝不默认调用 LLM）
+  // 识别设置（继承全局 defaultMode，缺省 fast；实时会话期间锁定不被异步偏好覆盖）
+  const preferenceStore = usePreferenceStore()
+  const preferredDefaultMode = computed<SpeechMode>(() =>
+    normalizeSpeechMode(preferenceStore.preferences.textProcessing?.defaultMode)
+  )
   const language = ref('')
-  const mode = ref<SpeechMode>('fast')
+  const mode = ref<SpeechMode>(preferredDefaultMode.value)
   const selectedModel = ref('')
   // 本次会话实际使用的模型（优先 startRealtime 返回的 model，未回显时回退请求时锁定的选择）
   const actualModel = ref('')
+  const activeRequestedMode = ref<SpeechMode>(mode.value)
+  const activeFileRequestedMode = ref<SpeechMode>(mode.value)
+  const activeCaptionPunctuation = ref<CaptionPunctuationPolicy>('auto')
+  let pendingDefaultMode: SpeechMode | null = null
+
+  watch(preferredDefaultMode, (next, prev) => {
+    if (next === prev) return
+    if (['starting', 'recording', 'finalizing'].includes(realtimeState.value)) {
+      pendingDefaultMode = next
+      return
+    }
+    pendingDefaultMode = null
+    mode.value = next
+  })
+
+  watch(realtimeState, (state) => {
+    if (pendingDefaultMode !== null && !['starting', 'recording', 'finalizing'].includes(state)) {
+      mode.value = pendingDefaultMode
+      pendingDefaultMode = null
+    }
+  })
 
   // 普通实时模型自动跟随「设置」默认模型 preferences.audio.asrModel；开始后锁定，本次会话不被偏好变化改写
-  const preferenceStore = usePreferenceStore()
   const preferredAsrModel = computed(
     () =>
       preferenceStore.preferences.audio.asrModel ?? ''
@@ -191,6 +326,7 @@ export const useSpeechStore = defineStore('speech', () => {
 
   // 转写结果（实时与文件共用展示区，保留原文与整理结果）
   const finalSegments = ref<ASRSegment[]>([])
+  const selectedSegmentTexts = new Map<number, string>()
   const partialSegment = ref<ASRSegment | null>(null)
   const rawText = ref('')
   const selectedText = ref('')
@@ -245,6 +381,7 @@ export const useSpeechStore = defineStore('speech', () => {
 
   function resetTranscript() {
     finalSegments.value = []
+    selectedSegmentTexts.clear()
     partialSegment.value = null
     actualModel.value = ''
     rawText.value = ''
@@ -277,8 +414,29 @@ export const useSpeechStore = defineStore('speech', () => {
       }),
       bridge.onASRFinal((ev) => {
         if (!acceptsRealtimeEvent(ev)) return
-        partialSegment.value = null
+        const p = partialSegment.value
+        if (
+          p &&
+          p.segmentId === ev.segmentId &&
+          (ev.revision === 0 || ev.revision >= p.revision)
+        ) {
+          partialSegment.value = null
+        }
+
         const idx = finalSegments.value.findIndex((s) => s.segmentId === ev.segmentId)
+        if (idx >= 0) {
+          const existing = finalSegments.value[idx]
+          if (ev.revision > 0 && existing.revision > ev.revision) {
+            return
+          }
+        }
+
+        const isCaption = captions.value
+        const rawSegText = isCaption ? (ev.rawText ?? ev.text) : ev.text
+        const displaySegText = isCaption ? (ev.selectedText ?? ev.text) : ev.text
+        if (isCaption) {
+          selectedSegmentTexts.set(ev.segmentId, displaySegText)
+        }
         const seg: ASRSegment = {
           segmentId: ev.segmentId,
           revision: ev.revision,
@@ -286,15 +444,27 @@ export const useSpeechStore = defineStore('speech', () => {
           endSample: ev.endSample ?? 0,
           startMs: ev.startSample || ev.endSample ? Math.floor(((ev.startSample ?? 0) * 1000) / 16000) : undefined,
           endMs: ev.startSample || ev.endSample ? Math.floor(((ev.endSample ?? 0) * 1000) / 16000) : undefined,
-          text: ev.text
+          text: rawSegText
         }
         if (idx >= 0) {
           finalSegments.value[idx] = seg
         } else {
           finalSegments.value.push(seg)
         }
+        finalSegments.value.sort((a, b) => {
+          if (a.startSample !== b.startSample) return a.startSample - b.startSample
+          return a.segmentId - b.segmentId
+        })
         rawText.value = finalSegments.value.map((s) => s.text).join(' ').trim()
-        selectedText.value = rawText.value
+        selectedText.value = isCaption
+          ? finalSegments.value
+              .map((s) => selectedSegmentTexts.get(s.segmentId) ?? s.text)
+              .join(' ')
+              .trim()
+          : rawText.value
+        if (ev.warnings?.length) {
+          warnings.value = ev.warnings
+        }
       }),
       bridge.onASRCompleted((ev) => {
         if (ev.sessionId) {
@@ -350,7 +520,8 @@ export const useSpeechStore = defineStore('speech', () => {
     normalizedText.value = ev.normalizedText ?? ''
     rewrittenText.value = ev.rewrittenText ?? ''
     selectedText.value = ev.selectedText ?? ev.text ?? rawText.value
-    actualMode.value = ev.mode || mode.value
+    const fallbackMode = ev.sessionId ? activeRequestedMode.value : activeFileRequestedMode.value
+    actualMode.value = ev.mode || fallbackMode
     const eventModel = (ev as ASRTextEvent & { model?: string }).model?.trim()
     if (eventModel) actualModel.value = eventModel
     warnings.value = ev.warnings ?? []
@@ -458,10 +629,13 @@ export const useSpeechStore = defineStore('speech', () => {
       realtimeState.value = 'error'
       return
     }
-    // 开始即锁定本次模型与字幕参数；实时字幕优先使用偏好中的流式字幕模型，空则回落默认 Zipformer；分段字幕用普通所选模型（空=自动）
+    // 开始即锁定本次模型、文字处理模式与字幕参数；悬浮字幕强制保留原文（raw）
+    const prefAudio = usePreferenceStore().preferences.audio
     const isStreamingCaptions = floating && captionMode.value === 'streaming'
-    const streamingCaptionModel = usePreferenceStore().preferences.audio.captionModel || ZIPFORMER_STREAMING_MODEL_ID
+    const streamingCaptionModel = prefAudio.captionModel || ZIPFORMER_STREAMING_MODEL_ID
     const requestedModel = isStreamingCaptions ? streamingCaptionModel : selectedModel.value
+    const requestedMode: SpeechMode = floating ? 'raw' : mode.value
+    const lockedCaptionPunctuation = normalizeCaptionPunctuation(prefAudio.captionPunctuation)
     const captionFields = {
       captionMode: captionMode.value,
       captionStyle: normalizeCaptionStyle(captionStyle.value),
@@ -492,7 +666,7 @@ export const useSpeechStore = defineStore('speech', () => {
               deviceId: selectedDeviceId.value,
               model: selectedModel.value,
               language: language.value,
-              mode: mode.value
+              mode: requestedMode
             }
       const refTask = await getSpeechBridge().startRealtime(request)
       const id = refTask.sessionId || refTask.taskId
@@ -503,6 +677,9 @@ export const useSpeechStore = defineStore('speech', () => {
       resetTranscript()
       const returnedModel = refTask.model?.trim()
       actualModel.value = returnedModel || requestedModel
+      activeRequestedMode.value = requestedMode
+      activeCaptionPunctuation.value = lockedCaptionPunctuation
+      actualMode.value = requestedMode
       activeSessionId.value = id
       activeGeneration.value += 1
       realtimeState.value = 'recording'
@@ -578,6 +755,9 @@ export const useSpeechStore = defineStore('speech', () => {
     }
     lastError.value = null
     resetTranscript()
+    const requestedMode = mode.value
+    activeFileRequestedMode.value = requestedMode
+    actualMode.value = requestedMode
     fileState.value = 'running'
     fileProgress.value = 0
     fileStage.value = 'uploading'
@@ -586,7 +766,7 @@ export const useSpeechStore = defineStore('speech', () => {
         filePath: selectedFilePath.value,
         model: selectedModel.value,
         language: language.value,
-        mode: mode.value
+        mode: requestedMode
       })
       fileTaskId.value = refTask.taskId
     } catch (err) {
@@ -649,6 +829,8 @@ export const useSpeechStore = defineStore('speech', () => {
     selectedText,
     normalizedText,
     rewrittenText,
+    activeRequestedMode,
+    activeCaptionPunctuation,
     actualMode,
     warnings,
     resultViewTab,

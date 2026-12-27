@@ -1,6 +1,7 @@
 package services
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -13,6 +14,8 @@ import (
 	"strings"
 	"time"
 	"unicode"
+
+	"github.com/ipadroid/voxkite/pkg/speech"
 )
 
 // TokenPair 保存 Voxkite Daemon 所需的双 Scope 令牌。
@@ -326,13 +329,46 @@ func (c *RuntimeClient) SystemResources(ctx context.Context) (ResourceSnapshot, 
 	return res, nil
 }
 
+// Punctuate 使用 Inference Token 调用 POST /v1/text/punctuate 为已确认字幕段补充标点。
+func (c *RuntimeClient) Punctuate(ctx context.Context, req speech.PunctuationRequest) (speech.PunctuationResponse, error) {
+	if req.Purpose == speech.PurposeAssessment {
+		return speech.PunctuationResponse{}, &ServiceError{Code: "INVALID_ARGUMENT", Message: "评测模式禁止使用字幕标点"}
+	}
+	if strings.TrimSpace(req.Text) == "" {
+		return speech.PunctuationResponse{}, &ServiceError{Code: "INVALID_ARGUMENT", Message: "标点文本不能为空"}
+	}
+	if req.Purpose == "" {
+		req.Purpose = speech.PurposeGeneral
+	}
+	var resp speech.PunctuationResponse
+	if err := c.doJSONWithBody(ctx, http.MethodPost, "/v1/text/punctuate", c.tokens.Inference, req, &resp); err != nil {
+		return speech.PunctuationResponse{}, err
+	}
+	return resp, nil
+}
+
 func (c *RuntimeClient) doJSON(ctx context.Context, method, path, token string, dst any) error {
+	return c.doJSONWithBody(ctx, method, path, token, nil, dst)
+}
+
+func (c *RuntimeClient) doJSONWithBody(ctx context.Context, method, path, token string, reqBody, dst any) error {
 	if !validToken(token) {
 		return &ServiceError{Code: "UNAUTHENTICATED", Message: "缺少有效的访问令牌"}
 	}
-	req, err := http.NewRequestWithContext(ctx, method, c.baseURL.JoinPath(path).String(), nil)
+	var bodyReader io.Reader
+	if reqBody != nil {
+		encoded, err := json.Marshal(reqBody)
+		if err != nil {
+			return &ServiceError{Code: "INTERNAL", Message: "序列化请求失败", Detail: err.Error()}
+		}
+		bodyReader = bytes.NewReader(encoded)
+	}
+	req, err := http.NewRequestWithContext(ctx, method, c.baseURL.JoinPath(path).String(), bodyReader)
 	if err != nil {
 		return &ServiceError{Code: "INTERNAL", Message: "构造请求失败", Detail: err.Error()}
+	}
+	if reqBody != nil {
+		req.Header.Set("Content-Type", "application/json")
 	}
 	req.Header.Set("Authorization", "Bearer "+token)
 	resp, err := c.http.Do(req)

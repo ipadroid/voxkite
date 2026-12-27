@@ -43,20 +43,125 @@ paths:
                 file: {type: string, format: binary, description: RIFF WAV PCM16 only in v1}
                 model: {type: string, example: sensevoice-int8}
                 language: {type: string, default: auto}
-                response_format: {type: string, enum: [json, text, voxkite_verbose], default: json}
-                mode: {type: string, enum: [raw, fast, smart, rewrite], default: fast, description: smart/rewrite require P4 and explicit enablement; must be raw when purpose=assessment}
-                purpose: {type: string, enum: [general, assessment], default: general, description: assessment forces mode=raw and disables all text post-processing}
+                response_format: {type: string, enum: [json, text, verbose_json, voxkite_verbose], default: json}
+                mode: {type: string, enum: [raw, fast, smart, rewrite], default: fast, description: smart/rewrite require P4 and explicit enablement; must be raw when purpose=assessment; verbose_json and word-level requests default raw and only accept raw/general}
+                purpose: {type: string, enum: [general, assessment], default: general, description: assessment forces mode=raw and disables all text post-processing; verbose_json and word-level requests only accept general}
+                'timestamp_granularities[]': {type: array, items: {type: string, enum: [word, segment]}, description: verbose_json or voxkite_verbose word request; each value at most once; bracketless timestamp_granularities accepted too}
+                timestamp_granularities: {type: array, items: {type: string, enum: [word, segment]}, description: bracketless SDK spelling of the timestamp granularity field}
       responses:
         '200':
-          description: Selected transcript; voxkite_verbose includes immutable raw
+          description: Selected transcript; voxkite_verbose includes immutable raw; verbose_json returns text with requested timeline
           content:
             application/json:
               schema:
                 oneOf:
                   - {$ref: '#/components/schemas/Text'}
                   - {$ref: '#/components/schemas/Transcript'}
+                  - {$ref: '#/components/schemas/VerboseJSON'}
             text/plain:
               schema: {type: string}
+        '400': {$ref: '#/components/responses/Error'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '413': {$ref: '#/components/responses/TooLarge'}
+        '415': {$ref: '#/components/responses/UnsupportedMedia'}
+        '422': {$ref: '#/components/responses/Unprocessable'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+        '503': {$ref: '#/components/responses/Unavailable'}
+        '504': {$ref: '#/components/responses/GatewayTimeout'}
+        default: {$ref: '#/components/responses/Error'}
+  /openai/v1/audio/transcriptions:
+    post:
+      x-voxkite-scopes: [inference]
+      description: |
+        OpenAI-compatible transcription subset with fixed raw mode and general
+        purpose. Requires file and model; accepted fields are model, language,
+        response_format, stream, timestamp_granularities[] and its bracketless
+        spelling timestamp_granularities. The form holds at most 8 parts; unknown
+        fields, duplicate scalar fields and repeated granularity values are
+        rejected. Only mono 16 kHz PCM16 WAV up to 8 MiB is accepted, with a single
+        admission slot. response_format=json returns {"text": ...}; text returns
+        plain text; verbose_json returns text with the requested timeline and is
+        non-streaming. stream=true is only valid with response_format=json; it
+        returns SSE events transcript.text.delta and transcript.text.done when the
+        model/runtime supports true streaming, otherwise 400 with a hint to use
+        stream=false. timestamp_granularities requires verbose_json; word and
+        segment may each appear once; verbose_json and word timestamps are
+        non-streaming. Word timestamps require parakeet-tdt-0.6b-v3-int8 and return
+        422 unsupported_parameter when unavailable. voxkite_verbose is rejected.
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [file, model]
+              properties:
+                file: {type: string, format: binary, description: 'RIFF WAV PCM16, mono 16 kHz, at most 8 MiB'}
+                model: {type: string, example: parakeet-tdt-0.6b-v3-int8}
+                language: {type: string, default: auto}
+                response_format: {type: string, enum: [json, text, verbose_json], default: json}
+                stream: {type: boolean, default: false, description: 'Only with response_format=json; true streams SSE when the model/runtime supports true streaming, otherwise 400'}
+                'timestamp_granularities[]': {type: array, items: {type: string, enum: [word, segment]}, description: verbose_json only; each value at most once; non-streaming}
+                timestamp_granularities: {type: array, items: {type: string, enum: [word, segment]}, description: bracketless spelling of the timestamp granularity field}
+      responses:
+        '200':
+          description: |
+            Selected text (json), plain text (text), verbose_json timeline, or SSE
+            stream (stream=true with response_format=json) of transcript.text.delta
+            events and a single final transcript.text.done event.
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - {$ref: '#/components/schemas/Text'}
+                  - {$ref: '#/components/schemas/VerboseJSON'}
+            text/plain:
+              schema: {type: string}
+            text/event-stream:
+              schema:
+                type: string
+                description: 'SSE data payloads: {"type":"transcript.text.delta","delta":...} and one final {"type":"transcript.text.done","text":...}'
+        '400': {$ref: '#/components/responses/Error'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '413': {$ref: '#/components/responses/TooLarge'}
+        '415': {$ref: '#/components/responses/UnsupportedMedia'}
+        '422': {$ref: '#/components/responses/Unprocessable'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+        '503': {$ref: '#/components/responses/Unavailable'}
+        '504': {$ref: '#/components/responses/GatewayTimeout'}
+        default: {$ref: '#/components/responses/Error'}
+  /v1/audio/alignments:
+    post:
+      x-voxkite-scopes: [inference]
+      description: |
+        Aligns a fixed English article to the word timeline of one raw transcription.
+        The form fields are strictly model, text and language; the audio file must be
+        the last part. The article is validated before audio decoding and never sent
+        to a model or written to logs. Text is limited to 65536 bytes and 4096 words.
+        Missing matches keep null start/end times. Requires the offline word timestamp
+        model; model-only alignment, not phoneme forced alignment.
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [file, model, text]
+              properties:
+                model: {type: string, example: parakeet-tdt-0.6b-v3-int8}
+                text: {type: string, description: 'English reference article, at most 65536 bytes and 4096 words'}
+                language: {type: string, enum: [en, auto], default: auto}
+                file: {type: string, format: binary, description: 'RIFF WAV PCM16, must be the last form part'}
+      responses:
+        '200':
+          description: Reference article aligned to the recognized word timeline
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Alignment'}
         '400': {$ref: '#/components/responses/Error'}
         '401': {$ref: '#/components/responses/Unauthorized'}
         '403': {$ref: '#/components/responses/Forbidden'}
@@ -191,6 +296,28 @@ paths:
         '403': {$ref: '#/components/responses/Forbidden'}
         '404': {$ref: '#/components/responses/Error'}
         default: {$ref: '#/components/responses/Error'}
+    delete:
+      x-voxkite-scopes: [admin]
+      description: Cancel a download and return the actual terminal state once the download slot is released. Repeating this request does not remove installed files.
+      parameters:
+        - {name: id, in: path, required: true, schema: {type: string, pattern: '^[0-9a-f]{32}$'}}
+      responses:
+        '200':
+          description: Final download status
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [operation_id, state]
+                properties:
+                  operation_id: {type: string}
+                  state: {type: string, enum: [completed, failed, canceled]}
+                  error_code: {type: string}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/Error'}
+        '409': {$ref: '#/components/responses/Error'}
+        default: {$ref: '#/components/responses/Error'}
   /v1/text/normalize:
     post:
       x-voxkite-scopes: [inference]
@@ -258,6 +385,40 @@ paths:
         '200': {description: Raw, cleaned text and warnings}
         '401': {$ref: '#/components/responses/Unauthorized'}
         '403': {$ref: '#/components/responses/Forbidden'}
+        '422': {$ref: '#/components/responses/Unprocessable'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+        '503': {$ref: '#/components/responses/Unavailable'}
+        '504': {$ref: '#/components/responses/GatewayTimeout'}
+        default: {$ref: '#/components/responses/Error'}
+  /v1/text/punctuate:
+    post:
+      x-voxkite-scopes: [inference]
+      description: Adds safe punctuation to a confirmed text segment using the local CT-Transformer model in embedded mode. The JSON request body is limited to 64 KiB and text is bounded to 2048 Unicode code points.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [text]
+              properties:
+                text: {type: string, maxLength: 2048}
+                purpose: {type: string, enum: [general, assessment], default: general}
+      responses:
+        '200':
+          description: Original text with safely projected punctuation marks
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [text]
+                properties:
+                  text: {type: string}
+        '400': {$ref: '#/components/responses/Error'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '413': {$ref: '#/components/responses/Error'}
+        '415': {$ref: '#/components/responses/Error'}
         '422': {$ref: '#/components/responses/Unprocessable'}
         '429': {$ref: '#/components/responses/TooManyRequests'}
         '503': {$ref: '#/components/responses/Unavailable'}
@@ -516,9 +677,82 @@ components:
         segments:
           type: array
           items: {$ref: '#/components/schemas/Segment'}
+        words:
+          type: array
+          items: {$ref: '#/components/schemas/Word'}
         warnings:
           type: array
           items: {type: string}
+    VerboseJSON:
+      type: object
+      description: verbose_json timeline; at least one of words or segments is present
+      required: [text]
+      anyOf:
+        - required: [words]
+        - required: [segments]
+      properties:
+        text: {type: string}
+        duration: {type: number, description: Actual audio seconds; omitted when a streaming WAV length is unknown}
+        language: {type: string, description: Omitted when the recognition language is unknown}
+        segments:
+          type: array
+          items: {$ref: '#/components/schemas/VerboseSegment'}
+        words:
+          type: array
+          items: {$ref: '#/components/schemas/Word'}
+    VerboseSegment:
+      type: object
+      required: [id, start, end, text]
+      properties:
+        id: {type: integer}
+        start: {type: number}
+        end: {type: number}
+        text: {type: string}
+    Word:
+      type: object
+      required: [word, start, end]
+      properties:
+        word: {type: string}
+        start: {type: number}
+        end: {type: number}
+    ReferenceSpan:
+      type: object
+      required: [start_char, end_char, start, end]
+      properties:
+        start_char: {type: integer}
+        end_char: {type: integer}
+        start: {type: number, nullable: true}
+        end: {type: number, nullable: true}
+    AlignedWord:
+      allOf:
+        - {$ref: '#/components/schemas/ReferenceSpan'}
+        - type: object
+          required: [word]
+          properties:
+            word: {type: string}
+    AlignedSentence:
+      allOf:
+        - {$ref: '#/components/schemas/ReferenceSpan'}
+        - type: object
+          required: [text, matched_words, word_count]
+          properties:
+            text: {type: string}
+            matched_words: {type: integer}
+            word_count: {type: integer}
+    Alignment:
+      type: object
+      required: [text, raw_text, words, sentences, matched_words, coverage]
+      properties:
+        text: {type: string}
+        raw_text: {type: string}
+        words:
+          type: array
+          items: {$ref: '#/components/schemas/AlignedWord'}
+        sentences:
+          type: array
+          items: {$ref: '#/components/schemas/AlignedSentence'}
+        matched_words: {type: integer}
+        coverage: {type: number}
     ErrorEnvelope:
       type: object
       required: [error]

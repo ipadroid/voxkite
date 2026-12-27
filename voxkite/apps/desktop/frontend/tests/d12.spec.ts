@@ -222,6 +222,97 @@ describe('D12 批量转写、字幕导出、划词朗读与应用 Profile', () =
     expect(wrapper.find('[data-testid="batch-notice-banner"]').text()).toContain('/tmp/sample.srt')
   })
 
+  it.each([
+    { locale: 'zh-CN', rawSectionLabel: '原文', expectedHint: '时间戳缺失或不完整，无法导出字幕。仍可导出 TXT。', expectedBadge: '时间戳不完整' },
+    { locale: 'en', rawSectionLabel: 'Original', expectedHint: 'Missing or incomplete timestamps for subtitles. Export TXT instead.', expectedBadge: 'Incomplete timestamps' }
+  ])('AsrPage 混合时间轴段仅按后端标记禁用字幕、隐藏无效时间轴且保留全部文字 ($locale)', async ({ locale, rawSectionLabel, expectedHint, expectedBadge }) => {
+    setSpeechBridge(setupBasicSpeechBridge())
+    const queueState: BatchQueueSnapshot = {
+      running: false,
+      maxConcurrency: 1,
+      totalCount: 1,
+      pendingCount: 0,
+      activeCount: 0,
+      completedCount: 1,
+      failedCount: 0,
+      canceledCount: 0,
+      updatedAt: '',
+      items: [
+        {
+          id: 'batch-mixed',
+          filePath: '/tmp/mixed.wav',
+          fileName: 'mixed.wav',
+          fileSize: 1024,
+          model: 'sensevoice-int8',
+          mode: 'fast',
+          status: 'completed',
+          progress: 100,
+          decoded: false,
+          hasRealTimestamps: false,
+          createdAt: '',
+          updatedAt: '',
+          result: {
+            taskId: 't-mixed',
+            filePath: '/tmp/mixed.wav',
+            rawText: '第一句。第二句无时间。第三句。',
+            selectedText: '第一句。第二句无时间。第三句。',
+            mode: 'fast',
+            segments: [
+              { segmentId: 1, revision: 1, startSample: 0, endSample: 16000, startMs: 0, endMs: 1000, text: '第一句。' },
+              { segmentId: 2, revision: 1, startSample: 0, endSample: 0, text: '第二句无时间。' },
+              { segmentId: 3, revision: 1, startSample: 32000, endSample: 48000, startMs: -500, endMs: 3000, text: '第三句。' }
+            ],
+            warnings: []
+          }
+        }
+      ]
+    }
+    const batchBridge: BatchBridge = {
+      enqueueFiles: vi.fn().mockResolvedValue(queueState),
+      getQueue: vi.fn().mockResolvedValue(queueState),
+      cancelItem: vi.fn().mockResolvedValue(undefined),
+      cancelAll: vi.fn().mockResolvedValue(undefined),
+      retryItem: vi.fn().mockResolvedValue(undefined),
+      removeItem: vi.fn().mockResolvedValue(undefined),
+      clearCompleted: vi.fn().mockResolvedValue(queueState),
+      formatItemSubtitle: vi.fn(),
+      exportItemSubtitle: vi.fn(),
+      exportBatchSubtitles: vi.fn().mockResolvedValue([]),
+      pickMediaFiles: vi.fn().mockResolvedValue([]),
+      pickSubtitleSavePath: vi.fn().mockResolvedValue(''),
+      pickExportDirectory: vi.fn().mockResolvedValue(''),
+      onBatchUpdated: vi.fn().mockReturnValue(() => {})
+    }
+    setBatchBridge(batchBridge)
+
+    const wrapper = mount(AsrPage, {
+      global: { plugins: [createTestRouter(), createTestI18n(locale)] }
+    })
+    await wrapper.find('[data-testid="tab-batch"]').trigger('click')
+    await flushPromises()
+    await wrapper.find('[data-testid="batch-item-batch-mixed"] button').trigger('click')
+    await flushPromises()
+
+    // 仅根据后端权威标记禁用 SRT/VTT，TXT 仍可用
+    expect((wrapper.find('[data-testid="btn-export-srt"]').element as HTMLButtonElement).disabled).toBe(true)
+    expect((wrapper.find('[data-testid="btn-export-vtt"]').element as HTMLButtonElement).disabled).toBe(true)
+    expect((wrapper.find('[data-testid="btn-export-raw"]').element as HTMLButtonElement).disabled).toBe(false)
+
+    // 提示与状态徽标涵盖缺失或不完整
+    const hint = wrapper.find('[data-testid="no-timestamps-hint"]')
+    expect(hint.exists()).toBe(true)
+    expect(hint.text()).toBe(expectedHint)
+    expect(wrapper.text()).toContain(expectedBadge)
+
+    // 仍能看到全部文字，且不会在无效轴上显示错误时间（例如 00:00 或 -1:59）
+    const rawSection = wrapper.find(`section[aria-label="${rawSectionLabel}"]`)
+    expect(rawSection.text()).toContain('第一句。')
+    expect(rawSection.text()).toContain('第二句无时间。')
+    expect(rawSection.text()).toContain('第三句。')
+    expect(rawSection.text()).not.toContain('00:00')
+    expect(rawSection.text()).not.toContain('-1:')
+  })
+
   it('TtsPage 划词朗读支持密码框拦截提示与剪贴板恢复状态展示', async () => {
     const synthBridge: SynthesisBridge = {
       listVoices: vi.fn().mockResolvedValue({

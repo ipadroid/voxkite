@@ -61,10 +61,19 @@ func captureDeviceConfig() malgo.DeviceConfig {
 	return cfg
 }
 
-type captureSink struct {
-	onData func([]byte)
-	onStop func()
-	active atomic.Bool
+func (p *MalgoProvider) handleActiveData(data []byte) {
+	if sink := p.activeSink.Load(); sink != nil && sink.enter() {
+		sink.onData(data)
+		sink.leave()
+	}
+}
+
+func (p *MalgoProvider) handleActiveStop() {
+	if sink := p.activeSink.Load(); sink != nil {
+		if sink.fireStop() {
+			go p.Invalidate("device_lost")
+		}
+	}
 }
 
 // MalgoProvider 基于 malgo (miniaudio) 实现跨平台音频采集，自动重采样 44.1/48kHz 设备至 16kHz PCM16 单声道。
@@ -304,19 +313,8 @@ func (p *MalgoProvider) prepareWarmHandlesLocked(deviceID string) (*malgo.Alloca
 	dev, err := p.initDeviceForContext(
 		p.warmCtx,
 		deviceID,
-		func(data []byte) {
-			if sink := p.activeSink.Load(); sink != nil && sink.active.Load() {
-				sink.onData(data)
-			}
-		},
-		func() {
-			if sink := p.activeSink.Load(); sink != nil && sink.active.Load() {
-				if sink.onStop != nil {
-					sink.onStop()
-				}
-				go p.Invalidate("device_lost")
-			}
-		},
+		p.handleActiveData,
+		p.handleActiveStop,
 	)
 	if err != nil {
 		if reused {
@@ -330,19 +328,8 @@ func (p *MalgoProvider) prepareWarmHandlesLocked(deviceID string) (*malgo.Alloca
 			dev2, devErr := p.initDeviceForContext(
 				p.warmCtx,
 				deviceID,
-				func(data []byte) {
-					if sink := p.activeSink.Load(); sink != nil && sink.active.Load() {
-						sink.onData(data)
-					}
-				},
-				func() {
-					if sink := p.activeSink.Load(); sink != nil && sink.active.Load() {
-						if sink.onStop != nil {
-							sink.onStop()
-						}
-						go p.Invalidate("device_lost")
-					}
-				},
+				p.handleActiveData,
+				p.handleActiveStop,
 			)
 			if devErr != nil {
 				p.releaseWarmLocked(false)
@@ -425,18 +412,19 @@ func (p *MalgoProvider) OpenCapture(deviceID string) (CaptureStream, error) {
 // OpenDictationCapture reserves bounded RAM for cold model loading and the
 // WebSocket handshake. No samples are collected before the hotkey press.
 func (p *MalgoProvider) OpenDictationCapture(deviceID string) (CaptureStream, error) {
-	return p.openCapture(deviceID, 75*16000)
+	return p.openCapture(deviceID, dictationRingCapacityFrames)
 }
 func (p *MalgoProvider) openCapture(deviceID string, frames int) (CaptureStream, error) {
+	frames = normalizeCaptureCapacityFrames(frames)
 	p.mu.Lock()
 	if p.closed {
 		p.mu.Unlock()
 		return nil, ErrDeviceUnavailable
 	}
-	// 若已有主采集流活跃，回退到独立非复用流以保持向后兼容
+	// 若已有主采集流活跃，回退到独立非复用流以保持向后兼容，并保留请求容量
 	if p.capturing {
 		p.mu.Unlock()
-		return p.openStandaloneCapture(deviceID)
+		return p.openStandaloneCapture(deviceID, frames)
 	}
 	p.stopIdleTimerLocked()
 	p.capturing = true
@@ -454,16 +442,12 @@ func (p *MalgoProvider) openCapture(deviceID string, frames int) (CaptureStream,
 			return nil, err
 		}
 
-		sink := &captureSink{
-			onData: onData,
-			onStop: onStop,
-		}
-		sink.active.Store(true)
+		sink := newCaptureSink(onData, onStop)
 		p.activeSink.Store(sink)
 		p.mu.Unlock()
 
 		if err := dev.Start(); err != nil {
-			sink.active.Store(false)
+			sink.closeAndWait()
 			p.activeSink.CompareAndSwap(sink, nil)
 
 			if reused {
@@ -477,13 +461,12 @@ func (p *MalgoProvider) openCapture(deviceID string, frames int) (CaptureStream,
 					p.mu.Unlock()
 					return nil, rebuildErr
 				}
-				sink2 := &captureSink{onData: onData, onStop: onStop}
-				sink2.active.Store(true)
+				sink2 := newCaptureSink(onData, onStop)
 				p.activeSink.Store(sink2)
 				p.mu.Unlock()
 
 				if startErr2 := dev2.Start(); startErr2 != nil {
-					sink2.active.Store(false)
+					sink2.closeAndWait()
 					p.activeSink.CompareAndSwap(sink2, nil)
 					p.mu.Lock()
 					p.releaseWarmLocked(true)
@@ -522,8 +505,8 @@ func (p *MalgoProvider) openCapture(deviceID string, frames int) (CaptureStream,
 		p.mu.Unlock()
 
 		return func() error {
-			// 第一时间原子切断回调网关，绝不在停止后写入任何新帧
-			sink.active.Store(false)
+			// 第一时间原子切断回调网关并等待已进入回调的帧完成写入，绝不在停止后写入任何新帧
+			sink.closeAndWait()
 			p.activeSink.CompareAndSwap(sink, nil)
 
 			stopErr := dev.Stop()
@@ -549,21 +532,21 @@ func (p *MalgoProvider) openCapture(deviceID string, frames int) (CaptureStream,
 	})
 }
 
-func (p *MalgoProvider) openStandaloneCapture(deviceID string) (CaptureStream, error) {
-	return NewManagedCaptureStream(DefaultRingCapacityFrames, func(onData func([]byte), onStop func()) (func() error, error) {
+func (p *MalgoProvider) openStandaloneCapture(deviceID string, frames int) (CaptureStream, error) {
+	frames = normalizeCaptureCapacityFrames(frames)
+	return NewManagedCaptureStream(frames, func(onData func([]byte), onStop func()) (func() error, error) {
 		ctx, err := malgo.InitContext(p.backends, malgo.ContextConfig{}, nil)
 		if err != nil {
 			return nil, wrapMalgoErr("context initialization", err)
 		}
-		var stopped atomic.Bool
+		sink := newCaptureSink(onData, onStop)
 		dev, err := p.initDeviceForContext(ctx, deviceID, func(data []byte) {
-			if !stopped.Load() {
-				onData(data)
+			if sink.enter() {
+				sink.onData(data)
+				sink.leave()
 			}
 		}, func() {
-			if !stopped.Load() && onStop != nil {
-				onStop()
-			}
+			sink.fireStop()
 		})
 		if err != nil {
 			return nil, errors.Join(err, closeMalgoContext(ctx))
@@ -573,7 +556,7 @@ func (p *MalgoProvider) openStandaloneCapture(deviceID string) (CaptureStream, e
 			return nil, errors.Join(wrapMalgoErr("device start", err), closeMalgoContext(ctx))
 		}
 		return func() error {
-			stopped.Store(true)
+			sink.closeAndWait()
 			stopErr := dev.Stop()
 			dev.Uninit()
 			var wrapped error

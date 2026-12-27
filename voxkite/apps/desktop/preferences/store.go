@@ -5,6 +5,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"github.com/ipadroid/voxkite/internal/wake"
 	"os"
 	"path/filepath"
 	"sort"
@@ -115,13 +116,91 @@ func (m *Manager) SavePreferences(in Preferences) (Preferences, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 
-	// A settings draft may predate an immediate HUD style change.
+	// A settings draft may predate independent HUD or voice command changes.
+	normalized.Dictation.VoiceCommandLanguage = m.prefs.Dictation.VoiceCommandLanguage
 	normalized.Dictation.HUDStyle = m.prefs.Dictation.HUDStyle
+	normalized.Dictation.VoiceCommands = m.prefs.Dictation.VoiceCommands
+	normalized.Dictation.VoicePhrases = m.prefs.Dictation.VoicePhrases
+	normalized.Dictation.WakeEnabled = m.prefs.Dictation.WakeEnabled
+	// 旧偏好保存（缺 rewriteProtection 字段）不可误重置已选 balanced。
+	if strings.TrimSpace(in.TextProcessing.RewriteProtection) == "" && m.prefs.TextProcessing.RewriteProtection != "" {
+		normalized.TextProcessing.RewriteProtection = m.prefs.TextProcessing.RewriteProtection
+	}
 	if err := writeJSONAtomic(filepath.Join(m.baseDir, preferencesFileName), normalized); err != nil {
 		return Preferences{}, err
 	}
 	m.prefs = normalized
 	return m.prefs, nil
+}
+
+func validVoiceCommands(language string) bool {
+	switch language {
+	case "off", "zh", "en", "zh-en":
+		return true
+	}
+	return false
+}
+
+// SetVoiceCommands atomically changes the next dictation's command language.
+func (m *Manager) SetVoiceCommands(language string) error {
+	if !validVoiceCommands(language) {
+		return ErrInvalidArgument
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.prefs.Dictation.VoiceCommands == language {
+		return nil
+	}
+	next := m.prefs
+	next.Dictation.VoiceCommands = language
+	if language != "off" {
+		next.Dictation.VoiceCommandLanguage = language
+	} else {
+		next.Dictation.WakeEnabled = false
+	}
+	next.UpdatedAt = m.nowFn().UTC()
+	if err := writeJSONAtomic(filepath.Join(m.baseDir, preferencesFileName), next); err != nil {
+		return err
+	}
+	m.prefs = next
+	return nil
+}
+
+// SetWakeEnabled persists consent separately from general preferences and language.
+func (m *Manager) SetWakeEnabled(enabled bool) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	next := m.prefs
+	if enabled && next.Dictation.VoiceCommands == "off" {
+		return ErrInvalidArgument
+	}
+	if next.Dictation.WakeEnabled == enabled {
+		return nil
+	}
+	next.Dictation.WakeEnabled = enabled
+	next.UpdatedAt = m.nowFn().UTC()
+	if err := writeJSONAtomic(filepath.Join(m.baseDir, preferencesFileName), next); err != nil {
+		return err
+	}
+	m.prefs = next
+	return nil
+}
+
+// SetVoicePhrases saves all six phrases together without changing microphone consent.
+func (m *Manager) SetVoicePhrases(p wake.Phrases) error {
+	if p.Validate() != nil {
+		return ErrInvalidArgument
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	next := m.prefs
+	next.Dictation.VoicePhrases = p
+	next.UpdatedAt = m.nowFn().UTC()
+	if err := writeJSONAtomic(filepath.Join(m.baseDir, preferencesFileName), next); err != nil {
+		return err
+	}
+	m.prefs = next
+	return nil
 }
 
 func validHUDStyle(style string) bool {
@@ -716,19 +795,15 @@ func normalizeAndValidatePreferences(in Preferences, now time.Time) (Preferences
 	default:
 		return Preferences{}, fmt.Errorf("%w: 不支持的润色模型", ErrInvalidArgument)
 	}
-	switch out.Audio.CaptionModel {
-	case "",
-		"zipformer-streaming-zh-en",
-		"x-asr-160ms-streaming-zipformer-zh-en-punct-int8",
-		"x-asr-480ms-streaming-zipformer-zh-en-punct-int8":
+	switch out.Audio.CaptionPunctuation {
+	case "":
+		out.Audio.CaptionPunctuation = def.Audio.CaptionPunctuation
+	case CaptionPunctuationRaw, CaptionPunctuationAuto, CaptionPunctuationAccurate:
 	default:
-		return Preferences{}, fmt.Errorf("%w: 不支持的实时字幕模型", ErrInvalidArgument)
+		return Preferences{}, fmt.Errorf("%w: 不支持的字幕标点策略 %q", ErrInvalidArgument, out.Audio.CaptionPunctuation)
 	}
-	for _, id := range []string{out.Audio.ASRModel, out.Audio.DictationModel, out.Audio.TTSModel} {
-		if len(id) > 160 || strings.ContainsAny(id, "/\\\n\r\t ") || id == "." || id == ".." ||
-			id == "zipformer-streaming-zh-en" ||
-			id == "x-asr-160ms-streaming-zipformer-zh-en-punct-int8" ||
-			id == "x-asr-480ms-streaming-zipformer-zh-en-punct-int8" {
+	for _, id := range []string{out.Audio.CaptionModel, out.Audio.ASRModel, out.Audio.DictationModel, out.Audio.TTSModel} {
+		if len(id) > 160 || strings.ContainsAny(id, "/\\\n\r\t ") || id == "." || id == ".." {
 			return Preferences{}, fmt.Errorf("%w: 无效模型", ErrInvalidArgument)
 		}
 	}
@@ -786,6 +861,30 @@ func normalizeAndValidatePreferences(in Preferences, now time.Time) (Preferences
 		return Preferences{}, fmt.Errorf("%w: 不支持的文本处理模式 %q", ErrInvalidArgument, out.TextProcessing.DefaultMode)
 	}
 
+	out.TextProcessing.RewriteProtection = strings.TrimSpace(out.TextProcessing.RewriteProtection)
+	switch out.TextProcessing.RewriteProtection {
+	case "":
+		out.TextProcessing.RewriteProtection = def.TextProcessing.RewriteProtection
+	case RewriteProtectionStrict, RewriteProtectionBalanced, RewriteProtectionOff:
+	default:
+		return Preferences{}, fmt.Errorf("%w: 不支持的智能改写保护策略 %q", ErrInvalidArgument, out.TextProcessing.RewriteProtection)
+	}
+
+	if out.Dictation.VoicePhrases.Validate() != nil {
+		out.Dictation.VoicePhrases = wake.Defaults()
+		out.Dictation.WakeEnabled = false
+	}
+	if !validVoiceCommands(out.Dictation.VoiceCommands) {
+		out.Dictation.VoiceCommands = "off"
+	}
+	if out.Dictation.VoiceCommands == "off" {
+		out.Dictation.WakeEnabled = false
+	}
+	if out.Dictation.VoiceCommands != "off" {
+		out.Dictation.VoiceCommandLanguage = out.Dictation.VoiceCommands
+	} else if lang := out.Dictation.VoiceCommandLanguage; lang == "off" || !validVoiceCommands(lang) {
+		out.Dictation.VoiceCommandLanguage = def.Dictation.VoiceCommandLanguage
+	}
 	if !validHUDStyle(out.Dictation.HUDStyle) {
 		out.Dictation.HUDStyle = def.Dictation.HUDStyle
 	}

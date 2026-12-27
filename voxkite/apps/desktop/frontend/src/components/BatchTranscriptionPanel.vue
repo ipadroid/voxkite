@@ -13,11 +13,14 @@ import {
   Trash2,
   X
 } from 'lucide-vue-next'
-import { classifyProcessing, useBatchStore, type FileTextVariant } from '@/stores/batch'
+import { classifyProcessing, classifyRewriteOutcome, useBatchStore, type FileTextVariant } from '@/stores/batch'
+import { useModelsStore } from '@/stores/models'
 import { usePreferenceStore } from '@/stores/preferences'
 import { useRuntimeStore } from '@/stores/runtime'
+import { listOfflineAsrModelOptions, resolveAutoOfflineAsrLabelModel } from '@/stores/speech'
 import { useDialogFocus } from '@/composables/useDialogFocus'
-import { asrMessages } from '@/locales/asr'
+import RewriteModelHint from '@/components/RewriteModelHint.vue'
+import { asrMessages, formatAsrWarning, isProtectionWarning } from '@/locales/asr'
 import type { BatchItemStatus, BatchQueueItem, SpeechMode, SubtitleFormat } from '@/types/speech'
 
 const { locale } = useI18n()
@@ -25,6 +28,7 @@ const msg = computed(() => (locale.value === 'en' ? asrMessages.en : asrMessages
 
 const prefs = usePreferenceStore()
 const batchStore = useBatchStore()
+const modelsStore = useModelsStore()
 const runtimeStore = useRuntimeStore()
 
 const showSettings = ref(false)
@@ -137,6 +141,25 @@ const selectedClassification = computed(() =>
   selectedItem.value ? classify(selectedItem.value) : classifyProcessing({ requestedMode: '' })
 )
 
+const selectedRewriteStatusLabel = computed(() => {
+  const item = selectedItem.value
+  if (!item || item.status !== 'completed' || !item.result) return ''
+  const status = classifyRewriteOutcome({
+    requestedMode: item.mode,
+    resultMode: item.result.mode,
+    rawText: item.result.rawText,
+    normalizedText: item.result.normalizedText,
+    rewrittenText: item.result.rewrittenText,
+    selectedText: item.result.selectedText,
+    warnings: item.result.warnings
+  })
+  if (status === 'corrected') return msg.value.rewriteCorrected
+  if (status === 'rewritten') return msg.value.rewriteRewritten
+  if (status === 'unchanged') return msg.value.rewriteUnchanged
+  if (status === 'adjusted') return msg.value.rewriteAdjusted
+  return ''
+})
+
 const selectedTitle = computed(() => {
   switch (selectedClassification.value.outcome) {
     case 'raw-fallback':
@@ -148,15 +171,20 @@ const selectedTitle = computed(() => {
   }
 })
 
-const modelOptions = computed(() => {
-  const ids = new Set<string>()
-  const capModel = runtimeStore.snapshot.capabilities.asr.modelId
-  if (capModel) ids.add(capModel)
-  for (const m of runtimeStore.snapshot.models ?? []) {
-    if (m.task === 'asr' && m.id) ids.add(m.id)
-  }
-  return [...ids]
-})
+const modelOptions = computed(() =>
+  listOfflineAsrModelOptions({
+    catalogModels: modelsStore.models,
+    snapshot: runtimeStore.snapshot
+  })
+)
+
+const autoModelLabel = computed(() =>
+  resolveAutoOfflineAsrLabelModel({
+    preferredModel: prefs.preferences.audio.asrModel,
+    catalogModels: modelsStore.models,
+    snapshot: runtimeStore.snapshot
+  })
+)
 
 function statusBadge(status: BatchItemStatus): string {
   switch (status) {
@@ -207,22 +235,12 @@ function formatMs(ms: number): string {
   return hours > 0 ? `${hours}:${mm}:${String(secs).padStart(2, '0')}` : `${mm}:${String(secs).padStart(2, '0')}`
 }
 
-function formatWarning(raw: string): string {
-  if (raw.startsWith('post-processing failed:')) return `${msg.value.warningPostFailed}${raw}`
-  if (raw.startsWith('rewrite skipped:')) return `${msg.value.warningRewriteSkipped}${raw}`
-  if (raw.startsWith('no text processor is configured')) return `${msg.value.warningNoProcessor}${raw}`
-  if (
-    raw.startsWith('rewriter failed:') ||
-    raw.startsWith('rewriter returned empty text') ||
-    raw.startsWith('rewriter output rejected:') ||
-    raw.startsWith('normalizer produced empty text')
-  ) {
-    return `${msg.value.warningRewriterFallback}${raw}`
-  }
-  return raw
-}
+const formatWarning = (raw: string): string => formatAsrWarning(raw, locale.value)
 
 const displayWarnings = computed<string[]>(() => selectedItem.value?.result?.warnings ?? [])
+const isPureProtectionWarning = computed(
+  () => displayWarnings.value.length > 0 && displayWarnings.value.every(isProtectionWarning)
+)
 
 function handleExport(item: BatchQueueItem, fmt: SubtitleFormat) {
   void batchStore.exportItem(item, fmt)
@@ -388,7 +406,7 @@ function cancelClearDialog() {
             data-testid="file-model"
             class="w-full rounded-[var(--radius-control)] border border-[var(--line)] bg-[var(--paper)] px-3 py-2 text-sm text-[var(--ink)]"
           >
-            <option value="">{{ msg.modelAuto }}{{ prefs.preferences.audio.asrModel ? ' · ' + prefs.preferences.audio.asrModel : '' }}</option>
+            <option value="">{{ msg.modelAuto }}{{ autoModelLabel ? ' · ' + autoModelLabel : '' }}</option>
             <option v-for="id in modelOptions" :key="id" :value="id">{{ id }}</option>
           </select>
         </div>
@@ -425,6 +443,10 @@ function cancelClearDialog() {
               {{ modeLabel(item.value) }}
             </button>
           </div>
+          <RewriteModelHint
+            v-if="batchStore.fileMode === 'smart' || batchStore.fileMode === 'rewrite'"
+            class="mt-1.5"
+          />
         </div>
       </div>
       <p class="text-xs leading-relaxed text-[var(--muted)]">{{ msg.supportedFormats }} {{ msg.dropHint }}</p>
@@ -596,16 +618,29 @@ function cancelClearDialog() {
         </div>
 
         <template v-else>
-          <div class="flex flex-wrap gap-x-3 gap-y-1 text-xs leading-relaxed text-[var(--muted)]">
+          <div class="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs leading-relaxed text-[var(--muted)]">
             <span>{{ msg.requestedMode }}：{{ modeLabel(selectedItem.mode) }}</span>
             <span>{{ actualModeText(selectedItem) }}</span>
+            <span
+              v-if="selectedRewriteStatusLabel"
+              :data-testid="`batch-rewrite-status-${selectedItem.id}`"
+              class="rounded-full bg-[var(--accent-light)] px-2 py-0.5 font-medium text-[var(--accent)]"
+            >
+              {{ selectedRewriteStatusLabel }}
+            </span>
             <span>{{ selectedItem.model || msg.modelAuto }}</span>
           </div>
 
           <div
             v-if="displayWarnings.length > 0"
             :data-testid="`item-warnings-${selectedItem.id}`"
-            class="rounded-[var(--radius-control)] border border-[var(--warn-line)] bg-[var(--warn-light)] px-3 py-2 text-xs leading-relaxed text-[var(--warn)]"
+            :data-warning-kind="isPureProtectionWarning ? 'protection' : 'service'"
+            class="rounded-[var(--radius-control)] border px-3 py-2 text-xs leading-relaxed"
+            :class="
+              isPureProtectionWarning
+                ? 'border-[var(--line)] bg-[var(--surface)] text-[var(--muted)]'
+                : 'border-[var(--warn-line)] bg-[var(--warn-light)] text-[var(--warn)]'
+            "
             role="status"
           >
             {{ displayWarnings.map(formatWarning).join('；') }}
@@ -618,7 +653,7 @@ function cancelClearDialog() {
             <div class="max-h-[180px] space-y-2 overflow-y-auto rounded-[var(--radius-control)] bg-[var(--bg)] p-3 text-sm text-[var(--ink)]">
               <template v-if="selectedItem.result.segments.length > 0">
                 <div v-for="seg in selectedItem.result.segments" :key="`${seg.segmentId}-${seg.revision}`" class="flex gap-3">
-                  <span v-if="seg.startMs !== undefined" class="w-11 shrink-0 pt-0.5 text-xs text-[var(--muted)] tabular-nums">
+                  <span v-if="selectedItem.hasRealTimestamps && seg.startMs !== undefined" class="w-11 shrink-0 pt-0.5 text-xs text-[var(--muted)] tabular-nums">
                     {{ formatMs(seg.startMs) }}
                   </span>
                   <p class="whitespace-pre-wrap leading-relaxed">{{ seg.text }}</p>

@@ -36,8 +36,38 @@ func (v *Violation) Error() string {
 	return "text cleanup rejected the rewrite: " + v.Reason
 }
 
+// RewriteProtection controls how strictly CheckRewriteOutput checks negation
+// markers in Chinese rewrites.
+type RewriteProtection string
+
+const (
+	// RewriteProtectionStrict enforces exact negation marker counts.
+	RewriteProtectionStrict RewriteProtection = "strict"
+	// RewriteProtectionBalanced allows paired, clause-local equivalent
+	// Chinese expressions while rejecting all other negation changes.
+	RewriteProtectionBalanced RewriteProtection = "balanced"
+	// RewriteProtectionOff skips the content consistency checks (protected
+	// tokens, negation and vocabulary) after the thinking residue check.
+	RewriteProtectionOff RewriteProtection = "off"
+)
+
+// ParseRewriteProtection parses and validates a rewrite protection policy.
+// An empty string defaults to RewriteProtectionStrict.
+func ParseRewriteProtection(value string) (RewriteProtection, error) {
+	switch value {
+	case "", string(RewriteProtectionStrict):
+		return RewriteProtectionStrict, nil
+	case string(RewriteProtectionBalanced):
+		return RewriteProtectionBalanced, nil
+	case string(RewriteProtectionOff):
+		return RewriteProtectionOff, nil
+	default:
+		return "", fmt.Errorf("invalid rewrite protection %q: must be strict, balanced or off", value)
+	}
+}
+
 // CheckRewriteOutput validates a candidate output against the text it was
-// derived from.
+// derived from using the default strict protection policy.
 //
 // The raw holds the untouched transcript and the base holds the text that
 // was handed to the rewriter. The alternatives hold the accepted spellings
@@ -47,6 +77,20 @@ func (v *Violation) Error() string {
 // reason why the output was rejected.
 func CheckRewriteOutput(raw, base, output string, alternatives [][]string) error {
 	return checkRewriteOutput(raw, base, output, alternatives)
+}
+
+// CheckRewriteOutputWithProtection validates a candidate output against the
+// text it was derived from under the given protection policy.
+func CheckRewriteOutputWithProtection(raw, base, output string, alternatives [][]string, protection RewriteProtection) error {
+	parsed, err := ParseRewriteProtection(string(protection))
+	if err != nil {
+		return err
+	}
+	return checkRewriteOutputWithProtection(raw, base, output, alternatives, parsed)
+}
+
+func checkRewriteOutput(raw, base, output string, alternatives [][]string) error {
+	return checkRewriteOutputWithProtection(raw, base, output, alternatives, RewriteProtectionStrict)
 }
 
 // checkRewriteOutput validates a candidate output against the text it was
@@ -65,7 +109,7 @@ func CheckRewriteOutput(raw, base, output string, alternatives [][]string) error
 // term, for example the recognized spelling and the canonical one. A group
 // whose term appears in the raw or in the base must still be represented in
 // the output.
-func checkRewriteOutput(raw, base, output string, alternatives [][]string) error {
+func checkRewriteOutputWithProtection(raw, base, output string, alternatives [][]string, protection RewriteProtection) error {
 	if strings.TrimSpace(output) == "" {
 		return &Violation{Reason: "the rewritten text is empty"}
 	}
@@ -78,10 +122,13 @@ func checkRewriteOutput(raw, base, output string, alternatives [][]string) error
 	if err := checkThinkingResidue(output); err != nil {
 		return err
 	}
+	if protection == RewriteProtectionOff {
+		return nil
+	}
 	if err := checkProtectedTokens(base, output); err != nil {
 		return err
 	}
-	if err := checkNegation(base, output); err != nil {
+	if err := checkNegationWithProtection(base, output, protection); err != nil {
 		return err
 	}
 	return checkVocabulary(raw, base, output, alternatives)
@@ -167,6 +214,190 @@ func checkProtectedTokens(base, output string) error {
 //
 // The counts of the negation markers must be the same in both texts: a lost
 // negation flips the meaning of the sentence and an added one invents one.
+// checkNegationWithProtection checks negation counts under the given policy.
+func checkNegationWithProtection(base, output string, protection RewriteProtection) error {
+	if protection == RewriteProtectionBalanced {
+		return checkNegationBalanced(base, output)
+	}
+	return checkNegation(base, output)
+}
+
+type equivalentPhrasePair struct {
+	left  string
+	right string
+}
+
+// balancedEquivalentPairs 是平衡模式下允许在同分句成对归一的有限汉语等价短语。
+var balancedEquivalentPairs = []equivalentPhrasePair{
+	{left: "能不能", right: "能否"},
+	{left: "是不是", right: "是否"},
+	{left: "挺好的", right: "不错"},
+}
+
+const neutralEquivalentToken = "\x00EQ\x00"
+
+func checkNegationBalanced(base, output string) error {
+	baseClauses := splitByRunes(base, isClauseSeparator)
+	outputClauses := splitByRunes(output, isClauseSeparator)
+	if len(baseClauses) == len(outputClauses) && len(baseClauses) > 0 {
+		for i := range baseClauses {
+			nb, no := neutralizeClausePair(baseClauses[i], outputClauses[i])
+			if err := checkNegation(nb, no); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
+
+	// 仅当一方无标点（单分句）而另一方有多个分句时，允许无标点方与另一方第一分句同位置前缀等价替换。
+	if len(baseClauses) == 1 && len(outputClauses) > 1 {
+		firstOut := outputClauses[0]
+		prefix, rest := splitLeadingRunes(base, nonSpaceRuneLen(firstOut)+3)
+		nbPrefix, noFirst := neutralizeClausePair(prefix, firstOut)
+		nb := nbPrefix + rest
+		no := replaceFirstOccurrence(output, firstOut, noFirst)
+		return checkNegation(nb, no)
+	}
+	if len(outputClauses) == 1 && len(baseClauses) > 1 {
+		firstBase := baseClauses[0]
+		prefix, rest := splitLeadingRunes(output, nonSpaceRuneLen(firstBase)+3)
+		nbFirst, noPrefix := neutralizeClausePair(firstBase, prefix)
+		nb := replaceFirstOccurrence(base, firstBase, nbFirst)
+		no := noPrefix + rest
+		return checkNegation(nb, no)
+	}
+
+	// 两边均已有多个分句但数量不等时，不跨分句猜测，直接执行严格检查。
+	return checkNegation(base, output)
+}
+
+func isClauseSeparator(r rune) bool {
+	switch r {
+	case '，', '。', '！', '？', '；', '、', ',', '.', '!', '?', ';', ':', '\n':
+		return true
+	default:
+		return false
+	}
+}
+
+func splitByRunes(text string, sep func(rune) bool) []string {
+	var parts []string
+	var cur strings.Builder
+	for _, r := range text {
+		if sep(r) {
+			if s := strings.TrimSpace(cur.String()); s != "" {
+				parts = append(parts, s)
+			}
+			cur.Reset()
+			continue
+		}
+		cur.WriteRune(r)
+	}
+	if s := strings.TrimSpace(cur.String()); s != "" {
+		parts = append(parts, s)
+	}
+	return parts
+}
+
+func nonSpaceRuneLen(text string) int {
+	n := 0
+	for _, r := range text {
+		if !unicode.IsSpace(r) {
+			n++
+		}
+	}
+	return n
+}
+
+func splitLeadingRunes(text string, limit int) (string, string) {
+	if limit <= 0 {
+		return "", text
+	}
+	count := 0
+	for i, r := range text {
+		if !unicode.IsSpace(r) {
+			count++
+			if count > limit {
+				return text[:i], text[i:]
+			}
+		}
+	}
+	return text, ""
+}
+
+func replaceFirstOccurrence(text, old, repl string) string {
+	if old == repl {
+		return text
+	}
+	return strings.Replace(text, old, repl, 1)
+}
+
+// neutralizeClausePair 在同分句内先抵销同词保留项，再对成对等价短语做保守归一。
+func neutralizeClausePair(baseClause, outputClause string) (string, string) {
+	b, o := baseClause, outputClause
+	for _, pair := range balancedEquivalentPairs {
+		b, o = replacePairedValidPhrase(b, o, pair.left, pair.left)
+		b, o = replacePairedValidPhrase(b, o, pair.right, pair.right)
+	}
+	for _, pair := range balancedEquivalentPairs {
+		b, o = replacePairedValidPhrase(b, o, pair.left, pair.right)
+		b, o = replacePairedValidPhrase(b, o, pair.right, pair.left)
+	}
+	return b, o
+}
+
+func replacePairedValidPhrase(b, o, from, to string) (string, string) {
+	bMatches := findValidPhraseRanges(b, from)
+	oMatches := findValidPhraseRanges(o, to)
+	n := min(len(bMatches), len(oMatches))
+	if n == 0 {
+		return b, o
+	}
+	return replaceRanges(b, bMatches[:n], neutralEquivalentToken),
+		replaceRanges(o, oMatches[:n], neutralEquivalentToken)
+}
+
+func findValidPhraseRanges(text, phrase string) [][2]int {
+	var ranges [][2]int
+	offset := 0
+	for {
+		idx := strings.Index(text[offset:], phrase)
+		if idx < 0 {
+			break
+		}
+		start := offset + idx
+		end := start + len(phrase)
+		if isValidPhraseMatch(text, end, phrase) {
+			ranges = append(ranges, [2]int{start, end})
+		}
+		offset = end
+	}
+	return ranges
+}
+
+// isValidPhraseMatch 排除“不错过”“不错失”等否定动词组合，避免误判为赞美词“不错”。
+func isValidPhraseMatch(text string, end int, phrase string) bool {
+	if phrase == "不错" {
+		rest := text[end:]
+		if strings.HasPrefix(rest, "过") || strings.HasPrefix(rest, "失") {
+			return false
+		}
+	}
+	return true
+}
+
+func replaceRanges(text string, ranges [][2]int, replacement string) string {
+	var b strings.Builder
+	cursor := 0
+	for _, r := range ranges {
+		b.WriteString(text[cursor:r[0]])
+		b.WriteString(replacement)
+		cursor = r[1]
+	}
+	b.WriteString(text[cursor:])
+	return b.String()
+}
+
 func checkNegation(base, output string) error {
 	for _, marker := range negationMarkers {
 		want := countNegation(base, marker)

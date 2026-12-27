@@ -179,3 +179,87 @@ func TestLearningManager_ClearAllAndReload(t *testing.T) {
 		t.Fatalf("ClearAll 后应为空")
 	}
 }
+
+func TestLearningManager_SingleRuneOriginalNeverAutoPromotes(t *testing.T) {
+	dir := t.TempDir()
+	mgr, err := NewLearningManager(dir)
+	if err != nil {
+		t.Fatalf("NewLearningManager failed: %v", err)
+	}
+	cfg := mgr.GetState().Config
+	cfg.AutoLearnEnabled = true
+	cfg.MinOccurrences = 1
+	if _, err := mgr.UpdateConfig(cfg); err != nil {
+		t.Fatalf("UpdateConfig failed: %v", err)
+	}
+
+	// 单字原词（普通汉字、扩展汉字、英文数字）即使阈值=1且重复多次也只保留为候选，不自动晋升
+	cases := []struct {
+		orig string
+		corr string
+	}{
+		{"日", "世"},
+		{"𠮷", "吉"},
+		{"a", "Alpha"},
+		{"7", "Seven"},
+	}
+	for _, tc := range cases {
+		for i := 1; i <= 2; i++ {
+			cand, promoted, recorded, err := mgr.RecordCandidate(tc.orig, tc.corr, "Notes", "com.apple.Notes")
+			if err != nil {
+				t.Fatalf("RecordCandidate(%q) round %d failed: %v", tc.orig, i, err)
+			}
+			if !recorded {
+				t.Fatalf("RecordCandidate(%q) round %d expected recorded=true", tc.orig, i)
+			}
+			if promoted != nil {
+				t.Fatalf("单字原词 %q 不应自动晋升，但 round %d 返回 promoted=%+v", tc.orig, i, promoted)
+			}
+			if cand.Occurrences != i {
+				t.Fatalf("单字原词 %q round %d 期望 occurrences=%d，实际=%d", tc.orig, i, i, cand.Occurrences)
+			}
+		}
+	}
+
+	// 多字原词仍正常自动晋升
+	_, multiPromoted, multiRecorded, err := mgr.RecordCandidate("kubernets", "Kubernetes", "Notes", "com.apple.Notes")
+	if err != nil || !multiRecorded || multiPromoted == nil {
+		t.Fatalf("多字原词阈值=1应正常自动晋升: recorded=%v promoted=%+v err=%v", multiRecorded, multiPromoted, err)
+	}
+
+	state := mgr.GetState()
+	if len(state.Candidates) != len(cases) {
+		t.Fatalf("期望保留 %d 个单字候选，实际 %d", len(cases), len(state.Candidates))
+	}
+	if len(state.Learned) != 1 {
+		t.Fatalf("期望仅多字原词自动晋升为 1 条已学习词条，实际 %d", len(state.Learned))
+	}
+
+	// 手动采纳单字候选仍允许，并可持久化重载
+	var sunCandID string
+	for _, c := range state.Candidates {
+		if c.Original == "日" {
+			sunCandID = c.ID
+			break
+		}
+	}
+	if sunCandID == "" {
+		t.Fatalf("未找到单字候选 '日'")
+	}
+	adopted, err := mgr.AdoptCandidate(sunCandID, "voc_sun")
+	if err != nil {
+		t.Fatalf("手动采纳单字候选失败: %v", err)
+	}
+	if adopted.AutoPromoted {
+		t.Fatalf("手动采纳应标记 AutoPromoted=false")
+	}
+
+	reloaded, err := NewLearningManager(dir)
+	if err != nil {
+		t.Fatalf("NewLearningManager reload failed: %v", err)
+	}
+	reloadedState := reloaded.GetState()
+	if len(reloadedState.Learned) != 2 || len(reloadedState.Candidates) != len(cases)-1 {
+		t.Fatalf("重载后状态不符: learned=%d candidates=%d", len(reloadedState.Learned), len(reloadedState.Candidates))
+	}
+}

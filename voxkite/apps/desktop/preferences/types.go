@@ -2,6 +2,7 @@ package preferences
 
 import (
 	"errors"
+	"github.com/ipadroid/voxkite/internal/wake"
 	"time"
 )
 
@@ -11,18 +12,28 @@ const (
 	DirPermission    = 0o700
 	FilePermission   = 0o600
 
-	DefaultLanguage          = "zh-CN"
-	DefaultTheme             = "light"
-	DefaultFontSize          = 17
-	MinFontSize              = 15
-	MaxFontSize              = 22
-	MinServicePort           = 1024
-	MaxServicePort           = 65535
-	DefaultPerformanceMode   = "balanced"
-	DefaultTextMode          = "fast"
-	DefaultIdleUnloadSeconds = 300
-	DefaultRetentionDays     = 30
-	DefaultMaxHistoryEntries = 500
+	DefaultLanguage             = "zh-CN"
+	DefaultTheme                = "light"
+	DefaultFontSize             = 17
+	MinFontSize                 = 15
+	MaxFontSize                 = 22
+	MinServicePort              = 1024
+	MaxServicePort              = 65535
+	DefaultPerformanceMode      = "balanced"
+	DefaultTextMode             = "fast"
+	DefaultVoiceCommandLanguage = "zh-en"
+	DefaultRewriteProtection    = "strict"
+	RewriteProtectionStrict     = "strict"
+	RewriteProtectionBalanced   = "balanced"
+	RewriteProtectionOff        = "off"
+	DefaultIdleUnloadSeconds    = 300
+	DefaultRetentionDays        = 30
+	DefaultMaxHistoryEntries    = 500
+
+	CaptionPunctuationRaw      = "raw"
+	CaptionPunctuationAuto     = "auto"
+	CaptionPunctuationAccurate = "accurate"
+	DefaultCaptionPunctuation  = CaptionPunctuationAuto
 )
 
 // 业务校验错误，供上层服务映射为结构化 ServiceError。
@@ -48,11 +59,12 @@ type GeneralPreferences struct {
 
 // AudioPreferences 描述音频设备偏好（不存原始音频）。
 type AudioPreferences struct {
-	ASRModel       string `json:"asrModel,omitempty"`
-	TTSModel       string `json:"ttsModel,omitempty"`
-	LLMModel       string `json:"llmModel,omitempty"`
-	CaptionModel   string `json:"captionModel,omitempty"`
-	DictationModel string `json:"dictationModel,omitempty"`
+	ASRModel           string `json:"asrModel,omitempty"`
+	TTSModel           string `json:"ttsModel,omitempty"`
+	LLMModel           string `json:"llmModel,omitempty"`
+	CaptionModel       string `json:"captionModel,omitempty"`
+	CaptionPunctuation string `json:"captionPunctuation,omitempty"`
+	DictationModel     string `json:"dictationModel,omitempty"`
 
 	InputDeviceID  string `json:"inputDeviceId"`
 	OutputDeviceID string `json:"outputDeviceId"`
@@ -67,19 +79,24 @@ type PerformancePreferences struct {
 	IdleUnloadSeconds    int    `json:"idleUnloadSeconds"`
 }
 
-// TextProcessingPreferences 描述文本处理默认模式。
+// TextProcessingPreferences 描述文本处理默认模式与改写保护策略。
 type TextProcessingPreferences struct {
-	DefaultMode string `json:"defaultMode"`
+	DefaultMode       string `json:"defaultMode"`
+	RewriteProtection string `json:"rewriteProtection,omitempty"`
 }
 
 // DictationPreferences 描述语音输入热键与 HUD 默认偏好。
 type DictationPreferences struct {
-	PTTHotkey     string `json:"pttHotkey"`
-	ToggleHotkey  string `json:"toggleHotkey"`
-	PTTEnabled    bool   `json:"pttEnabled"`
-	ToggleEnabled bool   `json:"toggleEnabled"`
-	HUDStyle      string `json:"hudStyle"`
-	ShowHUD       bool   `json:"showHud"`
+	VoicePhrases         wake.Phrases `json:"voicePhrases"`
+	WakeEnabled          bool         `json:"wakeEnabled"`
+	VoiceCommandLanguage string       `json:"voiceCommandLanguage"`
+	VoiceCommands        string       `json:"voiceCommands"`
+	PTTHotkey            string       `json:"pttHotkey"`
+	ToggleHotkey         string       `json:"toggleHotkey"`
+	PTTEnabled           bool         `json:"pttEnabled"`
+	ToggleEnabled        bool         `json:"toggleEnabled"`
+	HUDStyle             string       `json:"hudStyle"`
+	ShowHUD              bool         `json:"showHud"`
 }
 
 // PrivacyPreferences 描述隐私边界，默认且强制禁止后台录音存储、遥测和云同步。
@@ -113,9 +130,10 @@ func DefaultPreferences() Preferences {
 			KeepDaemonOnExit:  true,
 		},
 		Audio: AudioPreferences{
-			InputDeviceID:  "",
-			OutputDeviceID: "",
-			AutoGain:       false,
+			CaptionPunctuation: DefaultCaptionPunctuation,
+			InputDeviceID:      "",
+			OutputDeviceID:     "",
+			AutoGain:           false,
 		},
 		Performance: PerformancePreferences{
 			Profile:           DefaultPerformanceMode,
@@ -123,14 +141,18 @@ func DefaultPreferences() Preferences {
 			IdleUnloadSeconds: DefaultIdleUnloadSeconds,
 		},
 		TextProcessing: TextProcessingPreferences{
-			DefaultMode: DefaultTextMode,
+			DefaultMode:       DefaultTextMode,
+			RewriteProtection: DefaultRewriteProtection,
 		},
 		Dictation: DictationPreferences{
-			PTTHotkey:     "RightOption",
-			ToggleHotkey:  "Option+Space",
-			PTTEnabled:    true,
-			ToggleEnabled: true,
-			HUDStyle:      "capsule", ShowHUD: true,
+			VoicePhrases:         wake.Defaults(),
+			VoiceCommandLanguage: DefaultVoiceCommandLanguage,
+			VoiceCommands:        "off",
+			PTTHotkey:            "RightOption",
+			ToggleHotkey:         "Option+Space",
+			PTTEnabled:           true,
+			ToggleEnabled:        true,
+			HUDStyle:             "capsule", ShowHUD: true,
 		},
 		Privacy: PrivacyPreferences{
 			SaveAudio:        false,

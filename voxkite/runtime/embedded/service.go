@@ -79,6 +79,11 @@ func (r *Runtime) LoadModel(ctx context.Context, modelID, task string) error {
 			return speech.NewError(speech.CodeUnsupported, "embedded: this runtime has no speech synthesis provider")
 		}
 		_, lease, err = r.acquireTTS(ctx, modelID)
+	case TaskPunctuation:
+		if isNilModel(r.opts.Punctuation) && r.opts.Loader == nil {
+			return speech.NewError(speech.CodeUnsupported, "embedded: this runtime has no punctuation provider")
+		}
+		_, lease, err = r.acquirePunctuation(ctx, modelID)
 	default:
 		return speech.NewError(speech.CodeUnsupported, "embedded: unsupported model task %q", task)
 	}

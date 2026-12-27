@@ -36,7 +36,8 @@ func ModelAdminHandler(opts ModelAdminOptions) http.Handler {
 	if opts.Lifecycle == nil {
 		opts.Lifecycle = context.Background()
 	}
-	if opts.OperationTimeout <= 0 {
+	defaultTimeout := opts.OperationTimeout <= 0
+	if defaultTimeout {
 		opts.OperationTimeout = 5 * time.Minute
 	}
 	registry := newOperationRegistry(opts.Clock, opts.MaxOperations, opts.OperationTTL)
@@ -58,6 +59,24 @@ func ModelAdminHandler(opts ModelAdminOptions) http.Handler {
 			if !ok {
 				fail(w, r, speech.CodeModelNotFound)
 				return
+			}
+			if r.Method == http.MethodDelete {
+				ctl := registry.downloadControl(id)
+				if ctl == nil {
+					fail(w, r, speech.CodeModelNotReady)
+					return
+				}
+				ctl.cancel()
+				select {
+				case <-r.Context().Done():
+					return
+				case <-ctl.done:
+				}
+				op, ok = registry.get(id)
+				if !ok {
+					fail(w, r, speech.CodeModelNotFound)
+					return
+				}
 			}
 			result := struct {
 				ID        string         `json:"operation_id"`
@@ -134,8 +153,20 @@ func ModelAdminHandler(opts ModelAdminOptions) http.Handler {
 			registry.transition(op.ID, operationCompleted, "")
 			<-slot
 		} else {
+			timeout := opts.OperationTimeout
+			if action == "download" && defaultTimeout {
+				timeout = model.DefaultDownloadTimeout
+			}
+			ctx, cancel := context.WithTimeout(opts.Lifecycle, timeout)
+			var control *downloadControl
+			if action == "download" {
+				control = &downloadControl{cancel: cancel, done: make(chan struct{})}
+				registry.bindDownload(op.ID, control)
+			}
 			go func() {
-				ctx, cancel := context.WithTimeout(opts.Lifecycle, opts.OperationTimeout)
+				if control != nil {
+					defer close(control.done)
+				}
 				defer cancel()
 				registry.transition(op.ID, operationRunning, "")
 				err := ctx.Err()
@@ -188,6 +219,9 @@ func ModelAdminHandler(opts ModelAdminOptions) http.Handler {
 			if strings.HasPrefix(path, "/v1/operations/") && adminOperationID.MatchString(strings.TrimPrefix(path, "/v1/operations/")) {
 				valid = true
 				method = http.MethodGet
+				if r.Method == http.MethodDelete {
+					method = http.MethodDelete
+				}
 			}
 		}
 		if !valid {
@@ -195,6 +229,9 @@ func ModelAdminHandler(opts ModelAdminOptions) http.Handler {
 			return
 		}
 		if r.Method != method {
+			if method == http.MethodGet {
+				method = "GET, DELETE"
+			}
 			w.Header().Set("Allow", method)
 			writeError(w, r, 405, speech.CodeInvalidArgument, "method not allowed")
 			return

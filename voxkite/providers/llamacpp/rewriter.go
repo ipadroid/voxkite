@@ -12,6 +12,7 @@ import (
 	"os"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/ipadroid/voxkite/pkg/rewrite"
 	"github.com/ipadroid/voxkite/pkg/speech"
@@ -84,6 +85,53 @@ func systemPromptFor(mode speech.Mode, style rewrite.Style) string {
 		return SystemPrompt
 	}
 	return SystemPrompt + "\n" + fragment
+}
+
+// smartPolarQuestionHint 是检测到常见中文正反问法时仅在 Smart 模式下附加的静态提示，
+// 用于引导模型保留原问法与否定词、避免改写成“能否”或“吗”字句，也不代答。
+const smartPolarQuestionHint = "保留正反问法原词（如“能不能”“可不可以”“好不好”“行不行”），不删“不”“没”，不代答。"
+
+// systemPromptForRequest 返回单次请求的 system 指令。
+// 仅在 Smart 模式且原文包含常见中文正反问法时附加静态提示，绝不将任何用户输入拼入 system。
+func systemPromptForRequest(req rewrite.RewriteRequest) string {
+	base := systemPromptFor(req.Mode, req.Style)
+	if req.Mode == speech.ModeSmart && hasChinesePolarQuestion(req.Text) {
+		return base + "\n" + smartPolarQuestionHint
+	}
+	return base
+}
+
+// hasChinesePolarQuestion 检测文本中是否包含常见中文正反问法（如 X不X、X没X、XY不XY、XY没XY）。
+// 仅用于决定是否附加静态提示，不向提示词中注入任何用户输入。
+func hasChinesePolarQuestion(text string) bool {
+	if text == "" {
+		return false
+	}
+	runes := make([]rune, 0, len(text))
+	for _, r := range text {
+		if !unicode.IsSpace(r) {
+			runes = append(runes, r)
+		}
+	}
+	for i, r := range runes {
+		if r != '不' && r != '没' {
+			continue
+		}
+		if i >= 1 && i+1 < len(runes) &&
+			isPolarHan(runes[i-1]) && runes[i-1] == runes[i+1] {
+			return true
+		}
+		if i >= 2 && i+2 < len(runes) &&
+			isPolarHan(runes[i-2]) && isPolarHan(runes[i-1]) &&
+			runes[i-2] == runes[i+1] && runes[i-1] == runes[i+2] {
+			return true
+		}
+	}
+	return false
+}
+
+func isPolarHan(r rune) bool {
+	return unicode.Is(unicode.Han, r) && r != '不' && r != '没'
 }
 
 // Mode selects how the rewriter reaches the llama.cpp server.
@@ -220,6 +268,67 @@ func (r *Rewriter) Close() error {
 		return nil
 	}
 	return r.server.Close()
+}
+
+// ownedServer returns the owned local managed or Darwin owner server when
+// modelID matches the model of the rewriter. External and injected servers
+// are never matched.
+func (r *Rewriter) ownedServer(modelID string) (ownedResidency, bool) {
+	if r == nil || !r.ownsServer {
+		return nil, false
+	}
+	modelID = strings.TrimSpace(modelID)
+	if modelID == "" || modelID != strings.TrimSpace(r.opts.Model) {
+		return nil, false
+	}
+	server, ok := r.server.(ownedResidency)
+	if !ok || server == nil {
+		return nil, false
+	}
+	return server, true
+}
+
+// ManagedCapable reports whether the rewriter owns a managed server for
+// modelID.
+func (r *Rewriter) ManagedCapable(modelID string) bool {
+	_, ok := r.ownedServer(modelID)
+	return ok
+}
+
+// ManagedStatus reports the residency of the owned managed server for
+// modelID. External and injected servers are never reported.
+func (r *Rewriter) ManagedStatus(modelID string) (state string, refCount int, loadedAt, lastUsed time.Time) {
+	server, ok := r.ownedServer(modelID)
+	if !ok {
+		return "ABSENT", 0, time.Time{}, time.Time{}
+	}
+	running, inflight, loadedAt, lastActivity := server.residency()
+	if !running {
+		return "ABSENT", 0, time.Time{}, time.Time{}
+	}
+	return "READY", inflight, loadedAt, lastActivity
+}
+
+// UnloadManaged stops the idle owned managed server for modelID without
+// closing the rewriter, so a later request can start it again. A request in
+// flight is rejected with CodeModelNotReady. External and injected servers
+// are never touched.
+func (r *Rewriter) UnloadManaged(ctx context.Context, modelID string) error {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	modelID = strings.TrimSpace(modelID)
+	if modelID == "" {
+		return speech.NewError(speech.CodeInvalidArgument, "cleanup model is required")
+	}
+	if err := ctx.Err(); err != nil {
+		return wrapContextErr(err)
+	}
+	server, ok := r.ownedServer(modelID)
+	if !ok {
+		return nil
+	}
+	return server.unloadIdle(ctx)
 }
 
 // Rewrite returns the suggestion of the rewriter.
@@ -376,7 +485,7 @@ type chatResponse struct {
 func (r *Rewriter) request(req rewrite.RewriteRequest) ([]byte, error) {
 	body := chatRequest{
 		Model:       r.opts.Model,
-		Messages:    []chatMessage{{Role: "system", Content: systemPromptFor(req.Mode, req.Style)}, {Role: "user", Content: userContent(req)}},
+		Messages:    []chatMessage{{Role: "system", Content: systemPromptForRequest(req)}, {Role: "user", Content: userContent(req)}},
 		Temperature: r.opts.Temperature,
 		MaxTokens:   MaxOutputTokens,
 		Stream:      false,
@@ -388,13 +497,22 @@ func (r *Rewriter) request(req rewrite.RewriteRequest) ([]byte, error) {
 	return payload, nil
 }
 
+// unspecifiedRewriteTaskHeader 是普通无指定风格 Rewrite 在 user turn 中使用的静态任务说明，
+// 用于与 Smart 的轻纠错区分，同时不改变 system 规则与后续数据分隔。
+const unspecifiedRewriteTaskHeader = "请润色下面的听写，使表达自然流畅，删除重复和多余的口头语。保留每个观点和原有语气，不概括，不代答。保留原文中的“能不能”“不要”等问法和否定词，不增删“不”字。通顺的句子保持原样。待润色原文（data）"
+
 // userContent renders the data of the request.
 //
 // The transcript and the terms travel in the user turn. The terms are
 // marked as the spellings that must survive the rewrite unchanged.
 func userContent(req rewrite.RewriteRequest) string {
 	var b strings.Builder
-	b.WriteString("待纠错原文（data）：\n<transcript>\n")
+	if req.Mode == speech.ModeRewrite && req.Style == rewrite.StyleUnspecified {
+		b.WriteString(unspecifiedRewriteTaskHeader)
+		b.WriteString("\n<transcript>\n")
+	} else {
+		b.WriteString("待纠错原文（data）：\n<transcript>\n")
+	}
 	b.WriteString(req.Text)
 	b.WriteString("\n</transcript>\n")
 	if len(req.Vocabulary) > 0 {

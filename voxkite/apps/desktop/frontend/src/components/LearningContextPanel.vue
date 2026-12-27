@@ -2,6 +2,7 @@
 import { computed, onMounted, onUnmounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import {
+  ArrowRight,
   Check,
   Eye,
   RotateCcw,
@@ -13,11 +14,23 @@ import {
 } from 'lucide-vue-next'
 import { useLearningStore } from '@/stores/learning'
 
+const emit = defineEmits<{
+  (e: 'open-dictionary'): void
+}>()
+
 const { locale } = useI18n()
 const learningStore = useLearningStore()
 
 const sampleContext = ref('Voxkite Kubernetes deployment note')
 const isEn = computed(() => locale.value.startsWith('en'))
+
+function openDictionary() {
+  emit('open-dictionary')
+}
+
+function isSingleCharOriginal(original: string) {
+  return Array.from(original.trim()).length === 1
+}
 
 onMounted(() => {
   learningStore.subscribeEvents()
@@ -114,7 +127,7 @@ async function handlePreviewContext() {
       </div>
 
       <!-- 参数摘要 -->
-      <div class="mt-3 grid grid-cols-3 gap-2 rounded-lg bg-[var(--paper)] p-2.5 text-xs">
+      <div class="mt-3 grid grid-cols-1 gap-2 rounded-lg bg-[var(--paper)] p-2.5 text-xs sm:grid-cols-3">
         <div>
           <span class="text-[var(--muted)]">{{ isEn ? 'Retention:' : '保留期：' }}</span>
           <span class="font-medium text-[var(--ink)]">
@@ -132,6 +145,52 @@ async function handlePreviewContext() {
           <span class="font-medium text-[var(--ink)]">
             {{ learningStore.state.config.minOccurrences }} {{ isEn ? 'times' : '次' }}
           </span>
+        </div>
+      </div>
+
+      <!-- 首次使用操作引导 -->
+      <div
+        class="mt-3 space-y-2 rounded-lg border border-[var(--line)] bg-[var(--paper)] p-3 text-xs"
+        data-testid="learning-how-to"
+      >
+        <div class="grid grid-cols-1 gap-2 sm:grid-cols-3">
+          <div class="rounded-md bg-[var(--paper-strong)] p-2 text-[var(--ink)]">
+            {{
+              isEn
+                ? '1. Enable above, then dictate into a supported external app field with your shortcut.'
+                : '1. 开启后，在支持的其他应用输入框中用语音输入快捷键听写。'
+            }}
+          </div>
+          <div class="rounded-md bg-[var(--paper-strong)] p-2 text-[var(--ink)]">
+            {{
+              isEn
+                ? '2. Within 15s after input, fix one wrong word in place, keep context, and wait ~1s before switching.'
+                : '2. 成功输入后 15 秒内，在原处改一个错词并保留上下文，等约 1 秒再切换。'
+            }}
+          </div>
+          <div class="rounded-md bg-[var(--paper-strong)] p-2 text-[var(--ink)]">
+            {{
+              isEn
+                ? `3. Adopt once under Candidate Corrections, or repeat across ${learningStore.state.config.minOccurrences} dictations to auto-add to your dictionary.`
+                : `3. 改 1 次可在「建议词条」手动采纳；不同次听写重复同一纠错达 ${learningStore.state.config.minOccurrences} 次自动加入个人词典。`
+            }}
+          </div>
+        </div>
+        <div class="space-y-1 text-[var(--muted)]">
+          <p>
+            {{
+              isEn
+                ? 'Example (same-length fix, keep context): "Check openai docs today" → fix "openai" to "OpenAI"'
+                : '例句（等长替换，保留上下文）：「今天找小鹿开会」→ 把「小鹿」改为「晓露」'
+            }}
+          </p>
+          <p>
+            {{
+              isEn
+                ? 'External dictation only: Transcribe and Try it here do not trigger learning, and Context assistance is not required.'
+                : '仅外部语音输入触发：「语音转写」与「试说一句」不触发，也无需开启「上下文辅助」。'
+            }}
+          </p>
         </div>
       </div>
     </div>
@@ -168,10 +227,19 @@ async function handlePreviewContext() {
 
       <div
         v-if="learningStore.state.candidates.length === 0"
-        class="rounded-lg border border-dashed border-[var(--line)] py-5 text-center text-xs text-[var(--muted)]"
+        class="flex flex-col items-center gap-2 rounded-lg border border-dashed border-[var(--line)] px-3 py-5 text-center text-xs text-[var(--muted)]"
         data-testid="learning-candidates-empty"
       >
-        {{ isEn ? 'No candidate corrections yet.' : '还没有建议词条' }}
+        <span>{{ isEn ? 'No candidate corrections yet.' : '还没有建议词条' }}</span>
+        <button
+          type="button"
+          data-testid="open-dictionary-from-candidates"
+          class="inline-flex items-center gap-1 rounded-md border border-[var(--line)] bg-[var(--paper)] px-2.5 py-1 text-xs font-medium text-[var(--accent)] hover:bg-[var(--side)] cursor-pointer"
+          @click="openDictionary"
+        >
+          {{ isEn ? 'Open Personal Dictionary' : '前往个人词典手动添加' }}
+          <ArrowRight class="h-3 w-3" />
+        </button>
       </div>
 
       <div v-else class="divide-y divide-[var(--line)]">
@@ -194,6 +262,17 @@ async function handlePreviewContext() {
             <div class="text-xs text-[var(--muted)]">
               {{ isEn ? 'Source:' : '来源应用：' }}{{ cand.sourceApp || '-' }} ·
               {{ isEn ? 'Count:' : '出现次数：' }}{{ cand.occurrences }}
+            </div>
+            <div
+              v-if="isSingleCharOriginal(cand.original)"
+              :data-testid="`single-char-candidate-hint-${cand.id}`"
+              class="text-xs text-[var(--warn)]"
+            >
+              {{
+                isEn
+                  ? 'Single-character source is manual-only and may affect other words; consider adding the full word.'
+                  : '单字原词仅支持手动加入，可能影响其他包含该字的词，建议添加完整词。'
+              }}
             </div>
           </div>
 

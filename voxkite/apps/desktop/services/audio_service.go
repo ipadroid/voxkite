@@ -34,6 +34,10 @@ type AudioService struct {
 	micTestStream   audio.CaptureStream
 	micTestSeq      atomic.Uint64
 	onLevel         func(AudioLevelEvent)
+
+	// 待机唤醒让出协调（仅包内使用，受 mu 保护）。
+	wakePauseSeq uint64
+	wakePause    func()
 }
 
 // NewAudioService 构造 AudioService 实例；若 provider 为空则使用默认 MalgoProvider。
@@ -86,8 +90,12 @@ func (s *AudioService) SelectInputDevice(id string) error {
 		}
 	}
 	s.mu.Lock()
+	changed := s.selectedInputID != id
 	s.selectedInputID = id
 	s.mu.Unlock()
+	if changed {
+		s.pauseWake()
+	}
 	return nil
 }
 
@@ -105,6 +113,7 @@ func (s *AudioService) GetPermissionStatus() audio.PermissionStatus {
 
 // OpenCapture 打开指定输入设备（若 deviceID 为空则使用当前选中设备或系统默认）的 16kHz PCM16 采集流。
 func (s *AudioService) OpenCapture(deviceID string) (audio.CaptureStream, error) {
+	s.pauseWake()
 	if deviceID == "" {
 		deviceID = s.GetSelectedInputDevice()
 	}
@@ -115,8 +124,35 @@ func (s *AudioService) OpenCapture(deviceID string) (audio.CaptureStream, error)
 	return stream, nil
 }
 
+// setWakePause 注册待机唤醒让出回调，返回幂等的注销函数。
+func (s *AudioService) setWakePause(fn func()) func() {
+	s.mu.Lock()
+	s.wakePauseSeq++
+	seq := s.wakePauseSeq
+	s.wakePause = fn
+	s.mu.Unlock()
+	return func() {
+		s.mu.Lock()
+		if s.wakePauseSeq == seq {
+			s.wakePause = nil
+		}
+		s.mu.Unlock()
+	}
+}
+
+// pauseWake 通知正在采集的待机唤醒监听立即取消读取并释放麦克风（调用期间不持有 s.mu）。
+func (s *AudioService) pauseWake() {
+	s.mu.Lock()
+	fn := s.wakePause
+	s.mu.Unlock()
+	if fn != nil {
+		fn()
+	}
+}
+
 // StartMicTest 启动本地试音采集并按 ≤30fps 推送 audio.level 事件（不传原始 PCM）。
 func (s *AudioService) StartMicTest() (TaskRef, error) {
+	s.pauseWake()
 	s.mu.Lock()
 	if s.micTestActive {
 		s.mu.Unlock()

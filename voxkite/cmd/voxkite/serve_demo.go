@@ -72,6 +72,7 @@ func (r *serveRuntime) buildDemoLLM() {
 		ctxSize = 8192
 	}
 	generator, err := llamacpp.NewDemoGenerator(llamacpp.DemoOptions{
+		WorkerPath:   desktopOwnerPath(),
 		RuntimeDir:   dir,
 		Threads:      r.config.Text.Cleanup.Threads,
 		CtxSize:      ctxSize,

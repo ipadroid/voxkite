@@ -17,13 +17,14 @@ import BatchTranscriptionPanel from '@/components/BatchTranscriptionPanel.vue'
 import CaptionStylePanel from '@/components/CaptionStylePanel.vue'
 import DevicePicker from '@/components/DevicePicker.vue'
 import PageHeader from '@/components/PageHeader.vue'
+import RewriteModelHint from '@/components/RewriteModelHint.vue'
 import SectionTabs from '@/components/SectionTabs.vue'
 import StatusIndicator from '@/components/StatusIndicator.vue'
 import TranscriptView from '@/components/TranscriptView.vue'
 import WaveformView from '@/components/WaveformView.vue'
 import { useModelsStore } from '@/stores/models'
 import { useRuntimeStore } from '@/stores/runtime'
-import { isStreamingAsrModel, useSpeechStore } from '@/stores/speech'
+import { listOfflineAsrModelOptions, resolveAutoOfflineAsrLabelModel, useSpeechStore } from '@/stores/speech'
 import type { SpeechMode } from '@/types/speech'
 
 const { t, locale } = useI18n()
@@ -60,30 +61,43 @@ const asrCapability = computed(() => runtimeStore.snapshot.capabilities.asr)
 const isModelMissing = computed(() => asrCapability.value.status === 'missing')
 
 // 普通实时只列真实已安装的离线 ASR 模型：优先模型目录（installedOnDisk + offline 能力）；
-// 目录尚未加载时用运行时快照兜底（与文件面板同源），并排除流式 Zipformer（非离线）。
-const realtimeModelOptions = computed<string[]>(() => {
-  const fromCatalog = modelsStore.models
-    .filter((m) => m.installedOnDisk && m.verification !== 'blocked' && m.task === 'asr' && (m.capabilities ?? []).includes('offline'))
-    .map((m) => m.id)
-    .filter(Boolean)
-  if (modelsStore.models.length > 0) return fromCatalog
+// 目录尚未加载时用运行时快照兜底（与文件面板同源），并排除仅流式与 blocked 模型。
+const realtimeModelOptions = computed<string[]>(() =>
+  listOfflineAsrModelOptions({
+    catalogModels: modelsStore.models,
+    snapshot: runtimeStore.snapshot
+  })
+)
 
-  const ids = new Set<string>()
-  const capabilityModel = runtimeStore.snapshot.capabilities.asr.modelId
-  if (capabilityModel && !isStreamingAsrModel(capabilityModel)) ids.add(capabilityModel)
-  for (const m of runtimeStore.snapshot.models ?? []) {
-    if (m.task !== 'asr' || !m.id || isStreamingAsrModel(m)) continue
-    if (m.capabilities?.length && !m.capabilities.includes('offline')) continue
-    ids.add(m.id)
-  }
-  return [...ids]
-})
+const autoModelLabel = computed<string>(() =>
+  resolveAutoOfflineAsrLabelModel({
+    preferredModel: preferenceStore.preferences.audio.asrModel,
+    catalogModels: modelsStore.models,
+    snapshot: runtimeStore.snapshot
+  })
+)
 
 const captionStartTitle = computed(() =>
   speechStore.captionMode === 'streaming'
     ? asrMsg.value.captionModeStreamingHint
     : asrMsg.value.captionModeSegmentedHint
 )
+
+const activeCaptionPunctuationLabel = computed(() => {
+  const policy = speechStore.activeCaptionPunctuation
+  if (policy === 'raw') {
+    return locale.value === 'en' ? 'Original' : '保留原文'
+  }
+  if (policy === 'accurate') {
+    if (speechStore.captionMode === 'segmented') {
+      return locale.value === 'en'
+        ? 'Accurate (selected offline model)'
+        : '高精度（当前离线模型）'
+    }
+    return locale.value === 'en' ? 'Accurate' : '高精度'
+  }
+  return locale.value === 'en' ? 'Auto punctuation' : '自动补标点'
+})
 const isRealtimeBusy = computed(() =>
   ['starting', 'recording', 'finalizing'].includes(speechStore.realtimeState)
 )
@@ -337,6 +351,11 @@ onUnmounted(() => {
             :display-text="speechStore.displayText"
             :raw-text="speechStore.rawText"
             :selected-text="speechStore.selectedText"
+            :normalized-text="speechStore.normalizedText"
+            :rewritten-text="speechStore.rewrittenText"
+            :requested-mode="speechStore.activeRequestedMode"
+            :actual-mode="speechStore.actualMode"
+            :completed="speechStore.realtimeState === 'completed'"
             :segments="speechStore.finalSegments"
             :partial-segment="speechStore.partialSegment"
             :view-tab="speechStore.resultViewTab"
@@ -366,8 +385,8 @@ onUnmounted(() => {
             @toggle-test="speechStore.toggleMicTest()"
           />
 
-          <p v-if="speechStore.captions && isRealtimeBusy" class="text-sm text-[var(--muted)]">
-            {{ speechStore.actualModel }} · {{ speechStore.captionMode === 'streaming' ? asrMsg.captionModeStreaming : asrMsg.captionModeSegmented }} · {{ locale === 'en' ? 'Verbatim' : '保留原文' }}
+          <p v-if="speechStore.captions && isRealtimeBusy" data-testid="caption-active-status" class="text-sm text-[var(--muted)]">
+            {{ speechStore.actualModel }} · {{ speechStore.captionMode === 'streaming' ? asrMsg.captionModeStreaming : asrMsg.captionModeSegmented }} · {{ activeCaptionPunctuationLabel }}
           </p>
           <template v-else>
             <div>
@@ -379,7 +398,7 @@ onUnmounted(() => {
                 :disabled="isRealtimeBusy"
                 class="w-full rounded-[var(--radius-control)] border border-[var(--line)] bg-[var(--paper)] px-3 py-2 text-sm text-[var(--ink)]"
               >
-                <option value="">{{ asrMsg.modelAuto }}{{ preferenceStore.preferences.audio.asrModel || asrCapability.modelId ? ' · ' + (preferenceStore.preferences.audio.asrModel || asrCapability.modelId) : '' }}</option>
+                <option value="">{{ asrMsg.modelAuto }}{{ autoModelLabel ? ' · ' + autoModelLabel : '' }}</option>
                 <option v-for="id in realtimeModelOptions" :key="id" :value="id">{{ id }}</option>
                 <option
                   v-if="speechStore.selectedModel && !realtimeModelOptions.includes(speechStore.selectedModel)"
@@ -432,6 +451,10 @@ onUnmounted(() => {
               <div class="mode-hint text-xs text-[var(--muted)]">
                 {{ asrMsg.modeHint }}
               </div>
+              <RewriteModelHint
+                v-if="speechStore.mode === 'smart' || speechStore.mode === 'rewrite'"
+                class="mt-1"
+              />
             </div>
           </template>
         </div>

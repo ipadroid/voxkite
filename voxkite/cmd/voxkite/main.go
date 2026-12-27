@@ -59,6 +59,8 @@ func run(args []string, stdout, stderr io.Writer) int {
 		return exitUsage
 	}
 	switch args[0] {
+	case "desktop-wake":
+		return runWake(args[1:], os.Stdin, stdout)
 	case "embed":
 		return runEmbed(args[1:], stdout, stderr)
 	case "status":

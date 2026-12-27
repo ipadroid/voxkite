@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"sync/atomic"
 	"testing"
@@ -343,6 +344,330 @@ func TestRewriteGetCapabilities(t *testing.T) {
 	if len(caps.Styles) != 4 {
 		t.Fatalf("expected 4 rewrite styles, got %d", len(caps.Styles))
 	}
+}
+
+func TestRewriteGetCapabilitiesManagedWeightAndStates(t *testing.T) {
+	newConnectedRuntime := func(ownership Ownership, cacheDir, cleanupModel string, models []ModelResidencyInfo, textCap CapabilityItem) *RuntimeService {
+		rt, _ := newMockRuntimeWithServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			switch r.URL.Path {
+			case "/healthz", "/readyz":
+				w.WriteHeader(http.StatusOK)
+			case "/v1/system/resources":
+				_ = json.NewEncoder(w).Encode(map[string]any{"audio_budget": map[string]any{}})
+			case "/v1/models":
+				if len(models) == 0 {
+					w.WriteHeader(http.StatusInternalServerError)
+					return
+				}
+				items := make([]map[string]any, 0, len(models))
+				for _, m := range models {
+					items = append(items, map[string]any{
+						"id":           m.ID,
+						"task":         m.Task,
+						"version":      m.Version,
+						"verification": m.Verification,
+					})
+				}
+				_ = json.NewEncoder(w).Encode(map[string]any{"models": items})
+			default:
+				for _, m := range models {
+					if r.URL.Path == "/v1/models/"+m.ID+"/status" {
+						_ = json.NewEncoder(w).Encode(map[string]any{
+							"id":    m.ID,
+							"state": m.State,
+						})
+						return
+					}
+				}
+				w.WriteHeader(http.StatusNotFound)
+			}
+		}))
+		rt.mu.Lock()
+		rt.cfg.ModelCacheDir = cacheDir
+		rt.snapshot.Ownership = ownership
+		rt.snapshot.Models = models
+		rt.snapshot.Capabilities.Text = textCap
+		rt.cleanupModel = cleanupModel
+		if rt.client != nil {
+			rt.client.cleanupModel = cleanupModel
+		}
+		rt.mu.Unlock()
+		return rt
+	}
+
+	t.Run("managed verified ABSENT without gguf must report missing even with .installed or text capability", func(t *testing.T) {
+		cacheDir := t.TempDir()
+		// 仅放置 .installed、0 字节 gguf 以及其他版本的 gguf，均不可视为当前 v1 已安装
+		v1Dir := filepath.Join(cacheDir, "qwen3-0.6b-q8_0", "v1")
+		if err := os.MkdirAll(v1Dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(v1Dir, ".installed"), []byte("ok"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(v1Dir, "empty.gguf"), nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		v0Dir := filepath.Join(cacheDir, "qwen3-0.6b-q8_0", "v0")
+		if err := os.MkdirAll(v0Dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(v0Dir, "model.gguf"), []byte("weights"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+
+		rt := newConnectedRuntime(
+			OwnershipManaged,
+			cacheDir,
+			"qwen3-0.6b-q8_0",
+			[]ModelResidencyInfo{{
+				ID:           "qwen3-0.6b-q8_0",
+				Task:         "llm",
+				Version:      "v1",
+				Verification: "verified",
+				State:        "ABSENT",
+			}},
+			CapabilityItem{Task: "text", Status: CapabilityAvailable, ModelID: "qwen3-0.6b-q8_0"},
+		)
+		caps := NewRewriteService(rt).GetCapabilities()
+		if caps.LLMAvailable || caps.LLMStatus != CapabilityMissing || caps.LLMModelID != "qwen3-0.6b-q8_0" {
+			t.Fatalf("expected missing when no non-empty gguf in v1, got %+v", caps)
+		}
+
+		// 若 snapshot.Models 为空但 Capabilities.Text 为 available，受管模式仍需核对本地权重
+		rtEmptyModels := newConnectedRuntime(
+			OwnershipManaged,
+			t.TempDir(),
+			"qwen3-0.6b-q8_0",
+			nil,
+			CapabilityItem{Task: "text", Status: CapabilityAvailable, ModelID: "qwen3-0.6b-q8_0"},
+		)
+		capsEmpty := NewRewriteService(rtEmptyModels).GetCapabilities()
+		if capsEmpty.LLMAvailable || capsEmpty.LLMStatus != CapabilityMissing || capsEmpty.LLMModelID != "qwen3-0.6b-q8_0" {
+			t.Fatalf("expected missing when models empty and no gguf on disk, got %+v", capsEmpty)
+		}
+	})
+
+	t.Run("managed verified ABSENT with non-empty gguf in version dir is available", func(t *testing.T) {
+		cacheDir := t.TempDir()
+		v1Dir := filepath.Join(cacheDir, "qwen3-0.6b-q8_0", "v1")
+		if err := os.MkdirAll(v1Dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(v1Dir, "qwen3-0.6b-q8_0.gguf"), []byte("gguf-bytes"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+
+		rt := newConnectedRuntime(
+			OwnershipManaged,
+			cacheDir,
+			"qwen3-0.6b-q8_0",
+			[]ModelResidencyInfo{{
+				ID:           "qwen3-0.6b-q8_0",
+				Task:         "llm",
+				Version:      "v1",
+				Verification: "verified",
+				State:        "ABSENT",
+			}},
+			CapabilityItem{},
+		)
+		caps := NewRewriteService(rt).GetCapabilities()
+		if !caps.LLMAvailable || caps.LLMStatus != CapabilityAvailable || caps.LLMModelID != "qwen3-0.6b-q8_0" {
+			t.Fatalf("expected available with non-empty gguf, got %+v", caps)
+		}
+	})
+
+	t.Run("case-insensitive READY/LOADED, LOADING, and ERROR states", func(t *testing.T) {
+		cacheDir := t.TempDir()
+		v1Dir := filepath.Join(cacheDir, "qwen3-0.6b-q8_0", "v1")
+		if err := os.MkdirAll(v1Dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(v1Dir, "qwen3-0.6b-q8_0.gguf"), []byte("gguf"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+
+		for _, state := range []string{"READY", "ready", "LOADED", "loaded"} {
+			rt := newConnectedRuntime(OwnershipManaged, t.TempDir(), "qwen3-0.6b-q8_0", []ModelResidencyInfo{{
+				ID: "qwen3-0.6b-q8_0", Task: "llm", State: state,
+			}}, CapabilityItem{})
+			caps := NewRewriteService(rt).GetCapabilities()
+			if !caps.LLMAvailable || caps.LLMStatus != CapabilityAvailable {
+				t.Fatalf("state %q: got %+v, want available", state, caps)
+			}
+		}
+
+		for _, state := range []string{"LOADING", "downloading"} {
+			rt := newConnectedRuntime(OwnershipManaged, cacheDir, "qwen3-0.6b-q8_0", []ModelResidencyInfo{{
+				ID: "qwen3-0.6b-q8_0", Task: "llm", Version: "v1", State: state,
+			}}, CapabilityItem{})
+			caps := NewRewriteService(rt).GetCapabilities()
+			if caps.LLMAvailable || caps.LLMStatus != CapabilityLoading {
+				t.Fatalf("state %q: got %+v, want loading", state, caps)
+			}
+		}
+
+		for _, state := range []string{"ERROR", "failed"} {
+			rt := newConnectedRuntime(OwnershipManaged, cacheDir, "qwen3-0.6b-q8_0", []ModelResidencyInfo{{
+				ID: "qwen3-0.6b-q8_0", Task: "llm", Version: "v1", Verification: "verified", State: state,
+			}}, CapabilityItem{})
+			caps := NewRewriteService(rt).GetCapabilities()
+			if caps.LLMAvailable || caps.LLMStatus != CapabilityError {
+				t.Fatalf("state %q: got %+v, want error", state, caps)
+			}
+		}
+	})
+
+	t.Run("external service does not inspect local disk", func(t *testing.T) {
+		rt := newConnectedRuntime(
+			OwnershipExternal,
+			t.TempDir(), // 空目录
+			"qwen3-0.6b-q8_0",
+			[]ModelResidencyInfo{{
+				ID:           "qwen3-0.6b-q8_0",
+				Task:         "llm",
+				Version:      "v1",
+				Verification: "verified",
+				State:        "ABSENT",
+			}},
+			CapabilityItem{},
+		)
+		caps := NewRewriteService(rt).GetCapabilities()
+		if !caps.LLMAvailable || caps.LLMStatus != CapabilityAvailable || caps.LLMModelID != "qwen3-0.6b-q8_0" {
+			t.Fatalf("external verified model should stay available without local disk check, got %+v", caps)
+		}
+	})
+
+	t.Run("untrusted traversal path is never scanned", func(t *testing.T) {
+		parentDir := t.TempDir()
+		cacheDir := filepath.Join(parentDir, "cache")
+		if err := os.MkdirAll(cacheDir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(parentDir, "secret.gguf"), []byte("gguf"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+
+		rt := newConnectedRuntime(
+			OwnershipManaged,
+			cacheDir,
+			"..",
+			[]ModelResidencyInfo{{
+				ID:           "..",
+				Task:         "llm",
+				Version:      "..",
+				Verification: "verified",
+				State:        "ABSENT",
+			}},
+			CapabilityItem{},
+		)
+		caps := NewRewriteService(rt).GetCapabilities()
+		if caps.LLMAvailable || caps.LLMStatus != CapabilityMissing {
+			t.Fatalf("traversal path must not be treated as available, got %+v", caps)
+		}
+	})
+
+	t.Run("external service ignores local runtime cleanupModel and uses remote model", func(t *testing.T) {
+		rt := newConnectedRuntime(
+			OwnershipExternal,
+			t.TempDir(),
+			"",
+			[]ModelResidencyInfo{{
+				ID:           "qwen3.5-0.8b-q4-k-m",
+				Task:         "llm",
+				Version:      "v1",
+				Verification: "verified",
+				State:        "ABSENT",
+			}},
+			CapabilityItem{},
+		)
+		rt.mu.Lock()
+		rt.cleanupModel = "qwen3-0.6b-q8_0"
+		if rt.client != nil {
+			rt.client.cleanupModel = ""
+		}
+		rt.mu.Unlock()
+
+		caps := NewRewriteService(rt).GetCapabilities()
+		if !caps.LLMAvailable || caps.LLMStatus != CapabilityAvailable || caps.LLMModelID != "qwen3.5-0.8b-q4-k-m" {
+			t.Fatalf("external service must not force local cleanupModel, got %+v", caps)
+		}
+	})
+
+	t.Run("symlink modelID dir is rejected", func(t *testing.T) {
+		targetRoot := t.TempDir()
+		realVerDir := filepath.Join(targetRoot, "v1")
+		if err := os.MkdirAll(realVerDir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(realVerDir, "model.gguf"), []byte("gguf"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+
+		cacheDir := t.TempDir()
+		linkPath := filepath.Join(cacheDir, "qwen3-0.6b-q8_0")
+		if err := os.Symlink(targetRoot, linkPath); err != nil {
+			t.Skipf("symlink not supported: %v", err)
+		}
+
+		rt := newConnectedRuntime(
+			OwnershipManaged,
+			cacheDir,
+			"qwen3-0.6b-q8_0",
+			[]ModelResidencyInfo{{
+				ID:           "qwen3-0.6b-q8_0",
+				Task:         "llm",
+				Version:      "v1",
+				Verification: "verified",
+				State:        "ABSENT",
+			}},
+			CapabilityItem{},
+		)
+		caps := NewRewriteService(rt).GetCapabilities()
+		if caps.LLMAvailable || caps.LLMStatus != CapabilityMissing {
+			t.Fatalf("symlink modelID dir must be rejected, got %+v", caps)
+		}
+	})
+
+	t.Run("walk error fails closed as missing", func(t *testing.T) {
+		if os.Geteuid() == 0 {
+			t.Skip("root bypasses chmod 0000")
+		}
+		cacheDir := t.TempDir()
+		v1Dir := filepath.Join(cacheDir, "qwen3-0.6b-q8_0", "v1")
+		subDir := filepath.Join(v1Dir, "nested")
+		if err := os.MkdirAll(subDir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(subDir, "model.gguf"), []byte("gguf"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(v1Dir, "z_good.gguf"), []byte("gguf"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chmod(subDir, 0o000); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = os.Chmod(subDir, 0o700) })
+
+		rt := newConnectedRuntime(
+			OwnershipManaged,
+			cacheDir,
+			"qwen3-0.6b-q8_0",
+			[]ModelResidencyInfo{{
+				ID:           "qwen3-0.6b-q8_0",
+				Task:         "llm",
+				Version:      "v1",
+				Verification: "verified",
+				State:        "ABSENT",
+			}},
+			CapabilityItem{},
+		)
+		caps := NewRewriteService(rt).GetCapabilities()
+		if caps.LLMAvailable || caps.LLMStatus != CapabilityMissing {
+			t.Fatalf("walk error must fail closed as missing, got %+v", caps)
+		}
+	})
 }
 
 func TestRewriteRealVoxkiteServeIntegration(t *testing.T) {

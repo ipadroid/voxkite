@@ -1,8 +1,9 @@
 import { defineStore } from 'pinia'
-import { ref } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { getBatchBridge } from '@/services/batch'
 import { getSpeechBridge } from '@/services/speech'
+import { usePreferenceStore } from '@/stores/preferences'
 import { asrMessages } from '@/locales/asr'
 import type { ServiceError } from '@/types/runtime'
 import type {
@@ -54,6 +55,11 @@ function currentAsrMessages() {
 }
 
 export type ProcessingOutcome = 'raw-fallback' | 'fast-fallback' | 'normal'
+export type RewriteOutcomeStatus = 'corrected' | 'rewritten' | 'unchanged' | 'adjusted' | null
+
+export function normalizeSpeechMode(value: unknown): SpeechMode {
+  return value === 'raw' || value === 'fast' || value === 'smart' || value === 'rewrite' ? value : 'fast'
+}
 
 export interface ProcessingClassification {
   outcome: ProcessingOutcome
@@ -94,7 +100,49 @@ export function classifyProcessing(input: {
   return { outcome: 'normal', fallbackWarnings }
 }
 
+/**
+ * 判断成功 Smart/Rewrite 的真实改写结果状态：
+ * 仅在请求/实际模式为 smart 或 rewrite、未发生回退/告警、且存在真实 rewrittenText 证据时区分
+ * 「已纠错/已润色」与「已检查，模型未修改文字」；失败、回退或无证据时返回 null。
+ */
+export function classifyRewriteOutcome(input: {
+  requestedMode?: string
+  resultMode?: string
+  rawText?: string
+  normalizedText?: string
+  rewrittenText?: string
+  selectedText?: string
+  warnings?: string[]
+}): RewriteOutcomeStatus {
+  const requestedMode = input.requestedMode ?? ''
+  const resultMode = input.resultMode ?? ''
+  const effectiveMode = resultMode || requestedMode
+  if (effectiveMode !== 'smart' && effectiveMode !== 'rewrite') return null
+
+  const classification = classifyProcessing({
+    requestedMode,
+    resultMode,
+    warnings: input.warnings
+  })
+  if (classification.outcome !== 'normal') return null
+
+  const rewritten = input.rewrittenText?.trim() ?? ''
+  if (!rewritten) return null
+
+  const selected = input.selectedText?.trim() ?? ''
+  if (selected && selected !== rewritten) {
+    return 'adjusted'
+  }
+
+  const baseline = input.normalizedText?.trim() || input.rawText?.trim() || ''
+  if (baseline && rewritten === baseline) {
+    return 'unchanged'
+  }
+  return effectiveMode === 'rewrite' ? 'rewritten' : 'corrected'
+}
+
 export const useBatchStore = defineStore('batch', () => {
+  const preferenceStore = usePreferenceStore()
   const queue = ref<BatchQueueSnapshot>(emptyQueue())
   const selectedItemId = ref('')
   const loading = ref(false)
@@ -102,10 +150,18 @@ export const useBatchStore = defineStore('batch', () => {
   const lastError = ref<ServiceError | null>(null)
   const notice = ref('')
 
-  // 文件区独立设置：默认自动语言 + Fast，绝不继承实时页语言/模式（审查 14）。
+  // 文件区独立设置：默认自动语言，文字处理模式继承全局 defaultMode（缺省 Fast），不继承实时页临时选择。
+  const preferredDefaultMode = computed<SpeechMode>(() =>
+    normalizeSpeechMode(preferenceStore.preferences.textProcessing?.defaultMode)
+  )
   const fileModel = ref('')
   const fileLanguage = ref('')
-  const fileMode = ref<SpeechMode>('fast')
+  const fileMode = ref<SpeechMode>(preferredDefaultMode.value)
+  watch(preferredDefaultMode, (next, prev) => {
+    if (next !== prev) {
+      fileMode.value = next
+    }
+  })
 
   // 编辑副本：按稳定任务 ID 仅保存在当前会话内存，不落盘、不回写原文结果。
   const editDrafts = ref<Record<string, string>>({})

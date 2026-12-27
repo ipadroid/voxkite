@@ -428,3 +428,200 @@ func TestHotkeyColdBackend(t *testing.T) {
 		t.Fatal(end)
 	}
 }
+
+type releaseAwareRunner struct {
+	*fakeSpeechRunner
+	entered        chan struct{}
+	gate           chan struct{}
+	releasedBefore atomic.Bool
+	stopped        atomic.Bool
+	backendStarted atomic.Int32
+	enterOnce      sync.Once
+}
+
+func (r *releaseAwareRunner) PrepareHotkeyBackend(ctx context.Context) context.Context {
+	r.backendStarted.Add(1)
+	return ctx
+}
+
+func (r *releaseAwareRunner) BeginCapture(ctx context.Context, device string) (context.Context, func(), error) {
+	return r.BeginCaptureUntilRelease(ctx, device, nil)
+}
+
+func (r *releaseAwareRunner) BeginCaptureUntilRelease(ctx context.Context, _ string, released <-chan struct{}) (context.Context, func(), error) {
+	r.enterOnce.Do(func() { close(r.entered) })
+	if r.gate != nil {
+		select {
+		case <-r.gate:
+		case <-ctx.Done():
+			return ctx, nil, ctx.Err()
+		}
+	}
+	if released != nil {
+		select {
+		case <-released:
+			if r.releasedBefore.Load() {
+				return ctx, nil, nil
+			}
+		default:
+		}
+	}
+	return ctx, func() { r.stopped.Store(true) }, nil
+}
+
+func TestCoordinator_D06_ReleaseDuringEarlyCaptureFinalizesAndDelivers(t *testing.T) {
+	runner := &releaseAwareRunner{
+		fakeSpeechRunner: &fakeSpeechRunner{stopText: "captured before return"},
+		entered:          make(chan struct{}),
+		gate:             make(chan struct{}),
+	}
+	focus := &fakeFocusInspector{
+		captureInfo: platform.TargetInfo{PID: 100, Verified: true, IsEditable: true},
+		verifyRes:   platform.TargetVerifyResult{Valid: true},
+	}
+	deliverer := &fakeTextDeliverer{focus: focus}
+
+	var mu sync.Mutex
+	var states []State
+	c := NewCoordinator(Dependencies{
+		Speech:    runner,
+		Focus:     focus,
+		Deliverer: deliverer,
+		OnState: func(snap SessionSnapshot) {
+			mu.Lock()
+			states = append(states, snap.State)
+			mu.Unlock()
+		},
+	}, DefaultConfig())
+	defer c.Close()
+
+	c.HandleHotkeyEvent(platform.HotkeyEvent{Kind: platform.HotkeyEventPTTDown})
+	select {
+	case <-runner.entered:
+	case <-time.After(time.Second):
+		t.Fatal("BeginCaptureUntilRelease not entered")
+	}
+
+	// OpenCapture 尚未返回时松开 PTT：不得取消，应标记收尾并在返回后立即停麦并投递
+	c.HandleHotkeyEvent(platform.HotkeyEvent{Kind: platform.HotkeyEventPTTUp})
+	close(runner.gate)
+
+	end := waitForState(t, c, StateCompleted, 2*time.Second)
+	if end.SelectedText != "captured before return" {
+		t.Fatalf("unexpected text: %+v", end)
+	}
+	if !runner.stopped.Load() {
+		t.Fatal("expected capture stop to be called immediately")
+	}
+	if deliverer.deliverCalls.Load() != 1 {
+		t.Fatalf("expected 1 delivery, got %d", deliverer.deliverCalls.Load())
+	}
+	if runner.backendStarted.Load() != 1 {
+		t.Fatalf("expected PrepareHotkeyBackend called once, got %d", runner.backendStarted.Load())
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	for _, st := range states {
+		if st == StatePreparing || st == StateRecording {
+			t.Fatalf("unexpected state %s emitted when released before BeginCapture returned: %v", st, states)
+		}
+	}
+}
+
+func TestCoordinator_D06_ReleaseBeforeOpenCaptureCancelsWithoutDelivery(t *testing.T) {
+	runner := &releaseAwareRunner{
+		fakeSpeechRunner: &fakeSpeechRunner{stopText: "should not deliver"},
+		entered:          make(chan struct{}),
+		gate:             make(chan struct{}),
+	}
+	runner.releasedBefore.Store(true)
+	focus := &fakeFocusInspector{
+		captureInfo: platform.TargetInfo{PID: 100, Verified: true, IsEditable: true},
+		verifyRes:   platform.TargetVerifyResult{Valid: true},
+	}
+	deliverer := &fakeTextDeliverer{focus: focus}
+
+	c := NewCoordinator(Dependencies{
+		Speech:    runner,
+		Focus:     focus,
+		Deliverer: deliverer,
+	}, DefaultConfig())
+	defer c.Close()
+
+	c.HandleHotkeyEvent(platform.HotkeyEvent{Kind: platform.HotkeyEventPTTDown})
+	select {
+	case <-runner.entered:
+	case <-time.After(time.Second):
+		t.Fatal("BeginCaptureUntilRelease not entered")
+	}
+	c.HandleHotkeyEvent(platform.HotkeyEvent{Kind: platform.HotkeyEventPTTUp})
+	close(runner.gate)
+
+	end := waitForState(t, c, StateCancelled, 2*time.Second)
+	if end.State != StateCancelled {
+		t.Fatalf("expected StateCancelled, got %s", end.State)
+	}
+	if deliverer.deliverCalls.Load() != 0 {
+		t.Fatalf("expected 0 deliveries, got %d", deliverer.deliverCalls.Load())
+	}
+}
+
+func TestCoordinator_D06_HotkeyColdBackendStartsOnlyForHotkey(t *testing.T) {
+	runner := &releaseAwareRunner{
+		fakeSpeechRunner: &fakeSpeechRunner{stopText: "manual"},
+		entered:          make(chan struct{}),
+	}
+	c := NewCoordinator(Dependencies{Speech: runner}, DefaultConfig())
+	defer c.Close()
+
+	if err := c.StartManual(); err != nil {
+		t.Fatal(err)
+	}
+	waitForState(t, c, StateRecording, time.Second)
+	if err := c.StopManual(); err != nil {
+		t.Fatal(err)
+	}
+	waitForState(t, c, StateCompleted, time.Second)
+	if runner.backendStarted.Load() != 0 {
+		t.Fatalf("manual dictation must not trigger hotkey backend startup, got %d", runner.backendStarted.Load())
+	}
+
+	c.HandleHotkeyEvent(platform.HotkeyEvent{Kind: platform.HotkeyEventToggle})
+	waitForState(t, c, StateRecording, time.Second)
+	c.HandleHotkeyEvent(platform.HotkeyEvent{Kind: platform.HotkeyEventToggle})
+	waitForState(t, c, StateCompleted, time.Second)
+	if runner.backendStarted.Load() != 1 {
+		t.Fatalf("toggle hotkey must trigger hotkey backend startup once, got %d", runner.backendStarted.Load())
+	}
+}
+
+func TestCoordinator_D06_ColdBackendEscAndPermissionCleanup(t *testing.T) {
+	for _, kind := range []string{"esc", "perm"} {
+		t.Run(kind, func(t *testing.T) {
+			runner := &releaseAwareRunner{
+				fakeSpeechRunner: &fakeSpeechRunner{stopText: "blocked", onStartBlock: make(chan struct{})},
+				entered:          make(chan struct{}),
+			}
+			deliverer := &fakeTextDeliverer{}
+			c := NewCoordinator(Dependencies{Speech: runner, Deliverer: deliverer}, DefaultConfig())
+			defer c.Close()
+
+			c.HandleHotkeyEvent(platform.HotkeyEvent{Kind: platform.HotkeyEventPTTDown})
+			waitForState(t, c, StateRecording, time.Second)
+			c.HandleHotkeyEvent(platform.HotkeyEvent{Kind: platform.HotkeyEventPTTUp})
+			waitForState(t, c, StateFinalizing, time.Second)
+
+			if kind == "esc" {
+				c.HandleHotkeyEvent(platform.HotkeyEvent{Kind: platform.HotkeyEventEscape})
+				waitForState(t, c, StateCancelled, time.Second)
+			} else {
+				_ = c.HandlePermissionChanged(false, true, true, "mic revoked")
+				waitForState(t, c, StateFailed, time.Second)
+			}
+			close(runner.onStartBlock)
+			if deliverer.deliverCalls.Load() != 0 {
+				t.Fatalf("expected 0 deliveries on %s", kind)
+			}
+		})
+	}
+}

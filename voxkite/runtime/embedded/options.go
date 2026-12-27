@@ -47,6 +47,8 @@ const (
 	TaskTTS = "tts"
 	// TaskEmbedding marks an embedding model.
 	TaskEmbedding = "embedding"
+	// TaskPunctuation marks a local punctuation model.
+	TaskPunctuation = "punctuation"
 )
 
 // ModelResolver resolves a model identifier into a specification a provider
@@ -126,12 +128,26 @@ func (r CatalogResolver) resolveIdentity(ctx context.Context, modelID string) (s
 	if err != nil {
 		return speech.ModelSpec{}, "", "", err
 	}
-	if err := r.Store.Verify(ctx, entry); err != nil {
+	entry.Files, err = r.Store.VerifiedFiles(ctx, entry)
+	if err != nil {
 		return speech.ModelSpec{}, "", "", err
 	}
 	task := entry.Task
 	if entry.IsOnlineASR() {
 		task = TaskASROnline
+	}
+	if task == TaskPunctuation {
+		hasModelFile := false
+		for _, f := range entry.Files {
+			if f.RelativePath == "model.int8.onnx" {
+				hasModelFile = true
+				break
+			}
+		}
+		if entry.ID != speech.PunctuationModelID || entry.Version != "2024-04-12" || !hasModelFile {
+			return speech.ModelSpec{}, "", "", speech.NewError(speech.CodeModelNotFound,
+				"embedded: unsupported punctuation model %q version %q", entry.ID, entry.Version)
+		}
 	}
 	spec := speech.ModelSpec{
 		ID:      entry.ID,
@@ -144,45 +160,14 @@ func (r CatalogResolver) resolveIdentity(ctx context.Context, modelID string) (s
 	if r.ParakeetITNDisabled(entry) {
 		spec.Options = map[string]string{"itn": "false"}
 	}
-	if entry.IsOnlineASR() {
-		if opts := onlineASRFileOptions(entry); len(opts) > 0 {
-			if spec.Options == nil {
-				spec.Options = opts
-			} else {
-				for k, v := range opts {
-					spec.Options[k] = v
-				}
-			}
+	if entry.ASRFamily != "" || (entry.IsOnlineASR() && entry.Provider == "sherpa-onnx") {
+		options, err := entry.ZipformerOptions()
+		if err != nil {
+			return speech.ModelSpec{}, "", "", err
 		}
+		spec.Options = options
 	}
 	return spec, task, catalogDigest(entry), nil
-}
-
-// onlineASRFileOptions 从目录文件清单中自动解析在线 transducer 的四件套文件名。
-func onlineASRFileOptions(entry model.Entry) map[string]string {
-	var enc, dec, join, tok string
-	for _, f := range entry.Files {
-		p := f.RelativePath
-		switch {
-		case p == "tokens.txt":
-			tok = p
-		case strings.HasPrefix(p, "encoder") && strings.HasSuffix(p, ".onnx") && enc == "":
-			enc = p
-		case strings.HasPrefix(p, "decoder") && strings.HasSuffix(p, ".onnx") && dec == "":
-			dec = p
-		case strings.HasPrefix(p, "joiner") && strings.HasSuffix(p, ".onnx") && join == "":
-			join = p
-		}
-	}
-	if enc == "" || dec == "" || join == "" || tok == "" {
-		return nil
-	}
-	return map[string]string{
-		"encoder": enc,
-		"decoder": dec,
-		"joiner":  join,
-		"tokens":  tok,
-	}
 }
 
 // CatalogStaticResolver combines explicitly configured local entries with a catalog.
@@ -295,6 +280,8 @@ type ResidentMemoryOptions struct {
 	EstimateASRDecode func(context.Context, speech.ModelSpec, speech.AudioFormat, int) (int64, error)
 	// EstimateEmbedding optionally estimates workspace held during an embedding call.
 	EstimateEmbedding func(context.Context, speech.EmbeddingRequest) (int64, error)
+	// EstimatePunctuation optionally estimates workspace held during a punctuation call.
+	EstimatePunctuation func(context.Context, speech.ModelSpec, speech.PunctuationRequest) (int64, error)
 }
 
 // Options configures an embedded Runtime.
@@ -335,6 +322,8 @@ type Options struct {
 	BindEmbedding func(context.Context, speech.ModelSpec, speech.EmbeddingModel) (speech.EmbeddingRuntime, error)
 	// Embedding is borrowed; the caller remains responsible for closing it.
 	Embedding speech.EmbeddingRuntime
+	// Punctuation optionally loads managed local punctuation models.
+	Punctuation PunctuationProvider
 	// Clock is the time source of the runtime. A nil clock selects
 	// clock.New().
 	Clock clock.Clock

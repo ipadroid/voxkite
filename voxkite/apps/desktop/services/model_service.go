@@ -9,17 +9,21 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/ipadroid/voxkite/internal/wake"
 )
 
-// 能力分组常量（对应 UI06 普通模式的四大核心能力视图）。
+// 能力分组常量（对应 UI06 普通模式的能力视图）。
 const (
 	AbilityASRVAD    = "asr_vad"
 	AbilityTTS       = "tts"
 	AbilityText      = "text"
 	AbilityEmbedding = "embedding"
+	AbilityKWS       = "kws"
 )
 
 // ModelFileEntry 描述 catalog.json 中单个模型制品文件的元数据。
@@ -32,6 +36,10 @@ type ModelFileEntry struct {
 // ModelViewItem 聚合了 CatalogModelItem、能力分组、兼容性、活跃操作及可执行动作状态。
 type ModelViewItem struct {
 	CatalogModelItem
+	WakePhase            string              `json:"wakePhase,omitempty"`
+	WakeReason           string              `json:"wakeReason,omitempty"`
+	WakeEnabled          bool                `json:"wakeEnabled,omitempty"`
+	Integrity            string              `json:"integrity,omitempty"`
 	LocalStartupAllowed  bool                `json:"localStartupAllowed,omitempty"`
 	LocalParakeetEnabled bool                `json:"localParakeetEnabled,omitempty"`
 	AbilityGroup         string              `json:"abilityGroup"`
@@ -63,11 +71,19 @@ type ModelDirectoryInfo struct {
 	Notice        string    `json:"notice,omitempty"`
 }
 
+// ModelDownloadCompanion identifies a separately downloaded catalog file.
+type ModelDownloadCompanion struct {
+	RelativePath string `json:"relativePath"`
+	URL          string `json:"url"`
+}
+
 // ModelDetail 描述单个模型的完整详情，用于 UI15 详情弹窗。
 type ModelDetail struct {
 	ModelViewItem
-	Files          []ModelFileEntry `json:"files,omitempty"`
-	TotalFileBytes int64            `json:"totalFileBytes"`
+	DownloadURL        string                   `json:"downloadUrl,omitempty"`
+	DownloadCompanions []ModelDownloadCompanion `json:"downloadCompanions,omitempty"`
+	Files              []ModelFileEntry         `json:"files,omitempty"`
+	TotalFileBytes     int64                    `json:"totalFileBytes"`
 }
 
 // ModelActionResult 描述加载或卸载模型的操作结果。
@@ -110,10 +126,13 @@ type ModelRemoveRunner func(ctx context.Context, binary string, args []string) (
 
 // ModelServiceOptions 配置 ModelService。
 type ModelServiceOptions struct {
+	Wake          *DictationService
 	Runtime       *RuntimeService
 	Installer     *ModelInstaller
 	Preferences   *PreferenceService
 	DirPicker     func() (string, error)
+	ImportPicker  func() (string, error)
+	OpenInbox     func(string) error
 	CatalogPath   string
 	ModelCacheDir string
 	VoxkiteBinary string
@@ -125,15 +144,18 @@ type ModelServiceOptions struct {
 // ModelService 为 D07 模型管理（UI06/UI15）提供目录查询、详情、许可门禁安装、
 // 加载/卸载、lease 保护、安全删除与空闲内存释放能力。
 type ModelService struct {
+	dictation     *DictationService
 	runtime       *RuntimeService
 	installer     *ModelInstaller
 	preferences   *PreferenceService
 	dirPicker     func() (string, error)
+	imports       modelImportSession
 	catalogPath   string
 	modelCacheDir string
 	voxkiteBinary string
 	removeRunner  ModelRemoveRunner
 	pollInterval  time.Duration
+	transitions   sync.Map
 
 	mu           sync.RWMutex
 	activeOps    map[string]ModelProgressEvent
@@ -167,6 +189,7 @@ func NewModelService(opts ModelServiceOptions) *ModelService {
 		runtime:       opts.Runtime,
 		preferences:   opts.Preferences,
 		dirPicker:     opts.DirPicker,
+		imports:       modelImportSession{pick: opts.ImportPicker, open: opts.OpenInbox},
 		catalogPath:   catalogPath,
 		modelCacheDir: cacheDir,
 		voxkiteBinary: bin,
@@ -174,6 +197,16 @@ func NewModelService(opts ModelServiceOptions) *ModelService {
 		pollInterval:  pollInterval,
 		activeOps:     make(map[string]ModelProgressEvent),
 		userProgress:  opts.OnProgress,
+	}
+	// Only the macOS desktop owns the wake detector. It is not a daemon install target.
+	if opts.Wake != nil && runtime.GOOS == "darwin" {
+		s.dictation = opts.Wake
+		s.dictation.wake.progress = s.handleProgressEvent
+		if s.runtime != nil {
+			s.runtime.mu.Lock()
+			s.runtime.wake = &s.dictation.wake
+			s.runtime.mu.Unlock()
+		}
 	}
 	if s.removeRunner == nil {
 		s.removeRunner = defaultModelRemoveRunner
@@ -192,6 +225,14 @@ func NewModelService(opts ModelServiceOptions) *ModelService {
 	return s
 }
 
+func (s *ModelService) isWakeModel(id string) bool {
+	return s.dictation != nil && strings.TrimSpace(id) == wake.ModelID
+}
+
+func wakeLifecycleError() error {
+	return &ServiceError{Code: "FORBIDDEN", Message: "请在语音控制中开启或关闭唤醒词"}
+}
+
 // SetProgressCallback 设置或更新 model.progress 事件回调。
 func (s *ModelService) SetProgressCallback(cb func(ModelProgressEvent)) {
 	s.mu.Lock()
@@ -204,7 +245,11 @@ func (s *ModelService) SetProgressCallback(cb func(ModelProgressEvent)) {
 
 func (s *ModelService) handleProgressEvent(ev ModelProgressEvent) {
 	s.mu.Lock()
-	s.activeOps[ev.ModelID] = ev
+	if isTerminalStage(ev.Stage) {
+		delete(s.activeOps, ev.ModelID)
+	} else {
+		s.activeOps[ev.ModelID] = ev
+	}
 	cb := s.userProgress
 	s.mu.Unlock()
 
@@ -250,6 +295,18 @@ func (s *ModelService) GetModelDirectory() ModelDirectoryInfo {
 
 // SetModelDirectory 更新并持久化模型存储目录，必要时优雅重启受管服务使其立即生效。
 func (s *ModelService) SetModelDirectory(dir string) (ModelDirectoryInfo, error) {
+	// 与本地导入扫描/安装互斥，避免目录切换与导入发生竞态。
+	if !s.imports.mu.TryLock() {
+		return s.GetModelDirectory(), importBusy()
+	}
+	defer s.imports.mu.Unlock()
+	if s.dictation != nil {
+		unlock, err := s.dictation.lockWakeDirectory()
+		if err != nil {
+			return s.GetModelDirectory(), err
+		}
+		defer unlock()
+	}
 	cleaned := strings.TrimSpace(dir)
 	if cleaned != "" {
 		cleaned = filepath.Clean(cleaned)
@@ -292,6 +349,9 @@ func (s *ModelService) SetModelDirectory(dir string) (ModelDirectoryInfo, error)
 		s.modelCacheDir = effective
 		s.mu.Unlock()
 	}
+	// 目录变更后立即使旧的导入预览令牌失效（即使后续切回原目录）。
+	s.imports.candidates = nil
+	s.imports.cache = ""
 
 	if s.preferences != nil {
 		prefs, err := s.preferences.GetPreferences()
@@ -333,12 +393,11 @@ func (s *ModelService) ListCatalog(advanced bool) ([]ModelViewItem, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
 	defer cancel()
 
-	items, err := s.installer.ListCatalog(ctx)
+	items, extMeta, err := s.installer.listCatalogWithMeta(ctx)
 	if err != nil {
 		return nil, err
 	}
 
-	extMeta := s.loadExtendedCatalogMeta()
 	s.mu.RLock()
 	opsSnapshot := make(map[string]ModelProgressEvent, len(s.activeOps))
 	for k, v := range s.activeOps {
@@ -346,19 +405,28 @@ func (s *ModelService) ListCatalog(advanced bool) ([]ModelViewItem, error) {
 	}
 	s.mu.RUnlock()
 
-	out := make([]ModelViewItem, 0, len(items))
+	out := make([]ModelViewItem, 0, len(items)+1)
 	for _, item := range items {
+		if s.dictation != nil && item.ID == wake.ModelID {
+			continue
+		}
 		view := s.buildViewItem(item, extMeta[item.ID], opsSnapshot)
 		if !advanced && !view.ApprovedForBasic {
 			continue
 		}
 		out = append(out, view)
 	}
+	if s.dictation != nil {
+		out = append(out, s.dictation.wakeLibraryDetail().ModelViewItem)
+	}
 	return out, nil
 }
 
 // GetModelDetail 返回单个模型的完整详情（含文件清单、校验摘要、许可与实时状态）。
 func (s *ModelService) GetModelDetail(id string) (ModelDetail, error) {
+	if s.isWakeModel(id) {
+		return s.dictation.wakeLibraryDetail(), nil
+	}
 	id = strings.TrimSpace(id)
 	if id == "" {
 		return ModelDetail{}, &ServiceError{Code: "INVALID_ARGUMENT", Message: "模型 ID 不能为空"}
@@ -367,12 +435,11 @@ func (s *ModelService) GetModelDetail(id string) (ModelDetail, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
 	defer cancel()
 
-	items, err := s.installer.ListCatalog(ctx)
+	items, extMeta, err := s.installer.listCatalogWithMeta(ctx)
 	if err != nil {
 		return ModelDetail{}, err
 	}
 
-	extMeta := s.loadExtendedCatalogMeta()
 	s.mu.RLock()
 	opsSnapshot := make(map[string]ModelProgressEvent, len(s.activeOps))
 	for k, v := range s.activeOps {
@@ -389,6 +456,19 @@ func (s *ModelService) GetModelDetail(id string) (ModelDetail, error) {
 		detail := ModelDetail{
 			ModelViewItem: view,
 			Files:         make([]ModelFileEntry, 0, len(meta.Files)),
+		}
+		if meta.Version != item.Version || (s.runtime != nil && s.runtime.currentSnapshot().Ownership == OwnershipExternal) {
+			// A locally bundled artifact may differ from the one a remote daemon serves.
+			detail.SHA256 = ""
+			detail.ArchiveSizeBytes = 0
+			detail.SourceURL = ""
+			return detail, nil
+		}
+		if meta.Archive != nil {
+			detail.DownloadURL = meta.Archive.URL
+			for _, c := range meta.Archive.Companions {
+				detail.DownloadCompanions = append(detail.DownloadCompanions, ModelDownloadCompanion{RelativePath: c.RelativePath, URL: c.URL})
+			}
 		}
 		var total int64
 		for _, f := range meta.Files {
@@ -414,6 +494,14 @@ func (s *ModelService) GetModelDetail(id string) (ModelDetail, error) {
 
 // GetModelStatus 查询单个模型的实时驻留状态与引用计数。
 func (s *ModelService) GetModelStatus(id string) (ModelResidencyInfo, error) {
+	if s.isWakeModel(id) {
+		m := s.dictation.wakeLibraryDetail()
+		return ModelResidencyInfo{
+			ID: m.ID, Version: m.Version, Provider: m.Provider, Task: m.Task,
+			Verification: m.Verification, Capabilities: m.Capabilities, State: m.State,
+			RefCount: m.RefCount, ErrorCode: m.ErrorCode, Retryable: m.Retryable,
+		}, nil
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	return s.installer.GetModelStatus(ctx, id)
@@ -421,6 +509,9 @@ func (s *ModelService) GetModelStatus(id string) (ModelResidencyInfo, error) {
 
 // InstallModel 校验许可确认后向 Daemon 发起异步安装，并通过 model.progress 推送进度。
 func (s *ModelService) InstallModel(id string, acceptedLicense bool) (InstallOperationRef, error) {
+	if s.isWakeModel(id) {
+		return s.dictation.installWakeLibrary()
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	return s.installer.InstallModel(ctx, id, acceptedLicense)
@@ -428,16 +519,33 @@ func (s *ModelService) InstallModel(id string, acceptedLicense bool) (InstallOpe
 
 // CancelInstall 取消正在进行的模型安装操作。
 func (s *ModelService) CancelInstall(opID string) error {
+	opID = strings.TrimSpace(opID)
+	if s.dictation != nil && opID != "" {
+		s.mu.RLock()
+		active := s.activeOps[wake.ModelID]
+		s.mu.RUnlock()
+		if active.OperationID == opID {
+			return s.dictation.cancelWakeLibrary(opID)
+		}
+	}
 	return s.installer.CancelInstall(opID)
 }
 
 // LoadModel 将已安装的模型加载到内存；若服务端返回异步 operationId，则在 60s 内轮询直至完成或失败。
 func (s *ModelService) LoadModel(id string) (ModelActionResult, error) {
+	if s.isWakeModel(id) {
+		return ModelActionResult{}, wakeLifecycleError()
+	}
 	id = strings.TrimSpace(id)
 	if id == "" {
 		return ModelActionResult{}, &ServiceError{Code: "INVALID_ARGUMENT", Message: "模型 ID 不能为空"}
 	}
 
+	slots := s.modelTransitions()
+	if _, busy := slots.LoadOrStore(id, struct{}{}); busy {
+		return ModelActionResult{}, modelTransitionBusy()
+	}
+	defer slots.Delete(id)
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 	defer cancel()
 
@@ -463,7 +571,7 @@ func (s *ModelService) LoadModel(id string) (ModelActionResult, error) {
 
 	opID, err := s.installer.LoadModel(ctx, id)
 	if err != nil {
-		return ModelActionResult{}, err
+		return ModelActionResult{}, modelActionError(status.Task, err)
 	}
 
 	if opID == "" {
@@ -607,6 +715,9 @@ func (s *ModelService) GetAutoLoadModels() []string {
 
 // SetAutoLoadModel 设置或取消指定模型在 AI 服务连接后自动加载，并持久化到偏好设置。
 func (s *ModelService) SetAutoLoadModel(id string, enabled bool) ([]string, error) {
+	if s.isWakeModel(id) {
+		return nil, wakeLifecycleError()
+	}
 	id = strings.TrimSpace(id)
 	if id == "" {
 		return nil, &ServiceError{Code: "INVALID_ARGUMENT", Message: "模型 ID 不能为空"}
@@ -649,6 +760,9 @@ func (s *ModelService) AutoLoadConfiguredModels(ctx context.Context) {
 		return
 	}
 	for _, id := range models {
+		if s.isWakeModel(id) {
+			continue
+		}
 		if ctx != nil && ctx.Err() != nil {
 			return
 		}
@@ -674,11 +788,19 @@ func (s *ModelService) AutoLoadConfiguredModels(ctx context.Context) {
 
 // UnloadModel 卸载空闲模型；若 RefCount > 0（存在活动 lease）则严禁卸载并返回 MODEL_IN_USE。
 func (s *ModelService) UnloadModel(id string) (ModelActionResult, error) {
+	if s.isWakeModel(id) {
+		return ModelActionResult{}, wakeLifecycleError()
+	}
 	id = strings.TrimSpace(id)
 	if id == "" {
 		return ModelActionResult{}, &ServiceError{Code: "INVALID_ARGUMENT", Message: "模型 ID 不能为空"}
 	}
 
+	slots := s.modelTransitions()
+	if _, busy := slots.LoadOrStore(id, struct{}{}); busy {
+		return ModelActionResult{}, modelTransitionBusy()
+	}
+	defer slots.Delete(id)
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 
@@ -689,7 +811,7 @@ func (s *ModelService) UnloadModel(id string) (ModelActionResult, error) {
 	if status.RefCount > 0 {
 		return ModelActionResult{}, &ServiceError{
 			Code:      "MODEL_IN_USE",
-			Message:   fmt.Sprintf("模型 %s 正在被 %d 个活动任务占用（lease 保护中），无法卸载", id, status.RefCount),
+			Message:   fmt.Sprintf("模型 %s 正在被 %d 个活动任务占用，请结束任务后再卸载", id, status.RefCount),
 			Retryable: false,
 		}
 	}
@@ -708,9 +830,26 @@ func (s *ModelService) UnloadModel(id string) (ModelActionResult, error) {
 		}, nil
 	}
 
-	opID, err := s.installer.UnloadModel(ctx, id)
+	client, err := s.installer.resolveClient()
 	if err != nil {
 		return ModelActionResult{}, err
+	}
+	opID, err := client.UnloadModel(ctx, id)
+	if err != nil {
+		return ModelActionResult{}, modelActionError(status.Task, err)
+	}
+	if strings.TrimSpace(opID) == "" {
+		// Older services can return the final state directly, without an operation ID.
+		// Confirm with the same daemon before declaring the action complete.
+		current, err := client.ModelStatus(ctx, id)
+		if err != nil {
+			return ModelActionResult{}, err
+		}
+		switch strings.ToUpper(strings.TrimSpace(current.State)) {
+		case "ABSENT", "NOT_INSTALLED", "INSTALLED", "VERIFIED", "UNLOADED":
+		default:
+			return ModelActionResult{}, &ServiceError{Code: "UNAVAILABLE", Message: "未能确认卸载结果，请刷新模型状态", Retryable: true}
+		}
 	}
 
 	if s.runtime != nil {
@@ -724,7 +863,7 @@ func (s *ModelService) UnloadModel(id string) (ModelActionResult, error) {
 	}, nil
 }
 
-// DeleteModel 安全删除本地模型缓存：
+// DeleteModel 将唤醒模型交给桌面监听器保护，其余守护进程模型按以下步骤删除。
 // 1. 拒绝外部独立服务场景；
 // 2. 删除前必须成功查询实时状态，查询失败（超时、断开、NOT_FOUND 等）原样拒绝，
 // 不得调用 remove；RefCount > 0 或忙状态返回 MODEL_IN_USE 禁止删除；
@@ -749,6 +888,9 @@ func (s *ModelService) DeleteModel(id string) (ModelDeleteResult, error) {
 		}
 	}
 
+	if s.dictation != nil && id == wake.ModelID {
+		return s.dictation.deleteWakeLibrary()
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
 
@@ -945,11 +1087,11 @@ func (s *ModelService) ReleaseIdleModels() (ReleaseIdleResult, error) {
 
 func (s *ModelService) buildViewItem(
 	item CatalogModelItem,
-	meta extendedCatalogEntry,
+	meta catalogJSONEntry,
 	ops map[string]ModelProgressEvent,
 ) ModelViewItem {
 	installedOnDisk, localPath, diskSizeBytes := inspectLocalModelCache(s.effectiveCacheDir(), item.ID, item.Version)
-	downloadable := meta.Archive != nil && strings.TrimSpace(meta.Archive.URL) != ""
+	downloadable := meta.Archive != nil && strings.TrimSpace(meta.Archive.URL) != "" && item.Verification != "blocked" && meta.Version == item.Version
 	autoLoad := false
 	for _, configuredID := range s.GetAutoLoadModels() {
 		if configuredID == item.ID {
@@ -961,6 +1103,9 @@ func (s *ModelService) buildViewItem(
 	allowed := false
 	if s.runtime != nil {
 		s.runtime.mu.RLock()
+		if s.runtime.snapshot.Ownership == OwnershipManaged && item.Verification != "verified" {
+			downloadable = false
+		}
 		allowed = s.runtime.snapshot.Ownership == OwnershipManaged && s.runtime.allowLocalUnverified && item.Verification != "blocked"
 		s.runtime.mu.RUnlock()
 	}
@@ -1043,7 +1188,8 @@ func inspectLocalModelCache(cacheDir, modelID, version string) (bool, string, in
 	if version != "" {
 		candidates = append(candidates, filepath.Join(cacheDir, modelID, version))
 	}
-	candidates = append(candidates, filepath.Join(cacheDir, modelID))
+	flatDir := filepath.Join(cacheDir, modelID)
+	candidates = append(candidates, flatDir)
 
 	for _, dir := range candidates {
 		info, err := os.Stat(dir)
@@ -1058,7 +1204,8 @@ func inspectLocalModelCache(cacheDir, modelID, version string) (bool, string, in
 			}
 			name := d.Name()
 			if d.IsDir() {
-				if path != dir && strings.HasPrefix(name, ".") {
+				// The flat fallback must not count other versions or staging directories.
+				if path != dir && (dir == flatDir || isIgnoredCacheFile(name)) {
 					return filepath.SkipDir
 				}
 				return nil
@@ -1067,7 +1214,7 @@ func inspectLocalModelCache(cacheDir, modelID, version string) (bool, string, in
 				return nil
 			}
 			fi, statErr := d.Info()
-			if statErr != nil || fi.Size() <= 0 {
+			if statErr != nil || !fi.Mode().IsRegular() || fi.Size() <= 0 {
 				return nil
 			}
 			fileCount++
@@ -1086,7 +1233,7 @@ func isIgnoredCacheFile(name string) bool {
 		return true
 	}
 	lower := strings.ToLower(name)
-	return strings.HasSuffix(lower, ".lock") || strings.HasSuffix(lower, ".tmp") || strings.HasSuffix(lower, ".part")
+	return strings.HasSuffix(lower, ".lock") || strings.HasSuffix(lower, ".tmp") || strings.HasSuffix(lower, ".part") || strings.HasSuffix(lower, ".partial")
 }
 
 func (s *ModelService) findInstallerOpID(modelID string) (string, bool) {
@@ -1132,7 +1279,7 @@ func mapTaskToAbilityGroup(task string) string {
 		return AbilityASRVAD
 	case "tts":
 		return AbilityTTS
-	case "llm", "text", "rewrite":
+	case "llm", "text", "rewrite", "punctuation":
 		return AbilityText
 	case "embedding":
 		return AbilityEmbedding
@@ -1167,62 +1314,6 @@ func isDefaultForAbility(id string) bool {
 	default:
 		return false
 	}
-}
-
-type extendedCatalogEntry struct {
-	ID           string   `json:"id"`
-	NativeCompat []string `json:"native_compat"`
-	SourceCommit string   `json:"source_commit"`
-	VerifiedAt   string   `json:"verified_at"`
-	VerifiedBy   string   `json:"verified_by"`
-	Archive      *struct {
-		URL string `json:"url"`
-	} `json:"archive,omitempty"`
-	Files []struct {
-		RelativePath string `json:"relative_path"`
-		Size         int64  `json:"size"`
-		SHA256       string `json:"sha256"`
-	} `json:"files"`
-}
-
-func (s *ModelService) loadExtendedCatalogMeta() map[string]extendedCatalogEntry {
-	result := make(map[string]extendedCatalogEntry)
-	candidates := make([]string, 0, 6)
-	if s.catalogPath != "" {
-		candidates = append(candidates, s.catalogPath)
-	}
-	if exe, err := os.Executable(); err == nil {
-		candidates = append(candidates,
-			filepath.Join(filepath.Dir(exe), "catalog.json"),
-			filepath.Join(filepath.Dir(exe), "..", "Resources", "catalog.json"),
-		)
-	}
-	candidates = append(candidates,
-		filepath.Join("models", "catalog.json"),
-		filepath.Join("..", "..", "models", "catalog.json"),
-		filepath.Join("..", "..", "..", "models", "catalog.json"),
-		filepath.Join("voxkite", "models", "catalog.json"),
-	)
-
-	for _, c := range candidates {
-		if c == "" {
-			continue
-		}
-		data, err := os.ReadFile(c)
-		if err != nil {
-			continue
-		}
-		var parsed struct {
-			Entries []extendedCatalogEntry `json:"entries"`
-		}
-		if err := json.Unmarshal(data, &parsed); err == nil && len(parsed.Entries) > 0 {
-			for _, e := range parsed.Entries {
-				result[e.ID] = e
-			}
-			return result
-		}
-	}
-	return result
 }
 
 func defaultModelRemoveRunner(ctx context.Context, binary string, args []string) ([]byte, error) {
@@ -1267,6 +1358,30 @@ func mapRemoveCommandError(id string, out []byte, err error) *ServiceError {
 			Detail:    detail,
 		}
 	}
+}
+
+// Acquire before checking residency, otherwise a stale snapshot can
+// turn the opposite action into a false success. Different IDs are independent.
+func (s *ModelService) modelTransitions() *sync.Map {
+	if s.runtime != nil {
+		return &s.runtime.modelTransitions
+	}
+	return &s.transitions
+}
+
+func modelTransitionBusy() *ServiceError {
+	return &ServiceError{Code: "MODEL_IN_USE", Message: "模型正在使用、加载或卸载，请稍后重试", Retryable: true}
+}
+
+func modelActionError(task string, err error) error {
+	if task != "llm" {
+		return err
+	}
+	var se *ServiceError
+	if errors.As(err, &se) && (se.Code == "MODEL_NOT_READY" || se.Code == "MODEL_IN_USE" || se.Code == "BUSY") {
+		return modelTransitionBusy()
+	}
+	return err
 }
 
 func mapLoadFailureError(id, errorCode string) *ServiceError {

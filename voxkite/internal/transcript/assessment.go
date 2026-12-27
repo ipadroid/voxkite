@@ -63,13 +63,31 @@ type Processor struct {
 	normalizer normalizer
 	rewriter   rewrite.Rewriter
 	vocabulary *Vocabulary
+	protection RewriteProtection
 }
 
-// NewProcessor builds a Processor. The normalizer and the rewriter may both
-// be nil, in which case the modes that need them fail with
-// speech.ErrUnsupported.
+// NewProcessor builds a Processor with the default strict protection policy.
+// The normalizer and the rewriter may both be nil, in which case the modes
+// that need them fail with speech.ErrUnsupported.
 func NewProcessor(normalizer *Normalizer, rewriter rewrite.Rewriter) *Processor {
-	p := &Processor{rewriter: rewriter}
+	return newProcessor(normalizer, rewriter, RewriteProtectionStrict)
+}
+
+// NewProcessorWithProtection builds a Processor with an explicit rewrite
+// protection policy.
+func NewProcessorWithProtection(normalizer *Normalizer, rewriter rewrite.Rewriter, protection RewriteProtection) (*Processor, error) {
+	parsed, err := ParseRewriteProtection(string(protection))
+	if err != nil {
+		return nil, err
+	}
+	return newProcessor(normalizer, rewriter, parsed), nil
+}
+
+func newProcessor(normalizer *Normalizer, rewriter rewrite.Rewriter, protection RewriteProtection) *Processor {
+	p := &Processor{
+		rewriter:   rewriter,
+		protection: protection,
+	}
 	if normalizer != nil {
 		p.normalizer = normalizer
 		p.vocabulary = normalizer.vocabulary
@@ -163,7 +181,11 @@ func (p *Processor) Process(ctx context.Context, in Input) (Result, error) {
 		return res, nil
 	}
 	alternatives := p.vocabularyAlternatives(in.Scope)
-	if err := checkRewriteOutput(in.Text, normalized, out.Text, alternatives); err != nil {
+	protection := p.protection
+	if protection == "" {
+		protection = RewriteProtectionStrict
+	}
+	if err := checkRewriteOutputWithProtection(in.Text, normalized, out.Text, alternatives, protection); err != nil {
 		warnings = append(warnings, "rewriter output rejected: "+violationReason(err))
 		res.Warnings = warnings
 		res.Selected = in.Text

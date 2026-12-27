@@ -118,7 +118,7 @@ func (s *onlineStream) close() error {
 func (s *onlineStream) accept(samples []float32) error {
 	s.owner.mu.Lock()
 	defer s.owner.mu.Unlock()
-	if s.closed {
+	if s.closed || s.native == nil {
 		return onlineClosed()
 	}
 	if s.finished {
@@ -132,7 +132,7 @@ func (s *onlineStream) accept(samples []float32) error {
 func (s *onlineStream) finish() error {
 	s.owner.mu.Lock()
 	defer s.owner.mu.Unlock()
-	if s.closed {
+	if s.closed || s.native == nil {
 		return onlineClosed()
 	}
 	if !s.finished {

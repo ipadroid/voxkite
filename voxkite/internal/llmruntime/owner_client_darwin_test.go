@@ -17,6 +17,10 @@ func TestOwnerClientHelper(t *testing.T) {
 	if os.Getenv("VOX_OWNER_HELPER") == "" {
 		return
 	}
+	// 强杀守护进程组时，独立 owner 必须处于自己的进程组内，才能继续观测 lifeline EOF 并完成最终清理。
+	if syscall.Getpgrp() != os.Getpid() {
+		os.Exit(3)
+	}
 	start, ready, life := os.NewFile(3, "start"), os.NewFile(4, "ready"), os.NewFile(5, "life")
 	if _, err := ReadDarwinOwnerStart(start); err != nil {
 		os.Exit(4)

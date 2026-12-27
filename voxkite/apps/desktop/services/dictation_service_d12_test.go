@@ -38,7 +38,7 @@ func TestD12PreviewHUDUsesFrozenProfileMode(t *testing.T) {
 		t.Fatalf("preview must show frozen hit smart, got %q", got)
 	}
 
-	// 删除命中规则后：全局改为 smart，预览仍冻结 Fast（未命中不调用 LLM 的执行语义）。
+	// 删除命中规则后：全局改为 smart，可信已识别应用无匹配规则时，预览继承全局 smart（与执行一致）。
 	if err := svc.UpdateMode("smart"); err != nil {
 		t.Fatalf("UpdateMode: %v", err)
 	}
@@ -49,7 +49,7 @@ func TestD12PreviewHUDUsesFrozenProfileMode(t *testing.T) {
 	if err := profileSvc.DeleteProfile(profiles[0].ID); err != nil {
 		t.Fatalf("DeleteProfile: %v", err)
 	}
-	if got := svc.PreviewHUD("recording").TextMode; got != "fast" {
-		t.Fatalf("preview after miss must freeze fast, got %q", got)
+	if got := svc.PreviewHUD("recording").TextMode; got != "smart" {
+		t.Fatalf("preview after no_matching_profile must inherit global smart, got %q", got)
 	}
 }

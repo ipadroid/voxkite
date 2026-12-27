@@ -9,7 +9,10 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"net/http"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"time"
@@ -150,22 +153,26 @@ func (s *RewriteService) GetCapabilities() RewriteCapabilities {
 	}
 	caps.ServiceConnected = true
 
+	managed := snap.Ownership == OwnershipManaged
 	target := ""
 	s.runtime.mu.RLock()
 	if c := s.runtime.client; c != nil {
-		target = c.cleanupModel
+		target = strings.TrimSpace(c.cleanupModel)
+	}
+	if target == "" && managed {
+		target = strings.TrimSpace(s.runtime.cleanupModel)
 	}
 	s.runtime.mu.RUnlock()
+
 	var llmModels []ModelResidencyInfo
 	for _, m := range snap.Models {
-		if m.Task == "llm" && (target == "" || m.ID == target) {
+		if strings.EqualFold(strings.TrimSpace(m.Task), "llm") && (target == "" || m.ID == target) {
 			llmModels = append(llmModels, m)
 		}
 	}
-
 	if len(llmModels) > 0 {
 		for _, m := range llmModels {
-			if m.State == "loaded" {
+			if isLoadedState(m.State) {
 				caps.LLMAvailable = true
 				caps.LLMStatus = CapabilityAvailable
 				caps.LLMModelID = m.ID
@@ -173,7 +180,7 @@ func (s *RewriteService) GetCapabilities() RewriteCapabilities {
 			}
 		}
 		for _, m := range llmModels {
-			if m.State == "loading" || m.State == "downloading" {
+			if isBusyState(m.State) {
 				caps.LLMAvailable = false
 				caps.LLMStatus = CapabilityLoading
 				caps.LLMModelID = m.ID
@@ -182,7 +189,36 @@ func (s *RewriteService) GetCapabilities() RewriteCapabilities {
 			}
 		}
 		for _, m := range llmModels {
-			if m.Verification == "verified" && m.State != "missing" && m.State != "not_installed" && m.State != "error" {
+			if isRewriteErrorState(m.State) {
+				caps.LLMAvailable = false
+				caps.LLMStatus = CapabilityError
+				caps.LLMModelID = m.ID
+				caps.Reason = "本地 LLM 模型状态异常，无法使用"
+				return caps
+			}
+		}
+		if managed {
+			cacheDir := s.runtime.GetModelCacheDir()
+			for _, m := range llmModels {
+				if strings.EqualFold(strings.TrimSpace(m.Verification), "blocked") || isExplicitlyMissingState(m.State) {
+					continue
+				}
+				if hasGGUFWeightOnDisk(cacheDir, m.ID, m.Version) {
+					caps.LLMAvailable = true
+					caps.LLMStatus = CapabilityAvailable
+					caps.LLMModelID = m.ID
+					return caps
+				}
+			}
+			caps.LLMAvailable = false
+			caps.LLMStatus = CapabilityMissing
+			caps.LLMModelID = llmModels[0].ID
+			caps.Reason = "本地 LLM 模型权重文件缺失或未安装"
+			return caps
+		}
+		for _, m := range llmModels {
+			if strings.EqualFold(strings.TrimSpace(m.Verification), "verified") &&
+				!isExplicitlyMissingState(m.State) && !isRewriteErrorState(m.State) {
 				caps.LLMAvailable = true
 				caps.LLMStatus = CapabilityAvailable
 				caps.LLMModelID = m.ID
@@ -196,18 +232,119 @@ func (s *RewriteService) GetCapabilities() RewriteCapabilities {
 		return caps
 	}
 
-	// 若 Snapshot.Models 为空（如精简测试快照），回退读取 Capabilities.Text。
+	// 若 Snapshot.Models 为空（如精简测试快照），外部服务可回退读取 Capabilities.Text；
+	// 受管模式严禁仅凭目录/能力标记判定可用，必须核对实际绑定模型的本地权重文件。
 	if snap.Capabilities.Text.ModelID != "" && snap.Capabilities.Text.Status == CapabilityAvailable {
-		caps.LLMAvailable = true
-		caps.LLMStatus = CapabilityAvailable
-		caps.LLMModelID = snap.Capabilities.Text.ModelID
+		modelID := target
+		if modelID == "" {
+			modelID = snap.Capabilities.Text.ModelID
+		}
+		if !managed || hasGGUFWeightOnDisk(s.runtime.GetModelCacheDir(), modelID, "") {
+			caps.LLMAvailable = true
+			caps.LLMStatus = CapabilityAvailable
+			caps.LLMModelID = modelID
+			return caps
+		}
+		caps.LLMAvailable = false
+		caps.LLMStatus = CapabilityMissing
+		caps.LLMModelID = modelID
+		caps.Reason = "本地 LLM 模型权重文件缺失或未安装"
 		return caps
 	}
 
 	caps.LLMAvailable = false
 	caps.LLMStatus = CapabilityMissing
+	if target != "" {
+		caps.LLMModelID = target
+	}
 	caps.Reason = "未检测到本地 LLM 模型，智能纠错/润色将安全回退"
 	return caps
+}
+
+func isRewriteErrorState(state string) bool {
+	switch strings.ToUpper(strings.TrimSpace(state)) {
+	case "ERROR", "FAILED", "BLOCKED", "CORRUPTED":
+		return true
+	default:
+		return false
+	}
+}
+
+func isExplicitlyMissingState(state string) bool {
+	switch strings.ToUpper(strings.TrimSpace(state)) {
+	case "MISSING", "NOT_INSTALLED":
+		return true
+	default:
+		return false
+	}
+}
+
+func isSafeModelPathSegment(seg string) bool {
+	if seg == "" || seg == "." || seg == ".." || strings.HasPrefix(seg, ".") {
+		return false
+	}
+	return !strings.ContainsAny(seg, "/\\\n\r\t\x00")
+}
+
+// hasGGUFWeightOnDisk 仅在受信任的绝对缓存目录下按模型与版本核对非空 .gguf 常规权重文件。
+func hasGGUFWeightOnDisk(cacheDir, modelID, version string) bool {
+	cacheDir = strings.TrimSpace(cacheDir)
+	modelID = strings.TrimSpace(modelID)
+	version = strings.TrimSpace(version)
+	if cacheDir == "" || !filepath.IsAbs(cacheDir) || !isSafeModelPathSegment(modelID) {
+		return false
+	}
+	modelDir := filepath.Join(filepath.Clean(cacheDir), modelID)
+	modelInfo, err := os.Lstat(modelDir)
+	if err != nil || !modelInfo.IsDir() || modelInfo.Mode()&os.ModeSymlink != 0 {
+		return false
+	}
+	base := modelDir
+	if version != "" {
+		if !isSafeModelPathSegment(version) {
+			return false
+		}
+		base = filepath.Join(modelDir, version)
+		verInfo, err := os.Lstat(base)
+		if err != nil || !verInfo.IsDir() || verInfo.Mode()&os.ModeSymlink != 0 {
+			return false
+		}
+	}
+	found := false
+	walkErr := filepath.WalkDir(base, func(path string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if d == nil {
+			return nil
+		}
+		name := d.Name()
+		if d.IsDir() {
+			if path != base && (strings.HasPrefix(name, ".") || d.Type()&os.ModeSymlink != 0) {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		if !d.Type().IsRegular() || strings.HasPrefix(name, ".") {
+			return nil
+		}
+		if !strings.HasSuffix(strings.ToLower(name), ".gguf") {
+			return nil
+		}
+		fi, statErr := d.Info()
+		if statErr != nil {
+			return statErr
+		}
+		if fi.Size() > 0 {
+			found = true
+			return fs.SkipAll
+		}
+		return nil
+	})
+	if walkErr != nil && !errors.Is(walkErr, fs.SkipAll) {
+		return false
+	}
+	return found
 }
 
 // Cancel 取消正在执行的文本处理任务。

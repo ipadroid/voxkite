@@ -7,12 +7,23 @@ import {
   type HotkeyConflict,
   type HotkeyUpdateRequest,
   type HotkeyUpdateResult,
+  type VoiceCommands,
+  type WakeStatus,
+  type VoicePhrases,
+  type VoicePhraseConfig,
   type TaskRef
 } from '@/types/dictation'
 
 const SERVICE_FQN = 'github.com/ipadroid/voxkite/apps/desktop/services.DictationService'
 
 export interface DictationBridge {
+  getVoicePhrases?(): Promise<VoicePhraseConfig>
+  setVoicePhrases?(phrases: VoicePhrases): Promise<VoicePhraseConfig>
+  getWakeStatus?(): Promise<WakeStatus>
+  setWakeEnabled?(enabled: boolean): Promise<WakeStatus>
+  installWakeModel?(): Promise<WakeStatus>
+  cancelWakeInstall?(): Promise<WakeStatus>
+  onWakeStatus?(handler: (status: WakeStatus) => void): () => void
   getState(): Promise<DictationSessionSnapshot>
   getConfig(): Promise<DictationConfigView>
   checkHotkeyConflicts(cfg: HotkeyConfig): Promise<HotkeyConflict[]>
@@ -22,6 +33,7 @@ export interface DictationBridge {
   stopManual(): Promise<DictationSessionSnapshot>
   cancel(): Promise<void>
   copyLastResult(): Promise<string>
+  setVoiceCommands?(language: VoiceCommands): Promise<void>
   setHudStyle?(style: string): Promise<void>
   previewHud(state: string): Promise<DictationSessionSnapshot>
   hideHudPreview(): Promise<void>
@@ -42,6 +54,18 @@ async function callGo<T>(method: string, ...args: unknown[]): Promise<T> {
 }
 
 export const wailsDictationBridge: DictationBridge = {
+  getVoicePhrases: () => callGo<VoicePhraseConfig>('GetVoicePhrases'),
+  setVoicePhrases: (phrases) => callGo<VoicePhraseConfig>('SetVoicePhrases', phrases),
+  getWakeStatus: () => callGo<WakeStatus>('GetWakeStatus'),
+  setWakeEnabled: (enabled) => callGo<WakeStatus>('SetWakeEnabled', enabled),
+  installWakeModel: () => callGo<WakeStatus>('InstallWakeModel'),
+  cancelWakeInstall: () => callGo<WakeStatus>('CancelWakeInstall'),
+  onWakeStatus(handler) {
+    if (!isWailsRuntimeAvailable()) return () => {}
+    return Events.On('dictation.wake', (ev: { data?: WakeStatus }) => {
+      if (ev.data) handler(ev.data)
+    })
+  },
   getState: () => callGo<DictationSessionSnapshot>('GetState'),
   getConfig: () => callGo<DictationConfigView>('GetConfig'),
   checkHotkeyConflicts: (cfg) => callGo<HotkeyConflict[]>('CheckHotkeyConflicts', cfg),
@@ -51,6 +75,7 @@ export const wailsDictationBridge: DictationBridge = {
   stopManual: () => callGo<DictationSessionSnapshot>('StopManual'),
   cancel: () => callGo<void>('Cancel'),
   copyLastResult: () => callGo<string>('CopyLastResult'),
+  setVoiceCommands: (language) => callGo<void>('SetVoiceCommands', language),
   setHudStyle: (style) => callGo<void>('SetHUDStyle', style),
   previewHud: (state) => callGo<DictationSessionSnapshot>('PreviewHUD', state),
   hideHudPreview: () => callGo<void>('HideHUDPreview'),

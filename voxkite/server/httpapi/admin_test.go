@@ -187,3 +187,90 @@ func TestAdminValidationAndFailures(t *testing.T) {
 		t.Fatal(w.Code, w.Body.String())
 	}
 }
+
+func TestAdminCancelDownload(t *testing.T) {
+	catalog, err := model.Load("../../models/catalog.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	lifecycle, stop := context.WithCancel(context.Background())
+	defer stop()
+	started := make(chan struct{}, 2)
+	h := ModelAdminHandler(ModelAdminOptions{Auth: resourceAuth, Lifecycle: lifecycle, Catalog: catalog, Download: func(ctx context.Context, e model.Entry) error {
+		started <- struct{}{}
+		<-ctx.Done()
+		return ctx.Err()
+	}, Load: func(context.Context, model.Entry) error { return nil }})
+	start := func(action string) string {
+		w := resourceRequest(h, "POST", "/v1/models/silero-vad/"+action, "admin")
+		var body struct {
+			ID string `json:"operation_id"`
+		}
+		if w.Code != 202 || json.Unmarshal(w.Body.Bytes(), &body) != nil || len(body.ID) != 32 {
+			t.Fatal(w.Code, w.Body.String())
+		}
+		return "/v1/operations/" + body.ID
+	}
+	path := start("download")
+	select {
+	case <-started:
+	case <-time.After(time.Second):
+		t.Fatal("download never started")
+	}
+	if w := resourceRequest(h, "DELETE", path, ""); w.Code != 401 {
+		t.Fatal(w.Code)
+	}
+	for i := 0; i < 2; i++ {
+		w := resourceRequest(h, "DELETE", path, "admin")
+		if w.Code != 200 || !strings.Contains(w.Body.String(), `"canceled"`) {
+			t.Fatal(w.Code, w.Body.String())
+		}
+	}
+	if w := resourceRequest(h, "DELETE", start("load"), "admin"); w.Code != 409 {
+		t.Fatalf("accepted non-download: %d", w.Code)
+	}
+}
+
+func TestAdminOppositeLLMOperationsDoNotOverlap(t *testing.T) {
+	for _, first := range []string{"load", "unload"} {
+		t.Run(first, func(t *testing.T) {
+			started, release := make(chan struct{}), make(chan struct{})
+			defer close(release)
+			block := func(action string) error {
+				if action != first {
+					return speech.ErrUnsupported
+				}
+				close(started)
+				<-release
+				return nil
+			}
+			h := ModelAdminHandler(ModelAdminOptions{
+				Auth:    resourceAuth,
+				Catalog: &model.Catalog{Entries: []model.Entry{{ID: "a", Task: "llm"}, {ID: "b", Task: "llm"}}},
+				Load:    func(context.Context, model.Entry) error { return block("load") },
+				Unload:  func(context.Context, string) error { return block("unload") },
+			})
+			done := make(chan int, 1)
+			go func() { done <- resourceRequest(h, "POST", "/v1/models/a/"+first, "admin").Code }()
+			select {
+			case <-started:
+			case <-time.After(3 * time.Second):
+				t.Fatal("first transition never started")
+			}
+			second := "load"
+			if first == "load" {
+				second = "unload"
+			}
+			for _, id := range []string{"a", "b"} {
+				w := resourceRequest(h, "POST", "/v1/models/"+id+"/"+second, "admin")
+				if w.Code != http.StatusConflict || !strings.Contains(w.Body.String(), "MODEL_NOT_READY") {
+					t.Fatalf("%s %s during %s: %d %s", second, id, first, w.Code, w.Body.String())
+				}
+			}
+			release <- struct{}{}
+			if code := <-done; code != http.StatusAccepted {
+				t.Fatalf("first %s: %d", first, code)
+			}
+		})
+	}
+}

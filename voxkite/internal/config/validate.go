@@ -263,6 +263,7 @@ func (c Config) validateText(report func(string, string, ...any)) {
 	if c.Text.Cleanup.AllowCloud && !c.Text.Cleanup.Enabled {
 		report("text.cleanup.allow_cloud", "requires text.cleanup.enabled to be true")
 	}
+	c.Text.Cleanup.validateProtection(report)
 	if !c.Text.Cleanup.Enabled {
 		return
 	}

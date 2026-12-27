@@ -14,7 +14,9 @@ import {
 import FeatureModelSelect from '@/components/FeatureModelSelect.vue'
 import ModeSelector from '@/components/ModeSelector.vue'
 import PageHeader from '@/components/PageHeader.vue'
+import RewriteModelHint from '@/components/RewriteModelHint.vue'
 import StatusIndicator from '@/components/StatusIndicator.vue'
+import { formatAsrWarning, isProtectionWarning } from '@/locales/asr'
 import { useRewriteStore } from '@/stores/rewrite'
 import { useRuntimeStore } from '@/stores/runtime'
 import type { TextMode } from '@/types/rewrite'
@@ -64,6 +66,42 @@ const llmStatusText = computed(() => {
         : '本地文本模型已就绪'
   }
   return rewriteStore.capabilities.reason || (isEn.value ? 'Local LLM not ready' : '本地文本模型尚未就绪')
+})
+
+const isProtectionFallback = computed(() => {
+  const current = rewriteStore.result
+  if (!current || !rewriteStore.hasFallback) return false
+  const hasProtectionWarning = current.warnings.some(isProtectionWarning)
+  const hasProtectionReason = Boolean(current.fallbackReason && isProtectionWarning(current.fallbackReason))
+  const hasServiceWarning = current.warnings.some((w) => !isProtectionWarning(w))
+  return (hasProtectionWarning || hasProtectionReason) && !hasServiceWarning
+})
+
+const formattedFallbackReason = computed(() => {
+  const current = rewriteStore.result
+  if (!current) return ''
+  if (current.fallbackReason) {
+    return formatAsrWarning(current.fallbackReason, locale.value)
+  }
+  if (current.warnings.length > 0) {
+    return formatAsrWarning(current.warnings[0], locale.value)
+  }
+  return isEn.value ? 'Safely fell back' : '原文已保留'
+})
+
+const formattedWarnings = computed(() => {
+  const current = rewriteStore.result
+  if (!current) return []
+  const reason = formattedFallbackReason.value
+  const seen = new Set<string>()
+  const list: string[] = []
+  for (const w of current.warnings) {
+    const formatted = formatAsrWarning(w, locale.value)
+    if (!formatted || formatted === reason || seen.has(formatted)) continue
+    seen.add(formatted)
+    list.push(formatted)
+  }
+  return list
 })
 
 const resultOutcomeText = computed(() => {
@@ -191,6 +229,7 @@ async function handleCopy() {
           class="min-w-0 flex-[1_1_10rem] rounded-[var(--radius-control)] border border-[var(--line)] bg-[var(--paper)] px-2.5 py-1 text-xs text-[var(--ink)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
           />
         </div>
+        <RewriteModelHint class="w-full" />
       </div>
     </section>
 
@@ -276,9 +315,11 @@ async function handleCopy() {
             data-testid="result-outcome"
             class="rounded-full px-2.5 py-0.5 text-xs font-medium"
             :class="
-              rewriteStore.hasFallback
-                ? 'bg-[var(--warn-light)] text-[var(--warn)]'
-                : 'bg-[var(--accent-light)] text-[var(--accent)]'
+              !rewriteStore.hasFallback
+                ? 'bg-[var(--accent-light)] text-[var(--accent)]'
+                : isProtectionFallback
+                  ? 'border border-[var(--line)] bg-[var(--surface)] text-[var(--muted)]'
+                  : 'bg-[var(--warn-light)] text-[var(--warn)]'
             "
           >
             {{ resultOutcomeText }}
@@ -289,9 +330,11 @@ async function handleCopy() {
             <span
               class="rounded-full px-2.5 py-0.5 text-xs font-medium"
               :class="
-                rewriteStore.hasFallback
-                  ? 'bg-[var(--warn-light)] text-[var(--warn)]'
-                  : 'bg-[var(--accent-light)] text-[var(--accent)]'
+                !rewriteStore.hasFallback
+                  ? 'bg-[var(--accent-light)] text-[var(--accent)]'
+                  : isProtectionFallback
+                    ? 'border border-[var(--line)] bg-[var(--surface)] text-[var(--muted)]'
+                    : 'bg-[var(--warn-light)] text-[var(--warn)]'
               "
               data-testid="actual-mode-badge"
             >
@@ -317,24 +360,28 @@ async function handleCopy() {
           </details>
         </div>
 
-        <!-- 降级提示条：原因可展开 -->
+        <!-- 降级提示条：保护拦截用低干扰说明，服务故障用告警样式，均不暴露内部英文拒绝串 -->
         <details
           v-if="rewriteStore.hasFallback && rewriteStore.result"
           data-testid="fallback-banner"
-          role="alert"
+          :data-fallback-kind="isProtectionFallback ? 'protection' : 'service'"
+          :role="isProtectionFallback ? 'status' : 'alert'"
           open
-          class="mb-3 rounded-[var(--radius-control)] border border-[var(--warn-line)] bg-[var(--warn-light)] px-3 py-2 text-xs text-[var(--warn)]"
+          class="mb-3 rounded-[var(--radius-control)] border px-3 py-2 text-xs"
+          :class="
+            isProtectionFallback
+              ? 'border-[var(--line)] bg-[var(--surface)] text-[var(--muted)]'
+              : 'border-[var(--warn-line)] bg-[var(--warn-light)] text-[var(--warn)]'
+          "
         >
           <summary class="flex cursor-pointer items-start gap-2 font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--warn)]">
-            <AlertTriangle class="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
+            <AlertTriangle v-if="!isProtectionFallback" class="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
             <span>
-              {{ resultOutcomeText }}：{{
-                rewriteStore.result.fallbackReason || (isEn ? 'Safely fell back' : '原文已保留')
-              }}
+              {{ resultOutcomeText }}：{{ formattedFallbackReason }}
             </span>
           </summary>
-          <p v-if="rewriteStore.result.warnings.length > 0" class="mt-1 pl-6 opacity-90">
-            {{ rewriteStore.result.warnings.join('；') }}
+          <p v-if="formattedWarnings.length > 0" class="mt-1 opacity-90" :class="isProtectionFallback ? '' : 'pl-6'">
+            {{ formattedWarnings.join('；') }}
           </p>
         </details>
 

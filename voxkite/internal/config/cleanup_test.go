@@ -274,3 +274,67 @@ func TestParseRejectsAnUnknownCleanupKey(t *testing.T) {
 		t.Errorf("error %q does not name the offending key", err.Error())
 	}
 }
+
+func TestCleanupProtectionValidationAndYAMLCompatibility(t *testing.T) {
+	for _, valid := range []string{"", "strict", "balanced", "off"} {
+		cfg := Default()
+		cfg.Text.Cleanup = cleanupConfig()
+		cfg.Text.Cleanup.Protection = valid
+		if err := cfg.Validate(); err != nil {
+			t.Errorf("Protection=%q was rejected: %v", valid, err)
+		}
+	}
+
+	for _, invalid := range []string{"relaxed", "disabled", "STRICT", "BALANCED", "OFF", "none"} {
+		cfg := Default()
+		cfg.Text.Cleanup = cleanupConfig()
+		cfg.Text.Cleanup.Protection = invalid
+		err := cfg.Validate()
+		if err == nil {
+			t.Errorf("Protection=%q succeeded, want error", invalid)
+			continue
+		}
+		if !strings.Contains(err.Error(), "config: text.cleanup.protection: ") {
+			t.Errorf("Protection=%q error = %q, want prefix %q", invalid, err.Error(), "config: text.cleanup.protection: ")
+		}
+		if gotCount := strings.Count(err.Error(), "config: text.cleanup.protection: "); gotCount != 1 {
+			t.Errorf("Protection=%q reported %d times, want 1 (%q)", invalid, gotCount, err.Error())
+		}
+	}
+
+	// 旧配置不含 protection 字段时应保持兼容，缺省为空。
+	legacyYAML := "text:\n  cleanup:\n    enabled: true\n    provider: llamacpp\n"
+	legacyCfg, err := Parse(strings.NewReader(legacyYAML))
+	if err != nil {
+		t.Fatalf("Parse legacy YAML: %v", err)
+	}
+	if legacyCfg.Text.Cleanup.Protection != "" {
+		t.Errorf("legacy Protection = %q, want empty", legacyCfg.Text.Cleanup.Protection)
+	}
+
+	// 显式指定 protection: balanced 可被正常解析。
+	balancedYAML := "text:\n  cleanup:\n    enabled: true\n    provider: llamacpp\n    protection: balanced\n"
+	balancedCfg, err := Parse(strings.NewReader(balancedYAML))
+	if err != nil {
+		t.Fatalf("Parse balanced YAML: %v", err)
+	}
+	if balancedCfg.Text.Cleanup.Protection != "balanced" {
+		t.Errorf("balanced Protection = %q, want %q", balancedCfg.Text.Cleanup.Protection, "balanced")
+	}
+
+	// 显式指定 protection: "off" 可被正常解析并通过校验。
+	offYAML := "text:\n  cleanup:\n    enabled: true\n    provider: llamacpp\n    protection: \"off\"\n"
+	offCfg, err := Parse(strings.NewReader(offYAML))
+	if err != nil {
+		t.Fatalf("Parse off YAML: %v", err)
+	}
+	if offCfg.Text.Cleanup.Protection != "off" {
+		t.Errorf("off Protection = %q, want %q", offCfg.Text.Cleanup.Protection, "off")
+	}
+
+	// 未知策略值仍应在 YAML 解析时被拒绝。
+	invalidYAML := "text:\n  cleanup:\n    enabled: true\n    provider: llamacpp\n    protection: relaxed\n"
+	if _, err := Parse(strings.NewReader(invalidYAML)); err == nil {
+		t.Fatal("Parse invalid protection YAML succeeded, want error")
+	}
+}

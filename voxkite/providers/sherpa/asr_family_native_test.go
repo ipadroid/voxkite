@@ -50,7 +50,7 @@ func TestParakeetOptionsAndFiles(t *testing.T) {
 }
 
 func TestParakeetDecodeRejectsExplicitITN(t *testing.T) {
-	m := &model{modelID: parakeetModelID, provider: NewProvider(Options{})}
+	m := &model{family: parakeet, provider: NewProvider(Options{})}
 	if _, err := m.Decode(context.Background(), speech.AudioBuffer{}, asr.DecodeOptions{ITN: true}); !errors.Is(err, speech.ErrUnsupported) {
 		t.Fatalf("explicit ITN: %v", err)
 	}
@@ -67,10 +67,19 @@ func TestParakeetNativeIntegration(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer m.Close()
-	result, err := m.Decode(context.Background(), readFixture(t, wav), asr.DecodeOptions{Language: "en"})
+	result, err := m.Decode(context.Background(), readFixture(t, wav), asr.DecodeOptions{Language: "en", WordTimestamps: true})
 	if err != nil {
 		t.Fatal(err)
 	}
+	if result.Words == nil || len(result.Words.Words) == 0 {
+		t.Fatal("missing Parakeet word timings")
+	}
+	for _, w := range result.Words.Words {
+		if w.End <= w.Start || w.Start < 0 {
+			t.Fatalf("invalid word timing: %+v", w)
+		}
+	}
+	t.Logf("word timings: %d", len(result.Words.Words))
 	t.Logf("text: %q language: %q", result.Text, result.Language)
 	if !strings.Contains(strings.ToLower(result.Text), "hello") || result.Language != "" {
 		t.Fatalf("unexpected result: %+v", result)

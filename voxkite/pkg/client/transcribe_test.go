@@ -3,6 +3,7 @@ package client
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"io"
 	"net/http"
@@ -208,4 +209,82 @@ func TestTranscribeReaderError(t *testing.T) {
 	if err == nil || strings.Contains(err.Error(), "private reader error") {
 		t.Fatalf("error: %v", err)
 	}
+}
+
+func wordTimelineJSON(rawText string, words []speech.Word) string {
+	payload := map[string]any{
+		"raw_text": rawText, "selected_text": rawText, "mode": "raw", "purpose": "general",
+		"segments": []speech.Segment{}, "warnings": []string{},
+	}
+	if words != nil {
+		payload["words"] = words
+	}
+	b, _ := json.Marshal(payload)
+	return string(b)
+}
+
+func transcribeWordTimeline(t *testing.T, body string) (speech.Transcript, error) {
+	t.Helper()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = io.Copy(io.Discard, r.Body)
+		_, _ = io.WriteString(w, body)
+	}))
+	defer srv.Close()
+	c, _ := New(Options{Endpoint: srv.URL, Token: func(context.Context) (string, error) { return "token", nil }})
+	return c.Transcribe(context.Background(), speech.TranscribeRequest{
+		Model: speech.WordTimestampModel, WordTimestamps: true, Audio: strings.NewReader("audio"),
+	})
+}
+
+func TestTranscribeWordTimelineValidation(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		rawText string
+		words   []speech.Word
+	}{
+		{"non-empty text with empty words", "hello", []speech.Word{}},
+		{"empty word", "hello", []speech.Word{{Word: "", Start: 0, End: 0.5}}},
+		{"blank word", "hello", []speech.Word{{Word: "  ", Start: 0, End: 0.5}}},
+		{"negative start", "hello", []speech.Word{{Word: "hello", Start: -0.1, End: 0.5}}},
+		{"zero duration", "hello", []speech.Word{{Word: "hello", Start: 0.5, End: 0.5}}},
+		{"negative duration", "hello", []speech.Word{{Word: "hello", Start: 0.6, End: 0.5}}},
+		{"overlapping words", "hello world", []speech.Word{
+			{Word: "hello", Start: 0.1, End: 0.6},
+			{Word: "world", Start: 0.5, End: 1.0},
+		}},
+		{"out of order words", "hello world", []speech.Word{
+			{Word: "hello", Start: 0.6, End: 0.9},
+			{Word: "world", Start: 0.1, End: 0.4},
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := transcribeWordTimeline(t, wordTimelineJSON(tc.rawText, tc.words))
+			if speech.CodeOf(err) != speech.CodeInternal {
+				t.Fatalf("got err %v, want INTERNAL", err)
+			}
+		})
+	}
+
+	t.Run("accepts silent audio without words", func(t *testing.T) {
+		got, err := transcribeWordTimeline(t, wordTimelineJSON("", []speech.Word{}))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(got.Words) != 0 {
+			t.Fatalf("words = %+v", got.Words)
+		}
+	})
+
+	t.Run("accepts ordered adjacent words and Unicode", func(t *testing.T) {
+		got, err := transcribeWordTimeline(t, wordTimelineJSON("hello café", []speech.Word{
+			{Word: "hello", Start: 0.1, End: 0.5},
+			{Word: "café", Start: 0.5, End: 0.9},
+		}))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(got.Words) != 2 || got.Words[1].Word != "café" {
+			t.Fatalf("words = %+v", got.Words)
+		}
+	})
 }

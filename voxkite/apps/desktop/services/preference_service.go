@@ -3,6 +3,7 @@ package services
 import (
 	"errors"
 	"strings"
+	"sync"
 
 	"github.com/ipadroid/voxkite/apps/desktop/preferences"
 )
@@ -13,11 +14,26 @@ type PerformanceApplier func(profile string, idleEnabled bool, idleSeconds int, 
 
 // PreferenceService 向前端与 D02/D06/D07 暴露统一的设置、个人词典、可选本地历史与系统权限接口。
 type PreferenceService struct {
+	runtime *RuntimeService
 	mgr     *preferences.Manager
 	checker preferences.PermissionChecker
 
 	// perfApplier 在启动时由生命周期接线到 RuntimeService；未接线时仅持久化不应用（单测/嵌入场景）。
 	perfApplier PerformanceApplier
+
+	applierMu       sync.RWMutex
+	textModeApplier func(mode string)
+}
+
+// setTextModeApplier 注册默认文字模式变更回调（内部使用，不向 Wails 暴露），
+// 仅在 SavePreferences 事务成功后触发。
+func (s *PreferenceService) setTextModeApplier(fn func(mode string)) {
+	if s == nil {
+		return
+	}
+	s.applierMu.Lock()
+	s.textModeApplier = fn
+	s.applierMu.Unlock()
 }
 
 // SetPerformanceApplier 注入性能应用回调（供 app 生命周期接线 RuntimeService）。
@@ -53,6 +69,9 @@ func (s *PreferenceService) SavePreferences(prefs preferences.Preferences) (pref
 		return preferences.Preferences{}, err
 	}
 	prev := s.mgr.GetPreferences()
+	if err := s.validateASRChoices(prev.Audio, prefs.Audio); err != nil {
+		return preferences.Preferences{}, err
+	}
 	saved, err := s.mgr.SavePreferences(prefs)
 	if err != nil {
 		return preferences.Preferences{}, mapPreferenceError(err)
@@ -64,6 +83,12 @@ func (s *PreferenceService) SavePreferences(prefs preferences.Preferences) (pref
 			}
 			return preferences.Preferences{}, mapPreferenceError(applyErr)
 		}
+	}
+	s.applierMu.RLock()
+	fn := s.textModeApplier
+	s.applierMu.RUnlock()
+	if fn != nil {
+		fn(saved.TextProcessing.DefaultMode)
 	}
 	return saved, nil
 }

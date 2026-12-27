@@ -14,9 +14,11 @@ import { setSynthesisBridge, wailsSynthesisBridge } from '@/services/synthesis'
 import { setModelsBridge, wailsModelsBridge } from '@/services/models'
 import type { ModelViewItem } from '@/types/models'
 import { createEmptySnapshot, useRuntimeStore } from '@/stores/runtime'
+import { useRewriteStore } from '@/stores/rewrite'
 import {
   createDefaultHistoryConfig,
-  createDefaultPreferences
+  createDefaultPreferences,
+  normalizeRewriteProtection
 } from '@/stores/preferences'
 import type {
   HistoryConfig,
@@ -157,6 +159,38 @@ async function activateSettingsTab(
 ) {
   await wrapper.get(`[data-testid="settings-tab-${tab}"]`).trigger('click')
   await flushPromises()
+}
+
+function minimalRuntimeSnapshot(ownership: 'managed' | 'external'): ReturnType<typeof createEmptySnapshot> {
+  return {
+    ...createEmptySnapshot(),
+    ownership,
+    connState: 'connected',
+    healthy: true
+  }
+}
+
+async function mountSettingsForAudio(
+  locale: 'zh-CN' | 'en',
+  prefs: Preferences = createDefaultPreferences(),
+  options?: { bridge?: PreferenceBridge; ownership?: 'managed' | 'external' }
+) {
+  const bridge = options?.bridge ?? createMockPrefBridge({ prefs })
+  setPreferenceBridge(bridge)
+  const pinia = createPinia()
+  setActivePinia(pinia)
+  const runtime = useRuntimeStore()
+  runtime.applySnapshot(minimalRuntimeSnapshot(options?.ownership ?? 'managed'))
+  const router = createRouter({ history: createMemoryHistory(), routes })
+  await router.push('/settings')
+  await router.isReady()
+  const wrapper = mount(SettingsPage, {
+    global: { plugins: [pinia, router, createDesktopI18n(locale)] }
+  })
+  await flushPromises()
+  await activateSettingsTab(wrapper, 'audio')
+  await flushPromises()
+  return { bridge, runtime, wrapper }
 }
 
 describe('Voxkite Desktop V2 D09 (UI07/UI12/UI13)', () => {
@@ -1238,5 +1272,547 @@ describe('Voxkite Desktop V2 D09 (UI07/UI12/UI13)', () => {
       expect(t.classes()).not.toContain('text-sm')
       expect(t.classes()).not.toContain('[writing-mode:vertical-rl]')
     }
+  })
+
+  it('D03 智能处理保护策略选择、外部只读、重启提示与草稿取消重试', async () => {
+    const prefs = createDefaultPreferences()
+    prefs.audio.llmModel = 'qwen3-0.6b-q4-k-m'
+    const bridge = createMockPrefBridge({ prefs })
+    bridge.savePreferences = vi
+      .fn()
+      .mockRejectedValueOnce(new Error('服务正忙，请完成任务后重试'))
+      .mockImplementationOnce(async (next: Preferences) => ({
+        ...next,
+        updatedAt: '2026-12-27T08:00:00Z'
+      }))
+    setPreferenceBridge(bridge)
+
+    const pinia = createPinia()
+    setActivePinia(pinia)
+    const runtime = useRuntimeStore()
+    runtime.applySnapshot({
+      ...createEmptySnapshot(),
+      connState: 'connected',
+      ownership: 'managed',
+      healthy: true,
+      ready: true,
+      capabilities: {
+        ...createEmptySnapshot().capabilities,
+        text: { task: 'text', status: 'available', modelId: 'qwen3-0.6b-q4-k-m' }
+      },
+      models: [
+        {
+          id: 'qwen3-0.6b-q4-k-m',
+          version: '1.0.0',
+          provider: 'llamacpp',
+          task: 'llm',
+          verification: 'verified',
+          capabilities: ['text'],
+          state: 'LOADED',
+          refCount: 0
+        }
+      ]
+    })
+
+    const router = createRouter({ history: createMemoryHistory(), routes })
+    await router.push('/settings')
+    await router.isReady()
+    const wrapper = mount(SettingsPage, {
+      global: { plugins: [pinia, router, createDesktopI18n('zh-CN')] }
+    })
+    await flushPromises()
+    await activateSettingsTab(wrapper, 'audio')
+    await flushPromises()
+
+    // 1. 默认保护策略为 strict，且说明兼容表达与其它否定/数字/保护词仍受检查
+    const protectionSelect = wrapper.get('[data-testid="select-rewrite-protection"]')
+    expect((protectionSelect.element as HTMLSelectElement).value).toBe('strict')
+    expect(wrapper.get('[data-testid="settings-rewrite-protection-desc"]').text()).toContain('严格')
+    expect(wrapper.get('[data-testid="settings-rewrite-protection-desc"]').text()).toContain('能不能→能否')
+    expect(wrapper.get('[data-testid="settings-rewrite-protection-desc"]').text()).toContain('挺好的→不错')
+    expect(wrapper.get('[data-testid="settings-rewrite-protection-desc"]').text()).toContain('数字')
+    expect(wrapper.get('[data-testid="settings-rewrite-protection-desc"]').text()).toContain('保护词')
+    expect(wrapper.get('[data-testid="settings-rewrite-protection-desc"]').text()).not.toMatch(/[;；]/)
+
+    // 2. 单纯改默认文字处理模式不提示重启；选 smart 时显示模型提示（已加载）
+    await wrapper.get('[data-testid="select-text-mode"]').setValue('smart')
+    await flushPromises()
+    expect(wrapper.find('[data-testid="settings-rewrite-restart-notice"]').exists()).toBe(false)
+    expect(wrapper.get('[data-testid="rewrite-model-hint"]').text()).toContain('qwen3-0.6b-q4-k-m')
+    expect(wrapper.get('[data-testid="rewrite-model-hint"]').text()).toContain('已加载')
+
+    // 3. 切换保护策略为 balanced，且当前受管服务运行时提示重启（含忙时重试提示）
+    await protectionSelect.setValue('balanced')
+    await flushPromises()
+    const restartNotice = wrapper.get('[data-testid="settings-rewrite-restart-notice"]')
+    expect(restartNotice.text()).toContain('重启')
+    expect(restartNotice.text()).toContain('重试')
+    expect(restartNotice.text()).not.toMatch(/[;；]/)
+
+    // 4. 取消恢复草稿到 strict 且重启提示消失
+    await wrapper.get('[data-testid="settings-cancel-btn"]').trigger('click')
+    await flushPromises()
+    expect((protectionSelect.element as HTMLSelectElement).value).toBe('strict')
+    expect(wrapper.find('[data-testid="settings-rewrite-restart-notice"]').exists()).toBe(false)
+
+    // 5. 再次改回 balanced 并保存，首次失败保留草稿可重试，重试成功
+    await protectionSelect.setValue('balanced')
+    await flushPromises()
+    await wrapper.get('[data-testid="settings-save-btn"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.get('[data-testid="settings-error"]').text()).toContain('重试')
+    expect((protectionSelect.element as HTMLSelectElement).value).toBe('balanced')
+
+    await wrapper.get('[data-testid="settings-save-btn"]').trigger('click')
+    await flushPromises()
+    expect(bridge.savePreferences).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        textProcessing: expect.objectContaining({
+          rewriteProtection: 'balanced'
+        })
+      })
+    )
+
+    // 6. 外部服务只读：禁用保护策略且不提示重启本地服务
+    runtime.applySnapshot({
+      ...createEmptySnapshot(),
+      connState: 'connected',
+      ownership: 'external',
+      healthy: true,
+      ready: true,
+      capabilities: {
+        ...createEmptySnapshot().capabilities,
+        text: { task: 'text', status: 'available' }
+      }
+    })
+    await flushPromises()
+    expect((wrapper.get('[data-testid="select-rewrite-protection"]').element as HTMLSelectElement).disabled).toBe(true)
+    expect(wrapper.get('[data-testid="settings-rewrite-protection-external"]').text()).toContain('只读')
+    expect(wrapper.find('[data-testid="settings-rewrite-restart-notice"]').exists()).toBe(false)
+
+    wrapper.unmount()
+  })
+
+  it('D03 关闭档：未知值回严格，切换取消恢复与保存 off', async () => {
+    expect(normalizeRewriteProtection('off')).toBe('off')
+    expect(normalizeRewriteProtection('balanced')).toBe('balanced')
+    expect(normalizeRewriteProtection('unknown')).toBe('strict')
+    expect(normalizeRewriteProtection()).toBe('strict')
+
+    const prefs = createDefaultPreferences()
+    prefs.textProcessing.rewriteProtection = 'unknown' as Preferences['textProcessing']['rewriteProtection']
+    const { bridge, wrapper } = await mountSettingsForAudio('zh-CN', prefs)
+    const select = wrapper.get('[data-testid="select-rewrite-protection"]')
+    const value = () => (select.element as HTMLSelectElement).value
+    const desc = () => wrapper.get('[data-testid="settings-rewrite-protection-desc"]').text()
+    const restart = () => wrapper.find('[data-testid="settings-rewrite-restart-notice"]')
+    const click = async (testId: string) => {
+      await wrapper.get(`[data-testid="${testId}"]`).trigger('click')
+      await flushPromises()
+    }
+
+    // 默认与未知值均显示严格，选项顺序为严格、平衡、关闭
+    expect(select.findAll('option').map((o) => o.element.getAttribute('value'))).toEqual(['strict', 'balanced', 'off'])
+    expect(value()).toBe('strict')
+
+    // 选关闭：显示风险说明、不暗示关闭模型，仍提示重启
+    await select.setValue('off')
+    await flushPromises()
+    expect(value()).toBe('off')
+    expect(desc()).not.toMatch(/[:：;；]/)
+    expect(desc()).toContain('智能纠错和润色仍会运行')
+    expect(desc()).toContain('可能改动否定词、数字和术语')
+    expect(desc()).toContain('快速纠错或原文')
+    expect(desc()).toContain('保护词')
+    expect(desc()).not.toMatch(/关闭模型|停用模型|不会运行/)
+    expect(restart().exists()).toBe(true)
+    expect(restart().text()).toContain('重试')
+
+    // 取消恢复严格基线并隐藏重启提示
+    await click('settings-cancel-btn')
+    expect(value()).toBe('strict')
+    expect(restart().exists()).toBe(false)
+
+    // 保存 off 后切到平衡再取消，恢复为已保存 off
+    await select.setValue('off')
+    await flushPromises()
+    await click('settings-save-btn')
+    expect(bridge.savePreferences).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        textProcessing: expect.objectContaining({ rewriteProtection: 'off' })
+      })
+    )
+    expect(value()).toBe('off')
+    expect(restart().exists()).toBe(false)
+    await select.setValue('balanced')
+    await flushPromises()
+    expect(restart().exists()).toBe(true)
+    await click('settings-cancel-btn')
+    expect(value()).toBe('off')
+    expect(restart().exists()).toBe(false)
+    wrapper.unmount()
+  })
+
+  it('D03 关闭档加载、重开保存、双语说明与外部只读', async () => {
+    const prefs = createDefaultPreferences()
+    prefs.textProcessing.rewriteProtection = 'off'
+    const first = await mountSettingsForAudio('zh-CN', prefs)
+    expect((first.wrapper.get('[data-testid="select-rewrite-protection"]').element as HTMLSelectElement).value).toBe('off')
+
+    // 修改无关项保存仍保留 off
+    await first.wrapper.get('[data-testid="toggle-auto-gain"]').setValue(true)
+    await first.wrapper.get('[data-testid="settings-save-btn"]').trigger('click')
+    await flushPromises()
+    expect(first.bridge.savePreferences).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        textProcessing: expect.objectContaining({ rewriteProtection: 'off' })
+      })
+    )
+    first.wrapper.unmount()
+
+    // 重开仍加载 off
+    const reopened = await mountSettingsForAudio('zh-CN', prefs, { bridge: first.bridge })
+    expect((reopened.wrapper.get('[data-testid="select-rewrite-protection"]').element as HTMLSelectElement).value).toBe('off')
+    reopened.wrapper.unmount()
+
+    // 英文界面：off 标签、简明风险说明与取消恢复
+    const enPrefs = createDefaultPreferences()
+    enPrefs.general.language = 'en'
+    enPrefs.textProcessing.rewriteProtection = 'off'
+    const en = await mountSettingsForAudio('en', enPrefs)
+    const enSelect = en.wrapper.get('[data-testid="select-rewrite-protection"]')
+    expect((enSelect.element as HTMLSelectElement).value).toBe('off')
+    expect(enSelect.findAll('option').map((o) => o.text())).toEqual(['Strict (default)', 'Balanced', 'Off'])
+    const enDesc = en.wrapper.get('[data-testid="settings-rewrite-protection-desc"]').text()
+    expect(enDesc).not.toMatch(/[:：;；]/)
+    expect(enDesc).toContain('still run')
+    expect(enDesc).toContain('negations, numbers, or terms')
+    expect(enDesc).toContain('original meaning')
+    expect(enDesc).toContain('quick correction or the raw text')
+    expect(enDesc).toContain('Protected terms')
+    expect(enDesc.toLowerCase()).not.toMatch(/turns? off|disabled|no llm|stops? (smart|polish)/)
+
+    await enSelect.setValue('balanced')
+    await flushPromises()
+    expect(en.wrapper.find('[data-testid="settings-rewrite-restart-notice"]').exists()).toBe(true)
+    await en.wrapper.get('[data-testid="settings-cancel-btn"]').trigger('click')
+    await flushPromises()
+    expect((enSelect.element as HTMLSelectElement).value).toBe('off')
+    expect(en.wrapper.find('[data-testid="settings-rewrite-restart-notice"]').exists()).toBe(false)
+
+    // 外部服务只读（英文与中文）
+    en.runtime.applySnapshot(minimalRuntimeSnapshot('external'))
+    await flushPromises()
+    expect((en.wrapper.get('[data-testid="select-rewrite-protection"]').element as HTMLSelectElement).disabled).toBe(true)
+    expect(en.wrapper.get('[data-testid="settings-rewrite-protection-external"]').text()).toContain('Read-only')
+    expect(en.wrapper.find('[data-testid="settings-rewrite-restart-notice"]').exists()).toBe(false)
+    en.wrapper.unmount()
+
+    const zhExternal = await mountSettingsForAudio('zh-CN', prefs, { ownership: 'external' })
+    const zhExternalSelect = zhExternal.wrapper.get('[data-testid="select-rewrite-protection"]')
+    expect((zhExternalSelect.element as HTMLSelectElement).disabled).toBe(true)
+    expect((zhExternalSelect.element as HTMLSelectElement).value).toBe('off')
+    expect(zhExternal.wrapper.get('[data-testid="settings-rewrite-protection-external"]').text()).toContain('只读')
+    expect(zhExternal.wrapper.find('[data-testid="settings-rewrite-restart-notice"]').exists()).toBe(false)
+    zhExternal.wrapper.unmount()
+  })
+
+
+  it('D03 旧偏好缺少或为空的保护策略保存时保持省略', async () => {
+    const missing = createDefaultPreferences()
+    const first = await mountSettingsForAudio('zh-CN', missing)
+    await first.wrapper.get('[data-testid="toggle-auto-gain"]').setValue(true)
+    await first.wrapper.get('[data-testid="settings-save-btn"]').trigger('click')
+    await flushPromises()
+    const savedMissing = vi.mocked(first.bridge.savePreferences).mock.calls.at(-1)?.[0]
+    expect(savedMissing?.audio.autoGain).toBe(true)
+    expect(savedMissing?.textProcessing.defaultMode).toBe('fast')
+    expect(savedMissing?.textProcessing).not.toHaveProperty('rewriteProtection')
+    first.wrapper.unmount()
+
+    const empty = createDefaultPreferences()
+    empty.textProcessing.rewriteProtection = '' as Preferences['textProcessing']['rewriteProtection']
+    const second = await mountSettingsForAudio('zh-CN', empty)
+    expect((second.wrapper.get('[data-testid="select-rewrite-protection"]').element as HTMLSelectElement).value).toBe('strict')
+    await second.wrapper.get('[data-testid="toggle-auto-gain"]').setValue(true)
+    await second.wrapper.get('[data-testid="settings-save-btn"]').trigger('click')
+    await flushPromises()
+    const savedEmpty = vi.mocked(second.bridge.savePreferences).mock.calls.at(-1)?.[0]
+    expect(savedEmpty?.textProcessing).not.toHaveProperty('rewriteProtection')
+    second.wrapper.unmount()
+  })
+
+
+  it('D03 设置草稿从缺失模型 A 切到已安装模型 B 时，不复用 A 的 missing/loading 状态误报 B', async () => {
+    const prefs = createDefaultPreferences()
+    prefs.audio.llmModel = 'missing-model-a'
+    prefs.textProcessing.defaultMode = 'smart'
+    setPreferenceBridge(createMockPrefBridge({ prefs }))
+    setModelsBridge({
+      ...wailsModelsBridge,
+      listCatalog: vi.fn(async () => [
+        {
+          id: 'installed-model-b',
+          version: '1.0.0',
+          provider: 'llamacpp',
+          task: 'llm',
+          abilityGroup: 'text',
+          verification: 'verified',
+          capabilities: ['text'],
+          license: 'Apache-2.0',
+          commercialUse: 'allowed',
+          redistribution: 'allowed',
+          archiveSizeBytes: 100,
+          state: 'INSTALLED',
+          refCount: 0,
+          recommended: true,
+          requiredForOnboarding: false,
+          requiresLicenseConfirm: false,
+          commercialWarning: false,
+          approvedForBasic: true,
+          defaultForAbility: true,
+          installedOnDisk: true,
+          diskSizeBytes: 100,
+          downloadable: false,
+          canLoad: true,
+          canUnload: false,
+          canDelete: true,
+          leaseProtected: false
+        }
+      ])
+    })
+
+    const pinia = createPinia()
+    setActivePinia(pinia)
+    const runtime = useRuntimeStore()
+    runtime.applySnapshot({
+      ...createEmptySnapshot(),
+      connState: 'connected',
+      ownership: 'managed',
+      healthy: true,
+      ready: true,
+      capabilities: {
+        ...createEmptySnapshot().capabilities,
+        text: { task: 'text', status: 'available', modelId: 'missing-model-a' }
+      }
+    })
+    useRewriteStore().capabilities = {
+      ...useRewriteStore().capabilities,
+      serviceConnected: true,
+      llmAvailable: false,
+      llmStatus: 'loading',
+      llmModelId: 'missing-model-a'
+    }
+
+    const router = createRouter({ history: createMemoryHistory(), routes })
+    await router.push('/settings')
+    await router.isReady()
+    const wrapper = mount(SettingsPage, {
+      global: { plugins: [pinia, router, createDesktopI18n('zh-CN')] }
+    })
+    await flushPromises()
+    await activateSettingsTab(wrapper, 'audio')
+    await flushPromises()
+
+    expect(wrapper.get('[data-testid="rewrite-model-hint"]').text()).toContain('missing-model-a')
+    await wrapper.get('[data-testid="select-llm-model"]').setValue('installed-model-b')
+    await flushPromises()
+    const hintText = wrapper.get('[data-testid="rewrite-model-hint"]').text()
+    expect(hintText).toContain('installed-model-b')
+    expect(hintText).toContain('首次使用时按需加载')
+    expect(hintText).not.toContain('缺失')
+    expect(hintText).not.toContain('正在加载')
+
+    setModelsBridge(wailsModelsBridge)
+    wrapper.unmount()
+  })
+
+  it('D09 音频设置区提供字幕标点三种策略、双语说明、缺模型回退提示与模型管理入口，且不误列 punctuation 到 ASR/TTS/LLM', async () => {
+    setSpeechBridge(wailsSpeechBridge)
+    setSynthesisBridge(wailsSynthesisBridge)
+    setModelsBridge({
+      ...wailsModelsBridge,
+      listCatalog: vi.fn(async () => [
+        {
+          id: 'sensevoice-int8',
+          version: '2024-07-17',
+          provider: 'sherpa-onnx',
+          task: 'asr',
+          format: 'onnx',
+          quantization: 'int8',
+          verification: 'verified',
+          capabilities: ['offline'],
+          license: 'FunASR',
+          commercialUse: 'unknown',
+          redistribution: 'restricted',
+          archiveSizeBytes: 100,
+          state: 'READY',
+          refCount: 0,
+          recommended: true,
+          requiredForOnboarding: true,
+          requiresLicenseConfirm: false,
+          commercialWarning: false,
+          abilityGroup: 'asr_vad',
+          approvedForBasic: true,
+          defaultForAbility: true,
+          installedOnDisk: true,
+          diskSizeBytes: 100,
+          downloadable: false,
+          canLoad: false,
+          canUnload: true,
+          canDelete: true,
+          leaseProtected: false
+        },
+        {
+          id: 'kokoro-int8-multi-lang-v1_1',
+          version: 'v1_1',
+          provider: 'sherpa-onnx',
+          task: 'tts',
+          format: 'onnx',
+          quantization: 'int8',
+          verification: 'verified',
+          capabilities: ['voices:103'],
+          license: 'Apache-2.0',
+          commercialUse: 'allowed',
+          redistribution: 'restricted',
+          archiveSizeBytes: 100,
+          state: 'INSTALLED',
+          refCount: 0,
+          recommended: false,
+          requiredForOnboarding: false,
+          requiresLicenseConfirm: false,
+          commercialWarning: false,
+          abilityGroup: 'tts',
+          approvedForBasic: true,
+          defaultForAbility: true,
+          installedOnDisk: true,
+          diskSizeBytes: 100,
+          downloadable: false,
+          canLoad: true,
+          canUnload: false,
+          canDelete: true,
+          leaseProtected: false
+        },
+        {
+          id: 'ct-transformer-zh-en-int8',
+          version: '2024-04-12',
+          provider: 'sherpa-onnx',
+          task: 'punctuation',
+          format: 'onnx',
+          quantization: 'int8',
+          verification: 'unverified',
+          capabilities: ['punctuation', 'languages:zh,en'],
+          license: 'unknown',
+          commercialUse: 'unknown',
+          redistribution: 'unknown',
+          archiveSizeBytes: 64717756,
+          state: 'INSTALLED',
+          refCount: 0,
+          recommended: false,
+          requiredForOnboarding: false,
+          requiresLicenseConfirm: true,
+          commercialWarning: false,
+          abilityGroup: 'text',
+          approvedForBasic: false,
+          defaultForAbility: false,
+          installedOnDisk: true,
+          diskSizeBytes: 79727975,
+          downloadable: true,
+          canLoad: true,
+          canUnload: false,
+          canDelete: true,
+          leaseProtected: false
+        }
+      ])
+    })
+
+    for (const locale of ['zh-CN', 'en'] as const) {
+      const prefBridge = createMockPrefBridge()
+      setPreferenceBridge(prefBridge)
+      const pinia = createPinia()
+      setActivePinia(pinia)
+      const router = createRouter({ history: createMemoryHistory(), routes })
+      await router.push('/settings')
+      await router.isReady()
+      const wrapper = mount(SettingsPage, {
+        global: { plugins: [pinia, router, createDesktopI18n(locale)] }
+      })
+      await flushPromises()
+      await activateSettingsTab(wrapper, 'audio')
+      await flushPromises()
+
+      // 不误列 punctuation 到 ASR / TTS / LLM 选择器
+      for (const testId of ['select-asr-model', 'select-tts-model', 'select-llm-model']) {
+        const optionValues = wrapper
+          .get(`[data-testid="${testId}"]`)
+          .findAll('option')
+          .map((o) => o.element.getAttribute('value'))
+        expect(optionValues).not.toContain('ct-transformer-zh-en-int8')
+      }
+
+      // 与默认字幕模型同区，存在字幕标点选择器，缺省 auto，选项简短
+      const punctSelect = wrapper.get('[data-testid="select-caption-punctuation"]')
+      expect((punctSelect.element as HTMLSelectElement).value).toBe('auto')
+      const options = punctSelect.findAll('option')
+      expect(options.map((o) => o.element.getAttribute('value'))).toEqual(['raw', 'auto', 'accurate'])
+      if (locale === 'zh-CN') {
+        expect(options.map((o) => o.text())).toEqual(['保留原文', '自动补标点（推荐）', '高精度'])
+      } else {
+        expect(options.map((o) => o.text())).toEqual(['Original', 'Auto punctuation (Recommended)', 'Accurate'])
+      }
+
+      // 提示额外模型按需加载、缺模型回退原文以及模型管理入口；ct-transformer 已安装但未载入且 unverified 未限制时不应误报未安装或错误
+      const note = wrapper.get('[data-testid="caption-punctuation-note"]')
+      expect(note.text()).toContain('ct-transformer-zh-en-int8')
+      expect(note.classes().join(' ')).not.toContain('danger')
+      if (locale === 'zh-CN') {
+        expect(note.text()).toContain('已安装')
+        expect(note.text()).toContain('按需加载')
+        expect(note.text()).not.toContain('未安装')
+      } else {
+        expect(note.text()).toContain('Installed')
+        expect(note.text()).toContain('on demand')
+        expect(note.text()).not.toContain('Not installed')
+      }
+      expect(wrapper.get('[data-testid="caption-punctuation-models-link"]').exists()).toBe(true)
+
+      await punctSelect.setValue('accurate')
+      await flushPromises()
+      expect(wrapper.get('[data-testid="caption-punctuation-note"]').text()).toContain('sensevoice-int8')
+
+      if (locale === 'zh-CN') {
+        await wrapper.get('[data-testid="settings-save-btn"]').trigger('click')
+        await flushPromises()
+        expect(prefBridge.savePreferences).toHaveBeenCalled()
+        const savedArg = vi.mocked(prefBridge.savePreferences).mock.calls.at(-1)?.[0]
+        expect(savedArg?.audio.captionPunctuation).toBe('accurate')
+      }
+      wrapper.unmount()
+    }
+
+    // 状态区分：目录未知保守、未安装、受限（开启 restrictModelStartup 时 unverified 受限）
+    const piniaState = createPinia()
+    setActivePinia(piniaState)
+    const prefBridgeState = createMockPrefBridge()
+    setPreferenceBridge(prefBridgeState)
+    setModelsBridge({
+      ...wailsModelsBridge,
+      listCatalog: vi.fn(async () => [])
+    })
+    const routerState = createRouter({ history: createMemoryHistory(), routes })
+    await routerState.push('/settings')
+    await routerState.isReady()
+    const wrapperUnknown = mount(SettingsPage, {
+      global: { plugins: [piniaState, routerState, createDesktopI18n('zh-CN')] }
+    })
+    await flushPromises()
+    await activateSettingsTab(wrapperUnknown, 'audio')
+    await flushPromises()
+    const unknownNote = wrapperUnknown.get('[data-testid="caption-punctuation-note"]').text()
+    expect(unknownNote).not.toContain('未安装')
+    expect(unknownNote).toContain('ct-transformer-zh-en-int8')
+    wrapperUnknown.unmount()
+
+    setModelsBridge(wailsModelsBridge)
   })
 })

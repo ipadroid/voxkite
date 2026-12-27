@@ -44,7 +44,15 @@ func (r *serveRuntime) rewriteProcessorWithSeams(logger *slog.Logger, seams clea
 	if r.rewriter == nil {
 		return nil
 	}
-	return transcript.NewProcessor(r.normalizer, r.rewriter)
+	processor, err := transcript.NewProcessorWithProtection(r.normalizer, r.inferenceRewriter(), transcript.RewriteProtection(r.config.Text.Cleanup.Protection))
+	if err != nil {
+		if logger == nil {
+			logger = slog.Default()
+		}
+		logger.Warn("the text cleanup processor could not be built", "error", err)
+		return nil
+	}
+	return processor
 }
 
 func (r *serveRuntime) buildCleanupRewriter(logger *slog.Logger, seams cleanupProviderSeams) {
@@ -73,7 +81,7 @@ func (r *serveRuntime) buildCleanupRewriter(logger *slog.Logger, seams cleanupPr
 }
 
 func (r *serveRuntime) cleanupRewriter(cleanup config.TextCleanupConfig, seams cleanupProviderSeams) (cleanupRewriter, error) {
-	provider, err := rewriter.Build(cleanup, r.catalog, r.cacheDir, rewriter.Seams{Transport: seams.transport, Resolver: seams.resolver})
+	provider, err := rewriter.Build(cleanup, r.catalog, r.cacheDir, rewriter.Seams{Transport: seams.transport, Resolver: seams.resolver, WorkerPath: desktopOwnerPath()})
 	if err != nil {
 		// Build may return a typed nil from a provider constructor.
 		return nil, err

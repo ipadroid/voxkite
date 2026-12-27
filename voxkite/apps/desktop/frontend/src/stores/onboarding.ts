@@ -277,6 +277,7 @@ export const useOnboardingStore = defineStore('onboarding', () => {
     const bridge = getOnboardingBridge()
     try {
       const ref = await bridge.installModel(modelID, true)
+      if (modelProgressMap.value[modelID]?.operationId === ref.operationId) return
       modelProgressMap.value = {
         ...modelProgressMap.value,
         [modelID]: {
@@ -302,14 +303,6 @@ export const useOnboardingStore = defineStore('onboarding', () => {
     const bridge = getOnboardingBridge()
     try {
       await bridge.cancelInstall(op.operationId)
-      modelProgressMap.value = {
-        ...modelProgressMap.value,
-        [modelID]: {
-          ...op,
-          stage: 'cancelled',
-          updatedAt: new Date().toISOString()
-        }
-      }
     } catch (err) {
       modelErrorMap.value = {
         ...modelErrorMap.value,

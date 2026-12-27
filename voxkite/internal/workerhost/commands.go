@@ -2,10 +2,12 @@ package workerhost
 
 import (
 	"context"
+	"encoding/json"
 
 	"github.com/ipadroid/voxkite/internal/resource"
 
 	"github.com/ipadroid/voxkite/pkg/protocol"
+	"github.com/ipadroid/voxkite/pkg/protocol/ipc"
 	"github.com/ipadroid/voxkite/pkg/speech"
 )
 
@@ -109,6 +111,11 @@ func (r *router) handleSessionCreate(env protocol.Envelope, req *request) {
 		r.sendError(env.RequestID, err)
 		return
 	}
+	if env.Type != protocol.CmdTranscribeBegin && payload.WordTimestamps {
+		r.sendError(env.RequestID, speech.NewError(speech.CodeInvalidArgument,
+			"workerhost: word_timestamps is only supported on transcribe.begin"))
+		return
+	}
 	format := speech.FormatPCM16Mono16k
 	if payload.Audio != nil {
 		format = *payload.Audio
@@ -122,13 +129,14 @@ func (r *router) handleSessionCreate(env protocol.Envelope, req *request) {
 	defer cancel()
 
 	sess, err := r.host.opts.Runtime.NewSession(ctx, speech.SessionConfig{
-		Model:        payload.Model,
-		Language:     payload.Language,
-		Mode:         payload.Mode,
-		Purpose:      payload.Purpose,
-		Format:       format,
-		Segmentation: payload.Segmentation,
-		Preview:      payload.Preview,
+		Model:          payload.Model,
+		Language:       payload.Language,
+		Mode:           payload.Mode,
+		Purpose:        payload.Purpose,
+		Format:         format,
+		Segmentation:   payload.Segmentation,
+		Preview:        payload.Preview,
+		WordTimestamps: env.Type == protocol.CmdTranscribeBegin && payload.WordTimestamps,
 	})
 	if err != nil {
 		r.log.Warn("the session could not be created", "code", speech.CodeOf(err))
@@ -213,11 +221,28 @@ func (r *router) handleSessionFinish(env protocol.Envelope, req *request, route 
 	if !ok {
 		// The terminal event of the session was already sent, so the
 		// command is answered with the result of the session.
-		r.replyResponse(env.RequestID, map[string]any{
+		raw, err := json.Marshal(map[string]any{
 			"session_id": route.id,
 			"state":      string(speech.StateCompleted),
 			"transcript": transcript,
 		})
+		if err != nil {
+			r.sendError(env.RequestID, wrapInternal(err, "workerhost: the result cannot be encoded"))
+			return
+		}
+		reply, err := protocol.NewEnvelope(protocol.TypeResponse, protocol.ResponsePayload{Result: raw})
+		if err != nil {
+			r.sendError(env.RequestID, err)
+			return
+		}
+		reply.RequestID = env.RequestID
+		reply.Generation = r.currentGeneration()
+		if !ipcEnvelopeFits(reply) {
+			r.sendError(env.RequestID, speech.NewError(speech.CodeResourceExhausted,
+				"workerhost: the transcript exceeds the IPC frame limit"))
+			return
+		}
+		r.send(reply)
 		return
 	}
 	completed, err := protocol.NewEnvelope(string(speech.EventSessionCompleted), transcript)
@@ -229,7 +254,19 @@ func (r *router) handleSessionFinish(env protocol.Envelope, req *request, route 
 	completed.SessionID = route.id
 	completed.Seq = seq
 	completed.Generation = r.currentGeneration()
+	if !ipcEnvelopeFits(completed) {
+		r.sendError(env.RequestID, speech.NewError(speech.CodeResourceExhausted,
+			"workerhost: the transcript exceeds the IPC frame limit"))
+		return
+	}
 	r.send(completed)
+}
+
+// ipcEnvelopeFits reports whether the encoded envelope fits into one JSON
+// frame, including the one byte frame kind.
+func ipcEnvelopeFits(env protocol.Envelope) bool {
+	raw, err := protocol.Encode(env)
+	return err == nil && len(raw)+1 <= ipc.MaxFrameBytes
 }
 
 // handleModelControl answers the model commands of the peer that do not

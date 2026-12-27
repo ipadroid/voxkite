@@ -286,6 +286,85 @@ curl -s -H "Authorization: Bearer $TOKEN" \
 
 全程结果会随模型/样本变化；这里的文本是单个样本的实测输出，不是质量指标。
 
+### 可选时间轴（verbose_json 与 voxkite_verbose word）
+
+本节英文时间戳、对齐与 OpenAI SDK 示例由仓库根目录的 `make article-api`
+启动本机服务，监听 `127.0.0.1:18081`；模型库需已有 Parakeet
+（`parakeet-tdt-0.6b-v3-int8`）与 Silero VAD。令牌取默认凭据文件
+`"$HOME/Library/Application Support/Voxkite/quickstart/article-credentials.json"`
+中的 `inference` 字段，下面的命令只把它读入 `$TOKEN` 变量，**不要打印或提交真实令牌**：
+
+```sh
+CREDENTIALS="$HOME/Library/Application Support/Voxkite/quickstart/article-credentials.json"
+TOKEN=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["inference"])' "$CREDENTIALS")
+```
+
+使用离线英文模型 `parakeet-tdt-0.6b-v3-int8` 时可请求词级时间；`verbose_json` 同时支持段级与词级时间：
+
+```sh
+curl -s -H "Authorization: Bearer $TOKEN" \
+  -F model=parakeet-tdt-0.6b-v3-int8 -F language=en \
+  -F response_format=verbose_json \
+  -F 'timestamp_granularities[]=word' \
+  -F 'timestamp_granularities[]=segment' \
+  -F file=@path/to/sample.wav \
+  http://127.0.0.1:18081/v1/audio/transcriptions
+```
+
+- `timestamp_granularities[]` 也接受无方括号的 `timestamp_granularities`；只能配合 `verbose_json`，或原生的 `voxkite_verbose` 显式请求 `word`。`word`、`segment` 各最多一次，`verbose_json` 缺省 `segment`；未知值、重复值或与 `json`/`text` 混用返回 400。
+- `verbose_json` 默认 `raw`/`general` 且只接受这两个值；`voxkite_verbose` 请求 `word` 时同样限制。普通 `voxkite_verbose` 缺省行为和旧响应不变。
+- `verbose_json` 返回 `text`（原文）、`duration`（实际音频秒数；原生流式 WAV 长度未知时省略）、`language`（仅识别结果已知时返回，否则省略）、按需的 `segments [{id,start,end,text}]` 与 `words [{word,start,end}]`。时间以音频起点为 0、单位秒、右开区间；无语音时所选数组为 `[]`。
+- 词级时间仅 `parakeet-tdt-0.6b-v3-int8` 提供。模型不支持、时间缺失或错位时返回 422 `UNSUPPORTED`，不会按字数均摊。`voxkite_verbose` 显式请求 `word` 时在原响应追加 `words`，旧 `segments` 保留采样位置。
+
+### 英文文章对齐（POST /v1/audio/alignments）
+
+把固定英文原文对齐到一次原始识别的词时间轴（顺序匹配，不是音素级强制对齐）：
+
+```sh
+curl -s -H "Authorization: Bearer $TOKEN" \
+  -F model=parakeet-tdt-0.6b-v3-int8 \
+  -F language=en \
+  -F 'text=Hello, world! Missing.' \
+  -F file=@path/to/sample.wav \
+  http://127.0.0.1:18081/v1/audio/alignments
+```
+
+- 表单字段严格限定为 `model`、`text`（英语原文，字段名是 `text`）、可选 `language`（仅 `en` 或 `auto`，缺省 `auto`），`file` 必须是最后一个部分；其他字段、重复字段或 `file` 后还有字段返回 400。
+- 原文在音频解码前校验，不传给模型也不写入日志；上限 65536 字节、4096 词，至少包含拉丁字母。请求沿用原生转写的推理权限、请求体限制与音频时长限制。
+- 返回 JSON：`text`（原文）、`raw_text`、`words`、`sentences`、`matched_words`、`coverage`。`words`/`sentences` 的 `start_char`/`end_char` 是原文 Unicode 码点范围，未匹配时 `start`/`end` 为 `null`；部分匹配的句子只覆盖已有锚点。
+- 没有可靠匹配时不制造时间，全程本地完成，不调用云端、LLM 或自动下载模型。
+
+### OpenAI SDK 示例
+
+兼容端点 `/openai/v1/audio/transcriptions` 同样支持非流式 `verbose_json` 与 `timestamp_granularities`，Python `openai` SDK 会把列表编码为 `timestamp_granularities[]`；无方括号形式也兼容：
+
+```python
+import json
+from pathlib import Path
+from openai import OpenAI
+
+credentials = Path.home() / "Library/Application Support/Voxkite/quickstart/article-credentials.json"
+token = json.loads(credentials.read_text(encoding="utf-8"))["inference"]
+client = OpenAI(base_url="http://127.0.0.1:18081/openai/v1", api_key=token)
+with open("path/to/sample.wav", "rb") as audio:
+    result = client.audio.transcriptions.create(
+        model="parakeet-tdt-0.6b-v3-int8",
+        file=audio,
+        response_format="verbose_json",
+        timestamp_granularities=["word", "segment"],
+    )
+data = result.model_dump()
+print(data["text"], data.get("duration"), data.get("language"))
+for word in data.get("words") or []:
+    print(word["word"], word["start"], word["end"])
+```
+
+### 范围限制与降级建议
+
+- 词级时间需要离线英文模型 `parakeet-tdt-0.6b-v3-int8` 与单次非流式识别；`verbose_json` 与词级时间不支持 `stream=true`。兼容端 `stream=true` 只支持 `response_format=json` 的 SSE 转写，且需要流式模型/runtime；`voxkite_verbose` 仅原生端点使用。兼容端点固定 `raw/general`。
+- 旧服务缺少 `verbose_json`、`timestamp_granularities` 或 `/v1/audio/alignments` 时，不要猜测字段或伪造时间：省略新选项并退回 `json`/`text`，或使用原生 `voxkite_verbose` 的段级 `segments`（按 `start_sample`/`end_sample` 换算秒）。
+- 词级时间返回 422 `UNSUPPORTED` 或对齐端点不可用时，降级为段级时间、整段文本或前端的按段高亮；不要按字符数均摊词时间。对齐结果 `coverage` 低时保留原文与未匹配的 `null` 时间。恢复旧行为只需省略新字段。
+
 ## 7. 实时麦克风
 
 浏览器：打开 `http://127.0.0.1:18080/demo/`，在页面第 2 区填模型与令牌，
@@ -420,15 +499,20 @@ VOXKITE_TOKEN="$TOKEN" CGO_ENABLED=0 go -C voxkite run ./examples/embedding \
 
 | 路径 | 支持 | 明确拒绝/边界 |
 |---|---|---|
-| `POST /openai/v1/audio/transcriptions` | `file`+`model`（必填）、`language`、`response_format=json\|text`、`stream` | `stream=true` 返回 400 并提示用 `stream=false`；不支持 `voxkite_verbose` 与多余字段（上限 5 个表单部分）；文件上限 8 MiB；只接受单声道 16 kHz WAV；并发只有一个槽位，其余返回繁忙类错误；固定 raw 模式 |
+| `POST /openai/v1/audio/transcriptions` | `file`+`model`（必填）、`language`、`response_format=json\|text\|verbose_json`、`timestamp_granularities[]`（`word`/`segment`，也接受无方括号写法）、`stream` | `stream=true` 仅允许 `json` 并返回 SSE（`transcript.text.delta`/`transcript.text.done`），需要流式模型/runtime，不支持时返回 400 并提示用 `stream=false`；`verbose_json` 与词级请求固定 `raw/general` 且非流式；不支持 `voxkite_verbose` 与多余字段（上限 8 个表单部分；粒度字段可重复但同值只能一次）；文件上限 8 MiB；只接受单声道 16 kHz WAV；并发只有一个槽位，其余返回繁忙类错误；`duration` 按实际 PCM 计算，`language` 未知时省略 |
 | `POST /openai/v1/audio/speech` | `input`、`model`、`voice`（必填）、`speed`、`response_format=wav\|pcm` | `speed` 限 0.5–2；`pcm` 要求 24 kHz 单声道模型；`stream_format` 只能是 `audio`（实际仍是整段缓冲返回）；`instructions` 不支持；未知 JSON 字段被拒绝；mp3 等格式返回 422 并提示 wav/pcm |
 | `POST /openai/v1/embeddings` | `model`、`input`（字符串或数组）、`dimensions`、`encoding_format=float\|base64` | 不接受原生接口的 `profile` 字段；条数/长度上限与原生接口相同；响应带 `X-Voxkite-Vector-Space-Id`、`X-Voxkite-Model-Version` 头，空间身份要以这两个头为准；未验证的维度/空间一致性会返回 503 |
 | `GET /openai/v1/models[/<id>]` | 列出 runtime 当前可调用的 ASR 模型 | 不罗列 catalog 全表；不可调用的 id 返回 404 |
 | 其它 `/openai/v1/*` | — | 未挂载的路径返回 404（`model_not_found` 形态） |
 
 批量与流式总结：Embedding 的批量是“一次调用多条、整批成功或失败”；
-转写与 TTS 兼容路径都不是流式返回（TTS 是服务端缓冲整段 WAV 后一次
-返回）。`voxkite_verbose` 一次返回带分段的完整结果。需要接收会话中产生的事件时，使用原生实时 WebSocket。
+TTS 兼容路径不是流式返回（服务端缓冲整段 WAV 后一次返回）。转写兼容端在
+`response_format=json` 且 `stream=true` 时返回 SSE（`transcript.text.delta`
+与 `transcript.text.done`），但需要底层模型/runtime 支持真流式，否则返回
+400 并提示 `stream=false`；`verbose_json` 与 `timestamp_granularities` 仅
+支持非流式。`voxkite_verbose` 一次返回带分段的完整结果，`verbose_json` 一次
+返回按需的词级/段级时间轴。`/v1/audio/alignments` 是原生端点，不在
+`/openai/v1/` 下。需要接收原生会话逐段事件时，使用原生实时 WebSocket。
 
 ## 12. 排障
 

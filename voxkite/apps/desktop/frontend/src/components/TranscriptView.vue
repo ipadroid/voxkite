@@ -2,7 +2,8 @@
 import { computed, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { Check, Copy, Download, FileText } from 'lucide-vue-next'
-import { asrMessages } from '@/locales/asr'
+import { asrMessages, formatAsrWarning, isProtectionWarning } from '@/locales/asr'
+import { classifyProcessing, classifyRewriteOutcome } from '@/stores/batch'
 import type { ASRSegment } from '@/types/speech'
 
 const props = defineProps<{
@@ -10,6 +11,11 @@ const props = defineProps<{
   displayText: string
   rawText: string
   selectedText: string
+  normalizedText?: string
+  rewrittenText?: string
+  requestedMode?: string
+  actualMode?: string
+  completed?: boolean
   segments: ASRSegment[]
   partialSegment: ASRSegment | null
   viewTab: 'selected' | 'raw'
@@ -69,24 +75,37 @@ function formatMs(ms: number): string {
   return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`
 }
 
-/**
- * 后端回退语义（internal/pipeline/rewrite.go、internal/transcript）：后处理失败/被跳过时
- * 保留原文作为结果，不等于回退快速纠错；格式化时保留原始警告原因。
- */
-function formatWarning(raw: string): string {
-  if (raw.startsWith('post-processing failed:')) return `${msg.value.warningPostFailed}${raw}`
-  if (raw.startsWith('rewrite skipped:')) return `${msg.value.warningRewriteSkipped}${raw}`
-  if (raw.startsWith('no text processor is configured')) return `${msg.value.warningNoProcessor}${raw}`
-  if (
-    raw.startsWith('rewriter failed:') ||
-    raw.startsWith('rewriter returned empty text') ||
-    raw.startsWith('rewriter output rejected:') ||
-    raw.startsWith('normalizer produced empty text')
-  ) {
-    return `${msg.value.warningRewriterFallback}${raw}`
-  }
-  return raw
-}
+const formatWarning = (raw: string): string => formatAsrWarning(raw, locale.value)
+const protectionWarnings = computed(() => props.warnings.filter(isProtectionWarning))
+const serviceWarnings = computed(() => props.warnings.filter((w) => !isProtectionWarning(w)))
+
+const rewriteStatusLabel = computed(() => {
+  if (!props.completed) return ''
+  const status = classifyRewriteOutcome({
+    requestedMode: props.requestedMode,
+    resultMode: props.actualMode,
+    rawText: props.rawText,
+    normalizedText: props.normalizedText,
+    rewrittenText: props.rewrittenText,
+    selectedText: props.selectedText,
+    warnings: props.warnings
+  })
+  if (status === 'corrected') return msg.value.rewriteCorrected
+  if (status === 'rewritten') return msg.value.rewriteRewritten
+  if (status === 'unchanged') return msg.value.rewriteUnchanged
+  if (status === 'adjusted') return msg.value.rewriteAdjusted
+  return ''
+})
+
+const fallbackStatusLabel = computed(() => {
+  if (!props.completed) return ''
+  const classification = classifyProcessing({
+    requestedMode: props.requestedMode,
+    resultMode: props.actualMode,
+    warnings: props.warnings
+  })
+  return classification.outcome === 'fast-fallback' ? msg.value.fallbackToFast : ''
+})
 </script>
 
 <template>
@@ -159,10 +178,30 @@ function formatWarning(raw: string): string {
         </template>
 
         <div
-          v-if="warnings.length > 0"
+          v-if="fallbackStatusLabel"
+          data-testid="realtime-fallback-status"
+          role="status"
           class="rounded-[var(--radius-control)] bg-[var(--warn-light)] px-3 py-2 text-xs text-[var(--warn)]"
         >
-          {{ warnings.map(formatWarning).join('；') }}
+          {{ fallbackStatusLabel }}
+        </div>
+
+        <div
+          v-if="protectionWarnings.length > 0"
+          data-testid="realtime-protection-notice"
+          role="status"
+          class="rounded-[var(--radius-control)] border border-[var(--line)] bg-[var(--surface)] px-3 py-2 text-xs text-[var(--muted)]"
+        >
+          {{ protectionWarnings.map(formatWarning).join('；') }}
+        </div>
+
+        <div
+          v-if="serviceWarnings.length > 0"
+          data-testid="realtime-service-warning"
+          role="status"
+          class="rounded-[var(--radius-control)] bg-[var(--warn-light)] px-3 py-2 text-xs text-[var(--warn)]"
+        >
+          {{ serviceWarnings.map(formatWarning).join('；') }}
         </div>
       </div>
     </div>
@@ -182,7 +221,16 @@ function formatWarning(raw: string): string {
       </div>
     <footer>
       <span>{{ locale === 'en' ? 'Original audio is not saved by default.' : '默认不保留原始录音' }}</span>
-      <span>{{ statusLabel }}</span>
+      <div class="flex items-center gap-2">
+        <span
+          v-if="rewriteStatusLabel"
+          data-testid="realtime-rewrite-status"
+          class="rounded-full bg-[var(--accent-light)] px-2 py-0.5 text-xs font-medium text-[var(--accent)]"
+        >
+          {{ rewriteStatusLabel }}
+        </span>
+        <span>{{ statusLabel }}</span>
+      </div>
     </footer>
   </section>
 </template>

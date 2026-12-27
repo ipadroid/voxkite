@@ -55,6 +55,7 @@ type DesktopApp struct {
 	// prefMgr 供关闭 OnShutdown 时停止历史定期清理定时器（首次由快照所有权决定后置空也安全）。
 	prefMgr *preferences.Manager
 
+	wakeItem       *application.MenuItem
 	trayStatusItem *application.MenuItem
 	trayMenu       *application.Menu
 }
@@ -287,11 +288,27 @@ func NewDesktopApp(assetsFS embed.FS, rt *services.RuntimeService) (*DesktopApp,
 		prefMgr:     prefMgr,
 	}
 
+	platformAdapter := platform.NewPlatformAdapter()
+	dictationSvc := services.NewDictationService(speechSvc, rewriteSvc, prefSvc, platformAdapter)
 	modelSvc := services.NewModelService(services.ModelServiceOptions{
+		Wake:          dictationSvc,
 		Runtime:       rt,
 		Installer:     installer,
 		Preferences:   prefSvc,
 		ModelCacheDir: rt.GetModelCacheDir(),
+		ImportPicker: func() (string, error) {
+			if d.wailsApp == nil || d.wailsApp.Dialog == nil {
+				return "", fmt.Errorf("dialog unavailable")
+			}
+			return d.wailsApp.Dialog.OpenFile().CanChooseDirectories(true).CanChooseFiles(true).
+				SetTitle("选择本地模型文件、压缩包或文件夹").PromptForSingleSelection()
+		},
+		OpenInbox: func(path string) error {
+			if d.wailsApp == nil || d.wailsApp.Browser == nil {
+				return fmt.Errorf("file browser unavailable")
+			}
+			return d.wailsApp.Browser.OpenFile(path)
+		},
 		DirPicker: func() (string, error) {
 			if d.wailsApp == nil || d.wailsApp.Dialog == nil {
 				return "", fmt.Errorf("dialog unavailable")
@@ -306,8 +323,6 @@ func NewDesktopApp(assetsFS embed.FS, rt *services.RuntimeService) (*DesktopApp,
 	})
 	devSvc := services.NewDeveloperService(rt)
 	devSvc.SetPreferenceService(prefSvc)
-	platformAdapter := platform.NewPlatformAdapter()
-	dictationSvc := services.NewDictationService(speechSvc, rewriteSvc, prefSvc, platformAdapter)
 	onboardingSvc, err := services.NewOnboardingService(services.OnboardingConfig{
 		Runtime:     rt,
 		Installer:   installer,
@@ -476,6 +491,27 @@ func NewDesktopApp(assetsFS embed.FS, rt *services.RuntimeService) (*DesktopApp,
 		d.wailsApp.Event.Emit(services.EventModelProgress, ev)
 	})
 	dictationSvc.SetEmitFunc(func(eventName string, payload any) {
+		if status, ok := payload.(services.WakeStatus); ok && !d.quitting.Load() {
+			application.InvokeAsync(func() {
+				if d.quitting.Load() {
+					return
+				}
+				label := "唤醒词：已关闭"
+				if status.Enabled {
+					label = "关闭唤醒词（准备中）"
+					switch status.Phase {
+					case "listening":
+						label = "关闭唤醒词（正在监听）"
+					case "paused":
+						label = "关闭唤醒词（暂停中）"
+					case "error":
+						label = "关闭唤醒词（异常）"
+					}
+				}
+				d.wakeItem.SetLabel(label).SetEnabled(status.Enabled)
+				d.trayMenu.Update()
+			})
+		}
 		d.wailsApp.Event.Emit(eventName, payload)
 	})
 	batchSvc.SetEmitFunc(func(eventName string, payload any) {
@@ -504,6 +540,9 @@ func (d *DesktopApp) setupTray() {
 	menu := d.wailsApp.NewMenu()
 	d.trayStatusItem = menu.Add("AI 服务：检测中...")
 	d.trayStatusItem.SetEnabled(false)
+	d.wakeItem = menu.Add("唤醒词：已关闭").SetEnabled(false).OnClick(func(_ *application.Context) {
+		go d.dictation.SetWakeEnabled(false)
+	})
 	menu.AddSeparator()
 
 	menu.Add("打开主窗口").OnClick(func(ctx *application.Context) {
@@ -608,6 +647,7 @@ func (d *DesktopApp) QuitUI() {
 
 // Run 启动后台服务发现/受管连接、健康监测与全局热键监听，并运行 Wails 事件循环。
 func (d *DesktopApp) Run(ctx context.Context) error {
+	services.RestoreLocalWake(d.dictation, d.synthesis)
 	go func() {
 		_, _ = d.runtime.ConnectOrStart(false)
 		d.runtime.StartMonitor(ctx)

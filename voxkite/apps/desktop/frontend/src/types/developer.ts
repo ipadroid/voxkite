@@ -118,6 +118,7 @@ export type APISnippetLanguage = 'curl' | 'go' | 'python' | 'javascript'
 
 export type APIEndpointKey =
   | 'transcriptions'
+  | 'alignments'
   | 'speech'
   | 'normalize'
   | 'rewrite'

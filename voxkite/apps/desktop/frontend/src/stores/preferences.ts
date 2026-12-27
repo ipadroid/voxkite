@@ -5,13 +5,44 @@ import { getSpeechBridge } from '@/services/speech'
 import { getSynthesisBridge } from '@/services/synthesis'
 import type { AudioDevice } from '@/types/speech'
 import type {
+  CaptionPunctuationPolicy,
   HistoryConfig,
   HistoryItem,
   PermissionKind,
   PermissionSummary,
   Preferences,
+  RewriteProtectionPolicy,
+  TextProcessingMode,
   VocabularyTerm
 } from '@/types/preferences'
+
+export function normalizeTextProcessingMode(mode?: string): TextProcessingMode {
+  if (mode === 'raw' || mode === 'fast' || mode === 'smart' || mode === 'rewrite') {
+    return mode
+  }
+  return 'fast'
+}
+
+export function normalizeRewriteProtection(policy?: string): RewriteProtectionPolicy {
+  if (policy === 'balanced' || policy === 'off') {
+    return policy
+  }
+  return 'strict'
+}
+
+function normalizeOptionalRewriteProtection(policy?: string): RewriteProtectionPolicy | undefined {
+  if (!policy?.trim()) {
+    return undefined
+  }
+  return normalizeRewriteProtection(policy)
+}
+
+export function normalizeCaptionPunctuation(policy?: string): CaptionPunctuationPolicy {
+  if (policy === 'raw' || policy === 'auto' || policy === 'accurate') {
+    return policy
+  }
+  return 'auto'
+}
 
 export const DEFAULT_FONT_SIZE = 17
 export const MIN_FONT_SIZE = 15
@@ -51,6 +82,7 @@ export function createDefaultPreferences(): Preferences {
       keepModelsResident: false
     },
     audio: {
+      captionPunctuation: 'auto',
       inputDeviceId: '',
       outputDeviceId: '',
       autoGain: false
@@ -156,38 +188,135 @@ export const usePreferenceStore = defineStore('preferences', () => {
   const inputDeviceMissing = ref(false)
   const outputDeviceMissing = ref(false)
 
+  // 全局默认文字处理模式版本与读取序号，防晚到加载覆盖用户已保存状态；写入共用 prefsSaving 互斥锁。
+  let modeMutationSeq = 0
+  let loadPrefsSeq = 0
+  let savePrefsSeq = 0
+
+  function beginPrefsWrite(): boolean {
+    if (prefsSaving.value) {
+      return false
+    }
+    prefsSaving.value = true
+    prefsError.value = null
+    return true
+  }
+
+  function endPrefsWrite(): void {
+    prefsSaving.value = false
+  }
+
+  function getModeMutationSeq(): number {
+    return modeMutationSeq
+  }
+
+  function commitDefaultMode(mode: TextProcessingMode): void {
+    const normalized = normalizeTextProcessingMode(mode)
+    modeMutationSeq += 1
+    preferences.value = {
+      ...preferences.value,
+      textProcessing: {
+        ...preferences.value.textProcessing,
+        defaultMode: normalized
+      }
+    }
+  }
+
+  function syncLoadedDefaultMode(mode: string | undefined, startedAtModeSeq: number): void {
+    if (modeMutationSeq !== startedAtModeSeq) {
+      return
+    }
+    const normalized = normalizeTextProcessingMode(mode)
+    if (preferences.value.textProcessing?.defaultMode === normalized) {
+      return
+    }
+    preferences.value = {
+      ...preferences.value,
+      textProcessing: {
+        ...preferences.value.textProcessing,
+        defaultMode: normalized
+      }
+    }
+  }
+
   async function loadPreferences(): Promise<void> {
+    const reqSeq = ++loadPrefsSeq
+    const startSaveSeq = savePrefsSeq
+    const startModeSeq = modeMutationSeq
     prefsLoading.value = true
     prefsError.value = null
     try {
       const loaded = await getPreferenceBridge().getPreferences()
+      if (reqSeq !== loadPrefsSeq) {
+        return
+      }
+      if (savePrefsSeq !== startSaveSeq) {
+        return
+      }
       const fontSize = applyFontSize(loaded.general?.fontSize)
+      const defaultMode =
+        modeMutationSeq !== startModeSeq
+          ? normalizeTextProcessingMode(preferences.value.textProcessing?.defaultMode)
+          : normalizeTextProcessingMode(loaded.textProcessing?.defaultMode)
+      const rewriteProtection = normalizeOptionalRewriteProtection(loaded.textProcessing?.rewriteProtection)
+      const textProcessing: Preferences['textProcessing'] = {
+        ...loaded.textProcessing,
+        defaultMode
+      }
+      if (rewriteProtection) {
+        textProcessing.rewriteProtection = rewriteProtection
+      } else {
+        delete textProcessing.rewriteProtection
+      }
       preferences.value = {
         ...loaded,
         general: {
           ...loaded.general,
           fontSize
-        }
+        },
+        audio: {
+          ...loaded.audio,
+          captionPunctuation: normalizeCaptionPunctuation(loaded.audio?.captionPunctuation)
+        },
+        textProcessing
       }
     } catch (err) {
-      prefsError.value = extractMessage(err)
+      if (reqSeq === loadPrefsSeq) {
+        prefsError.value = extractMessage(err)
+      }
     } finally {
-      prefsLoading.value = false
+      if (reqSeq === loadPrefsSeq) {
+        prefsLoading.value = false
+      }
     }
   }
 
   async function savePreferences(next: Preferences): Promise<boolean> {
-    prefsSaving.value = true
-    prefsError.value = null
+    if (!beginPrefsWrite()) {
+      return false
+    }
     try {
       const saved = await getPreferenceBridge().savePreferences(next)
+      savePrefsSeq += 1
+      modeMutationSeq += 1
       const fontSize = applyFontSize(saved.general?.fontSize)
+      const rewriteProtection = normalizeOptionalRewriteProtection(saved.textProcessing?.rewriteProtection)
+      const textProcessing: Preferences['textProcessing'] = {
+        ...saved.textProcessing,
+        defaultMode: normalizeTextProcessingMode(saved.textProcessing?.defaultMode)
+      }
+      if (rewriteProtection) {
+        textProcessing.rewriteProtection = rewriteProtection
+      } else {
+        delete textProcessing.rewriteProtection
+      }
       preferences.value = {
         ...saved,
         general: {
           ...saved.general,
           fontSize
-        }
+        },
+        textProcessing
       }
       prefsSavedAt.value = saved.updatedAt || new Date().toISOString()
       return true
@@ -195,7 +324,7 @@ export const usePreferenceStore = defineStore('preferences', () => {
       prefsError.value = extractMessage(err)
       return false
     } finally {
-      prefsSaving.value = false
+      endPrefsWrite()
     }
   }
 
@@ -492,6 +621,11 @@ export const usePreferenceStore = defineStore('preferences', () => {
     outputDeviceMissing,
     loadPreferences,
     savePreferences,
+    beginPrefsWrite,
+    endPrefsWrite,
+    getModeMutationSeq,
+    commitDefaultMode,
+    syncLoadedDefaultMode,
     loadTerms,
     upsertTerm,
     deleteTerm,

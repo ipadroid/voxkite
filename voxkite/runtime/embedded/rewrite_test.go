@@ -132,3 +132,104 @@ func TestProcessQueueAndCancellation(t *testing.T) {
 		t.Fatalf("calls %d", rw.calls.Load())
 	}
 }
+
+type staticTextRewriter struct {
+	output string
+}
+
+func (r staticTextRewriter) Rewrite(_ context.Context, _ rewrite.RewriteRequest) (rewrite.RewriteResult, error) {
+	return rewrite.RewriteResult{Text: r.output}, nil
+}
+
+func TestRuntimeProtectionPolicy(t *testing.T) {
+	input := "这个方案挺好的，就是有点贵，咱们再看看吧。"
+	output := "这个方案不错，但有点贵，咱们再看看。"
+
+	t.Run("default strict rejects balanced pair", func(t *testing.T) {
+		rt := newTestRuntime(t, func(o *Options) {
+			o.Rewriter = staticTextRewriter{output: output}
+		})
+		got, err := rt.Process(context.Background(), transcript.Input{Text: input, Mode: speech.ModeSmart})
+		if err != nil {
+			t.Fatalf("Process: %v", err)
+		}
+		if got.Selected != input || got.Rewritten != "" {
+			t.Fatalf("default strict accepted rewrite: %+v", got)
+		}
+	})
+
+	t.Run("balanced accepts paired equivalent and still rejects negation flip", func(t *testing.T) {
+		rt := newTestRuntime(t, func(o *Options) {
+			o.Config.Text.Cleanup.Protection = "balanced"
+			o.Rewriter = staticTextRewriter{output: output}
+		})
+		got, err := rt.Process(context.Background(), transcript.Input{Text: input, Mode: speech.ModeSmart})
+		if err != nil {
+			t.Fatalf("Process: %v", err)
+		}
+		if got.Selected != output || got.Rewritten != output {
+			t.Fatalf("balanced rejected equivalent rewrite: %+v", got)
+		}
+
+		rtFlip := newTestRuntime(t, func(o *Options) {
+			o.Config.Text.Cleanup.Protection = "balanced"
+			o.Rewriter = staticTextRewriter{output: "这个能用"}
+		})
+		gotFlip, err := rtFlip.Process(context.Background(), transcript.Input{Text: "这个不能用", Mode: speech.ModeSmart})
+		if err != nil {
+			t.Fatalf("Process flip: %v", err)
+		}
+		if gotFlip.Selected != "这个不能用" || gotFlip.Rewritten != "" {
+			t.Fatalf("balanced accepted negation flip: %+v", gotFlip)
+		}
+	})
+
+	t.Run("off accepts changed content and still rejects format and thinking", func(t *testing.T) {
+		rt := newTestRuntime(t, func(o *Options) {
+			o.Config.Text.Cleanup.Protection = "off"
+			o.Rewriter = staticTextRewriter{output: "端口是 8081，能用了"}
+		})
+		got, err := rt.Process(context.Background(), transcript.Input{Text: "端口是 8080，不能用", Mode: speech.ModeSmart})
+		if err != nil {
+			t.Fatalf("Process: %v", err)
+		}
+		if got.Selected != "端口是 8081，能用了" || got.Rewritten != "端口是 8081，能用了" {
+			t.Fatalf("off rejected content-changing rewrite: %+v", got)
+		}
+
+		rtFormat := newTestRuntime(t, func(o *Options) {
+			o.Config.Text.Cleanup.Protection = "off"
+			o.Rewriter = staticTextRewriter{output: "Sure, 端口是 8081"}
+		})
+		gotFormat, err := rtFormat.Process(context.Background(), transcript.Input{Text: "端口是 8080", Mode: speech.ModeSmart})
+		if err != nil {
+			t.Fatalf("Process format: %v", err)
+		}
+		if gotFormat.Selected != "端口是 8080" || gotFormat.Rewritten != "" {
+			t.Fatalf("off accepted format violation: %+v", gotFormat)
+		}
+
+		rtThink := newTestRuntime(t, func(o *Options) {
+			o.Config.Text.Cleanup.Protection = "off"
+			o.Rewriter = staticTextRewriter{output: "<think>想</think>端口是 8081"}
+		})
+		gotThink, err := rtThink.Process(context.Background(), transcript.Input{Text: "端口是 8080", Mode: speech.ModeRewrite})
+		if err != nil {
+			t.Fatalf("Process thinking: %v", err)
+		}
+		if gotThink.Selected != "端口是 8080" || gotThink.Rewritten != "" {
+			t.Fatalf("off accepted thinking fragment: %+v", gotThink)
+		}
+	})
+
+	t.Run("invalid protection rejected on New", func(t *testing.T) {
+		base := newTestRuntime(t, nil)
+		opts := base.opts
+		cfg := *opts.Config
+		cfg.Text.Cleanup.Protection = "invalid"
+		opts.Config = &cfg
+		if _, err := New(opts); err == nil {
+			t.Fatal("New succeeded with invalid protection, want error")
+		}
+	})
+}

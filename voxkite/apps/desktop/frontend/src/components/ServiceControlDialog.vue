@@ -14,6 +14,7 @@ const store = useRuntimeStore()
 const modelsStore = useModelsStore()
 const prefStore = usePreferenceStore()
 const confirmForceStop = ref(false)
+const unloadError = ref('')
 
 const formattedMemory = computed(() => {
   const bytes = store.snapshot.resources.memoryBytes
@@ -39,6 +40,7 @@ const ownershipHint = computed(() => {
   return t('serviceDialog.ownershipHintNone')
 })
 
+const releaseFailed = computed(() => Object.keys(store.lastReleaseResult?.errors ?? {}).length > 0)
 const releaseMessage = computed(() => {
   const res = store.lastReleaseResult
   if (!res) return ''
@@ -57,6 +59,8 @@ const loadedModels = computed(() =>
 watch(
   () => store.serviceDialogOpen,
   (open) => {
+    unloadError.value = ''
+    store.lastReleaseResult = null
     if (open) void modelsStore.refreshCatalog()
   },
   { immediate: true }
@@ -73,6 +77,10 @@ function purposeLabel(model: { id: string; task: string; capabilities?: string[]
     case 'llm':
     case 'text':
       return t('serviceDialog.purposeText')
+    case 'punctuation':
+      return t('serviceDialog.purposePunctuation')
+    case 'kws':
+      return t('serviceDialog.purposeWake')
     case 'vad':
       return t('serviceDialog.purposeVad')
     case 'embedding':
@@ -110,10 +118,13 @@ function isModelInUse(model: { refCount: number }): boolean {
 }
 
 async function handleUnloadModel(id: string) {
+  unloadError.value = ''
+  store.lastReleaseResult = null
   const ok = await modelsStore.unloadModel(id)
-  if (ok) {
-    await store.refreshSnapshot()
+  if (!ok) {
+    unloadError.value = modelsStore.actionError?.message || t('serviceDialog.releaseFailed')
   }
+  await store.refreshSnapshot()
 }
 
 async function handleToggleKeepResident() {
@@ -274,7 +285,7 @@ async function handleStopClick() {
                 "
                 :data-testid="`dialog-model-state-${m.id}`"
               >
-                {{ isModelInUse(m) ? t('serviceDialog.modelInUse') : t('serviceDialog.modelIdle') }}
+                {{ m.task === 'kws' ? t('serviceDialog.wakeListening') : isModelInUse(m) ? t('serviceDialog.modelInUse') : t('serviceDialog.modelIdle') }}
               </span>
               <span
                 v-if="isDefaultLoadedModel(m)"
@@ -287,6 +298,7 @@ async function handleStopClick() {
             <button
               type="button"
               class="v-btn v-btn-secondary !py-0.5 !px-2 !text-xs shrink-0"
+              v-if="m.task !== 'kws'"
               :disabled="modelsStore.isModelBusy(m.id) || isModelInUse(m)"
               :title="isModelInUse(m) ? t('serviceDialog.unloadInUseHint') : undefined"
               :data-testid="`dialog-unload-model-${m.id}`"
@@ -303,11 +315,11 @@ async function handleStopClick() {
         <span>{{ t('serviceDialog.safetyNotice') }}</span>
       </div>
 
-      <div v-if="store.actionError" class="mt-3 rounded-lg border border-[var(--danger-line)] bg-[var(--danger-light)] px-3 py-2 text-xs text-[var(--danger)]">
-        {{ store.actionError.message }}
+      <div v-if="unloadError || store.actionError || releaseFailed" role="alert" class="mt-3 rounded-lg border border-[var(--danger-line)] bg-[var(--danger-light)] px-3 py-2 text-xs text-[var(--danger)]">
+        {{ unloadError || store.actionError?.message || t('serviceDialog.releaseFailed') }}
       </div>
 
-      <div v-if="releaseMessage" class="mt-3 rounded-lg border border-[var(--line)] bg-[var(--green-light)] px-3 py-2 text-xs text-[var(--green)]">
+      <div v-else-if="releaseMessage" class="mt-3 rounded-lg border border-[var(--line)] bg-[var(--green-light)] px-3 py-2 text-xs text-[var(--green)]">
         {{ releaseMessage }}
       </div>
 
@@ -320,7 +332,7 @@ async function handleStopClick() {
           type="button"
           class="v-btn v-btn-secondary"
           :disabled="store.busy || !store.isConnected"
-          @click="store.releaseIdleModels()"
+          @click="unloadError = ''; store.releaseIdleModels()"
         >
           <RefreshCw class="h-3.5 w-3.5" aria-hidden="true" />
           <span>{{ t('serviceDialog.releaseIdleBtn') }}</span>

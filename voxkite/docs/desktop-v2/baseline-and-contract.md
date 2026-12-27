@@ -142,7 +142,7 @@
 4. **`SynthesisService`**：`ListVoices(modelID)`, `SynthesizeAndPlay(req)`, `StopPlayback()`, `ExportWAV(req, outPath)`
 5. **`RewriteService`**：`ProcessText(req)`（`Mode`: `raw`/`fast`/`smart`/`rewrite`，默认 `fast`；返回 `RawText`, `NormalizedText`, `SelectedText`, `ActualMode`, `FallbackReason`, `Warnings`）
 6. **`DictationService`**：`GetState()`, `UpdateHotkey(cfg)`, `StartManual()`, `StopManual()`, `Cancel()`, `CopyLastResult()`
-7. **`ModelService`**：`ListCatalog()`, `GetModelStatus(id)`, `InstallModel(id, acceptedLicense bool)`, `CancelInstall(opID)`, `LoadModel(id)`, `UnloadModel(id)`, `DeleteModel(id)`
+7. **`ModelService`**：`ListCatalog(advanced bool)`, `GetModelDetail(id)`, `GetModelStatus(id)`, `InstallModel(id, acceptedLicense bool)`, `CancelInstall(opID)`, `LoadModel(id)`, `UnloadModel(id)`, `DeleteModel(id)`
 8. **`PreferenceService`**：`GetPreferences()`, `SavePreferences(prefs)`, `ListTerms()`, `UpsertTerm(term)`, `DeleteTerm(id)`, `ToggleTerm(id, enabled)`, `GetHistoryConfig()`, `SetHistoryEnabled(bool)`, `SearchHistory(q)`, `DeleteHistoryItem(id)`, `ClearHistory()`, `OpenSystemPermissionSettings(kind)`
 9. **`DeveloperService`**：`GetEndpointInfo()`, `SetExternalAccess(enabled)`, `RotateTokens()`, `CopyToken(scope)`, `EncodeEmbedding(req)`, `ComputeCosineSimilarity(a, b, spaceA, spaceB)`, `ExportRedactedDiagnostics(outPath)`
 
@@ -191,3 +191,15 @@ Wails 事件总线上统一使用以下逻辑事件名（前端通过 `composabl
 | `apps/desktop/preferences/` | D09 | D02/D06 仅调用公共权限/偏好/词典接口 |
 | `apps/desktop/dictation/`, `platform/` | D06 | 单 Coordinator 所有权 |
 | `voxkite/` Core 包（`pkg/`, `internal/`, `server/`） | 主控 | Desktop Agent 严禁擅自修改 |
+
+### macOS 桌面本地唤醒模型（D06 / D07）
+
+- 桌面目录增加 `kws-zipformer-zh-en-int8`，版本 `2025-12-20`，`task` 与 `abilityGroup` 都为 `kws`。只在桌面汇总，独立于首次使用向导、ASR 选择和 HTTP 服务端目录。使用已配置的模型根目录，原有文件原地识别。
+- `ModelViewItem` 和详情可带 `wakePhase`、`wakeReason`、`wakeEnabled` 和 `integrity`。前两项沿用语音控制的阶段和原因，启用与实际运行分开。完整性为 `valid`、`missing`、`damaged`，由已固定的发布文件清单和 SHA-256 决定。详情每次重新校验，包含清单、摘要、文件体积和归档体积。许可与分发资格独立于文件完整性。模型管理事件不传递用户短语。
+- 两个页面共享安装任务。沿用 `model.progress` 和 `dictation.wake`，取消按操作 ID 匹配。处于监听中时，在桌面运行快照中以 READY、引用 1 展示，不接受通用加载、卸载和自启，暂停后移出已加载列表。已经开启唤醒或正在安装时不能删除或切换模型目录。外部服务连接下禁止对该模型进行安装、修复或删除。
+
+#### D07 模型详情的来源和下载地址
+
+桌面 ModelDetail 可选 downloadUrl（当前受管目录 archive.url）、downloadCompanions（relativePath、url）。sourceUrl 保留原始上游来源。相同地址只显示一次，优先标为下载地址。不从仓库主页拼装下载路径，不暴露请求重定向后的临时签名地址。外部服务的下载源不可由本机清单推断。仅展示元数据，安装仍通过原有受信任目录、许可及完整性检查。
+
+管理员可用 `DELETE /v1/operations/{operation_id}` 取消下载。仅接受本服务签发的下载任务 ID，无请求体，沿用 GET 的权限与终态结构。请求取消后等待下载回调释放占用，若已完成则以实际结果为准，重复请求幂等。加载、卸载不可由此取消。旧版服务未确认取消时继续跟踪，不显示虚假成功。桌面受管服务保留现有下载策略，实验模型允许本地推理不代表允许自动下载。

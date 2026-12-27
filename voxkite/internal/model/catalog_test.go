@@ -533,8 +533,8 @@ func TestLoadRepositoryCatalog(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Load: %v", err)
 	}
-	if len(c.Entries) != 16 {
-		t.Fatalf("len(Entries) = %d, want 16", len(c.Entries))
+	if len(c.Entries) != 17 {
+		t.Fatalf("len(Entries) = %d, want 17", len(c.Entries))
 	}
 	byID := map[string]Entry{}
 	for _, e := range c.Entries {
@@ -576,6 +576,44 @@ func TestLoadRepositoryCatalog(t *testing.T) {
 	}
 	if err := vad.CheckDistribute(Policy{}); err != nil {
 		t.Fatalf("CheckDistribute(silero-vad): %v", err)
+	}
+
+	punct, ok := byID["ct-transformer-zh-en-int8"]
+	if !ok {
+		t.Fatal("catalog does not contain ct-transformer-zh-en-int8")
+	}
+	if punct.Version != "2024-04-12" || punct.Task != "punctuation" || punct.Provider != "sherpa-onnx" {
+		t.Fatalf("unexpected punctuation entry metadata: %+v", punct)
+	}
+	if punct.Verification != VerificationUnverified || punct.License != "unknown" ||
+		punct.Redistribution != PermissionUnknown || punct.CommercialUse != PermissionUnknown {
+		t.Fatalf("punctuation license/verification policy mismatch: %+v", punct)
+	}
+	if err := punct.CheckDownload(Policy{}); !errors.Is(err, speech.ErrForbidden) {
+		t.Fatalf("CheckDownload(unverified punct) = %v, want FORBIDDEN", err)
+	}
+	if err := punct.CheckDownload(Policy{AllowUnverified: true}); err != nil {
+		t.Fatalf("CheckDownload(AllowUnverified punct): %v", err)
+	}
+	if punct.Archive == nil || punct.Archive.SHA256 != "c0d5aa5f8eeb686032345e180bedf39319dc2e0556781c6264bcadba8328a6e1" {
+		t.Fatalf("unexpected punctuation archive: %+v", punct.Archive)
+	}
+	if len(punct.Archive.ExcludePaths) != 3 {
+		t.Fatalf("len(ExcludePaths) = %d, want 3", len(punct.Archive.ExcludePaths))
+	}
+	fileSet := map[string]bool{}
+	for _, f := range punct.Files {
+		fileSet[f.RelativePath] = true
+	}
+	for _, req := range []string{"model.int8.onnx", "tokens.json", "config.yaml", "README.md"} {
+		if !fileSet[req] {
+			t.Fatalf("missing required file %q in punctuation manifest", req)
+		}
+	}
+	for _, excluded := range []string{"add-model-metadata.py", "show-model-input-output.py", "test.py"} {
+		if fileSet[excluded] {
+			t.Fatalf("excluded script %q must not appear in manifest files", excluded)
+		}
 	}
 }
 

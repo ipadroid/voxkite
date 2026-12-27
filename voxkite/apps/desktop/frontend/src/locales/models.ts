@@ -24,7 +24,8 @@ export const modelsMessages = {
       asr_vad: '语音转写',
       tts: '语音朗读',
       text: '文本处理',
-      embedding: '语义向量'
+      embedding: '语义向量',
+      kws: '语音唤醒'
     },
     capabilityGuide: {
       title: '模型使用指南',
@@ -86,6 +87,10 @@ export const modelsMessages = {
       embedding: {
         title: '语义向量 (Embedding)',
         desc: '本地文档与查询语义向量编码'
+      },
+      kws: {
+        title: '语音唤醒 (KWS)',
+        desc: '本地离线唤醒词检测，仅在语音控制中显式开启时监听麦克风'
       }
     },
     basicEmptyAbility: '当前能力暂无已批准的默认模型，可切换「高级模式」查看待审批候选。',
@@ -111,6 +116,8 @@ export const modelsMessages = {
       unloadAria: '释放内存（卸载 {id}，不删除本机文件）',
       autoloadAria: '切换模型 {id} 启动加载',
       detailsAria: '查看模型 {id} 详情',
+      repairAria: '修复下载模型 {id}',
+      verifyAria: '重新校验模型 {id}',
       more: '更多',
       moreAria: '更多操作 {id}'
     },
@@ -145,7 +152,53 @@ export const modelsMessages = {
       autoLoadOn: '已设启动加载',
       autoLoadOff: '启动加载',
       delete: '删除模型文件',
-      details: '详情'
+      details: '详情',
+      openVoiceControl: '前往语音控制',
+      repair: '修复下载',
+      verify: '重新校验',
+      verifying: '正在校验…'
+    },
+    kws: {
+      phases: {
+        off: '已关闭',
+        starting: '启动中',
+        listening: '监听中',
+        paused: '已暂停',
+        error: '异常',
+        installing: '下载中'
+      },
+      reasons: {
+        '': '',
+        model: '唤醒模型未安装或不可用，请先下载模型。',
+        permission: '缺少麦克风权限，请在系统设置中授权后重试。',
+        locked: '当前处于锁屏状态，唤醒监听已暂停。',
+        external: '正在使用外部服务，本地唤醒监听已暂停。',
+        busy: '语音输入正在使用中，唤醒监听已暂停。',
+        playback: '正在朗读或播放音频，唤醒监听已暂停。',
+        device: '麦克风设备不可用，请检查输入设备后重试。',
+        detector: '本地唤醒检测器异常，请重试。',
+        download: '唤醒模型下载失败，请检查网络后重试。',
+        commands: '请先开启「语音指令」总开关后再开启唤醒词。',
+        storage: '本地存储空间不足或无法写入，请清理空间后重试。',
+        unsupported: '当前环境或桌面服务暂不支持唤醒词。'
+      },
+      integrityLabel: '完整性',
+      statusLabel: '唤醒状态',
+      integrity: {
+        valid: '校验通过',
+        missing: '文件缺失',
+        damaged: '文件损坏'
+      },
+      validBadge: '已安装 · 已校验',
+      missingBadge: '未安装',
+      damagedBadge: '文件损坏',
+      independentNote: '用于识别中英文唤醒词。下载不会打开麦克风，请在语音控制中开启或关闭监听。',
+      licenseHint: '文件校验只确认模型完整性。商用和再分发许可尚未确认。',
+      externalNotice: '连接外部服务时只可查看。请切换回本地服务后再下载。',
+      enabledDeleteNotice: '唤醒词监听已启用，请先前往语音控制关闭后再删除模型文件。',
+      installingDeleteNotice: '模型正在下载或安装，请先取消后再删除。',
+      damagedHint: '模型文件未通过校验。请关闭监听后点击「修复下载」，重新下载并校验文件。',
+      openVoiceControlAria: '前往语音控制设置'
     },
     detail: {
       title: '模型详情与操作',
@@ -158,7 +211,15 @@ export const modelsMessages = {
       license: '许可证',
       commercialUse: '商用授权',
       redistribution: '分发策略',
-      sourceUrl: '来源地址',
+      downloadUrl: '实际下载地址',
+      noDownloadUrl: '未提供下载地址',
+      downloadCompanions: '附属文件地址',
+      sourceUrl: '上游来源',
+      copyUrlAria: '复制{label}',
+      copiedUrl: '已复制',
+      copyFailed: '无法访问剪贴板，请手动复制地址。',
+      policyNotice: '该实验模型尚未通过发布验证，当前本地服务不允许自动下载。可使用已通过文件校验的本地模型。',
+      archiveSize: '下载大小',
       compat: '兼容平台',
       sha256: '归档 SHA-256',
       filesTitle: '制品文件清单',
@@ -168,7 +229,7 @@ export const modelsMessages = {
       licenseSectionTitle: '查看模型许可',
       acceptLicensePrefix: '我已阅读并同意遵守模型许可：',
       licenseRequiredError: '下载前必须先勾选确认模型许可协议。',
-      notDownloadableNotice: '该模型未在清单中配置公网下载地址，请将下载好的模型文件放入当前模型目录后点击「刷新状态」即可直接使用。',
+      notDownloadableNotice: '当前服务无法自动下载此模型。请检查模型清单和服务配置。',
       commercialWarningText: '商用提示：上游许可证商用授权待确认（{value}），仅限本地测试或合规评估后使用。',
       unverifiedWarningText: '安全提示：该模型为社区/实验模型，尚未完成仓库合规与哈希审批（unverified），服务端默认策略可能会拒绝自动下载。',
       progressIndeterminate: '正在下载…（未知总字节，校验通过后自动激活）',
@@ -225,7 +286,8 @@ export const modelsMessages = {
       asr_vad: 'Transcription',
       tts: 'Read Aloud',
       text: 'Text Tools',
-      embedding: 'Embedding'
+      embedding: 'Embedding',
+      kws: 'Voice Wake'
     },
     capabilityGuide: {
       title: 'Model guide',
@@ -287,6 +349,10 @@ export const modelsMessages = {
       embedding: {
         title: 'Embeddings',
         desc: 'Local semantic vector encoding for documents and queries'
+      },
+      kws: {
+        title: 'Voice Wake (KWS)',
+        desc: 'Local offline wake-word detection; listens only when explicitly enabled in Voice commands'
       }
     },
     basicEmptyAbility: 'No approved default model for this capability yet. Switch to Advanced Mode to inspect pending candidates.',
@@ -312,6 +378,8 @@ export const modelsMessages = {
       unloadAria: 'Release memory (unload {id} without deleting local files)',
       autoloadAria: 'Toggle auto-load on startup for {id}',
       detailsAria: 'View details for model {id}',
+      repairAria: 'Repair download for model {id}',
+      verifyAria: 'Re-verify model {id}',
       more: 'More',
       moreAria: 'More actions for {id}'
     },
@@ -346,7 +414,53 @@ export const modelsMessages = {
       autoLoadOn: 'Auto-Load On',
       autoLoadOff: 'Auto-Load',
       delete: 'Delete model files',
-      details: 'Details'
+      details: 'Details',
+      openVoiceControl: 'Voice control',
+      repair: 'Repair download',
+      verify: 'Re-verify',
+      verifying: 'Verifying…'
+    },
+    kws: {
+      phases: {
+        off: 'Off',
+        starting: 'Starting',
+        listening: 'Listening',
+        paused: 'Paused',
+        error: 'Error',
+        installing: 'Downloading'
+      },
+      reasons: {
+        '': '',
+        model: 'Wake model is missing or unavailable. Download it first.',
+        permission: 'Microphone permission is missing. Grant it in System Settings and retry.',
+        locked: 'Screen is locked. Wake listening is paused.',
+        external: 'An external service is active. Local wake listening is paused.',
+        busy: 'Voice input is currently active. Wake listening is paused.',
+        playback: 'Read-aloud or audio playback is active. Wake listening is paused.',
+        device: 'Microphone device is unavailable. Check your input device and retry.',
+        detector: 'Local wake detector encountered an error. Please retry.',
+        download: 'Wake model download failed. Check your connection and retry.',
+        commands: 'Turn on Voice commands before enabling the wake word.',
+        storage: 'Insufficient storage or write error. Free some space and retry.',
+        unsupported: 'Wake word is not supported in this environment or service version.'
+      },
+      integrityLabel: 'Integrity',
+      statusLabel: 'Wake status',
+      integrity: {
+        valid: 'Verified',
+        missing: 'Missing',
+        damaged: 'Damaged'
+      },
+      validBadge: 'Installed · Verified',
+      missingBadge: 'Not installed',
+      damagedBadge: 'Damaged',
+      independentNote: 'Detects Chinese and English wake phrases. Downloading leaves the microphone off. Manage listening in Voice control.',
+      licenseHint: 'File checks verify integrity only. Commercial use and redistribution rights are unconfirmed.',
+      externalNotice: 'Read-only while connected to an external service. Switch to the local service to download.',
+      enabledDeleteNotice: 'Wake word listening is enabled. Turn it off in Voice control before deleting the model files.',
+      installingDeleteNotice: 'Model is currently downloading or installing. Cancel first before deleting.',
+      damagedHint: 'Local model files are damaged or failed verification. Use Repair download to re-fetch and verify, or delete after confirmation.',
+      openVoiceControlAria: 'Open Voice control settings'
     },
     detail: {
       title: 'Model Details & Actions',
@@ -359,7 +473,15 @@ export const modelsMessages = {
       license: 'License',
       commercialUse: 'Commercial Use',
       redistribution: 'Redistribution',
-      sourceUrl: 'Source URL',
+      downloadUrl: 'Download URL',
+      noDownloadUrl: 'Not provided',
+      downloadCompanions: 'Companion File URLs',
+      sourceUrl: 'Upstream Source',
+      copyUrlAria: 'Copy {label}',
+      copiedUrl: 'Copied',
+      copyFailed: 'Clipboard unavailable. Please copy the address manually.',
+      policyNotice: 'This experimental model is pending release verification. The local service allows integrity-checked local files only.',
+      archiveSize: 'Download Size',
       compat: 'Compatibility',
       sha256: 'Archive SHA-256',
       filesTitle: 'Artifact Files',
@@ -369,7 +491,7 @@ export const modelsMessages = {
       licenseSectionTitle: 'License Confirmation & Download',
       acceptLicensePrefix: 'I have read and agree to the upstream license for this model:',
       licenseRequiredError: 'You must accept the model license before downloading.',
-      notDownloadableNotice: 'No public download URL is configured for this model. Place the model files into the current model directory and click Refresh to use it.',
+      notDownloadableNotice: 'Automatic download is unavailable. Check the model catalog and service settings.',
       commercialWarningText: 'Commercial notice: upstream commercial authorization is {value}; verify compliance before commercial distribution.',
       unverifiedWarningText: 'Security notice: this model is experimental (unverified) and may be rejected by default daemon admission policy.',
       progressIndeterminate: 'Downloading… (unknown total bytes; activates only after SHA-256 verification)',

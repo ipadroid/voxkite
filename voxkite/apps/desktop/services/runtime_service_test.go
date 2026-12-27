@@ -10,10 +10,13 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"sync"
 	"syscall"
 	"testing"
 	"time"
+
+	"github.com/ipadroid/voxkite/apps/desktop/preferences"
 )
 
 func buildRealVoxkiteBinary(t *testing.T) (voxkiteBin, workerBin, catalogPath string) {
@@ -1095,4 +1098,397 @@ func boolValueForTest(p *bool) bool {
 		return false
 	}
 	return *p
+}
+
+// buildFakeDaemonForProtectionTests 编译一个极简可控假守护进程，不依赖 Core 分支的 protection 字段校验。
+func buildFakeDaemonForProtectionTests(t *testing.T) string {
+	t.Helper()
+	srcDir := t.TempDir()
+	binPath := filepath.Join(srcDir, "fake-voxkite")
+	src := `package main
+
+import (
+	"encoding/json"
+	"flag"
+	"fmt"
+	"net"
+	"net/http"
+	"os"
+	"os/signal"
+	"path/filepath"
+	"strings"
+	"syscall"
+)
+
+func main() {
+	if len(os.Args) < 2 || os.Args[1] != "serve" {
+		os.Exit(2)
+	}
+	fs := flag.NewFlagSet("serve", flag.ExitOnError)
+	host := fs.String("host", "127.0.0.1", "")
+	port := fs.Int("port", 0, "")
+	tokenFile := fs.String("token-file", "", "")
+	cfgFile := fs.String("config", "", "")
+	_ = fs.String("runtime", "", "")
+	_ = fs.String("worker-path", "", "")
+	_ = fs.String("model-cache", "", "")
+	_ = fs.String("catalog", "", "")
+	if err := fs.Parse(os.Args[2:]); err != nil {
+		os.Exit(2)
+	}
+
+	if os.Getenv("FAKE_REJECT_PROTECTION_OFF") == "1" && *cfgFile != "" {
+		raw, err := os.ReadFile(*cfgFile)
+		if err != nil || strings.Contains(string(raw), "protection: \"off\"") {
+			os.Exit(1)
+		}
+	}
+
+	if os.Getenv("FAKE_FAIL_START") == "1" {
+		os.Exit(1)
+	}
+	if failMarker := os.Getenv("FAKE_FAIL_ON_MARKER"); failMarker != "" {
+		if _, err := os.Stat(failMarker); err == nil {
+			os.Exit(1)
+		}
+	}
+	if countFile := os.Getenv("FAKE_START_LOG"); countFile != "" {
+		f, err := os.OpenFile(countFile, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
+		if err != nil {
+			os.Exit(1)
+		}
+		if _, err := fmt.Fprintf(f, "%s\n", *cfgFile); err != nil {
+			_ = f.Close()
+			os.Exit(1)
+		}
+		if err := f.Close(); err != nil {
+			os.Exit(1)
+		}
+	}
+
+	if err := os.MkdirAll(filepath.Dir(*tokenFile), 0o700); err != nil {
+		os.Exit(1)
+	}
+	tokBytes, err := json.Marshal(map[string]string{
+		"inference": "inf-tok",
+		"admin":     "adm-tok",
+	})
+	if err != nil {
+		os.Exit(1)
+	}
+	if err := os.WriteFile(*tokenFile, tokBytes, 0o600); err != nil {
+		os.Exit(1)
+	}
+
+	ln, err := net.Listen("tcp", fmt.Sprintf("%s:%d", *host, *port))
+	if err != nil {
+		os.Exit(1)
+	}
+	mux := http.NewServeMux()
+	mux.HandleFunc("/healthz", func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte("{\"status\":\"ok\"}"))
+	})
+	mux.HandleFunc("/readyz", func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte("{\"status\":\"ok\"}"))
+	})
+	mux.HandleFunc("/v1/models", func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte("{\"models\":[]}"))
+	})
+	mux.HandleFunc("/v1/system/resources", func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte("{\"audio_budget\":{\"total_bytes\":100,\"used_bytes\":0,\"free_bytes\":100,\"active_leases\":0}}"))
+	})
+	srv := &http.Server{Handler: mux}
+	go func() { _ = srv.Serve(ln) }()
+
+	sigCh := make(chan os.Signal, 1)
+	signal.Notify(sigCh, syscall.SIGTERM, syscall.SIGINT)
+	<-sigCh
+	_ = srv.Close()
+}
+`
+	if err := os.WriteFile(filepath.Join(srcDir, "go.mod"), []byte("module fake\n\ngo 1.21\n"), 0o600); err != nil {
+		t.Fatalf("write fake daemon go.mod: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(srcDir, "main.go"), []byte(src), 0o600); err != nil {
+		t.Fatalf("write fake daemon src: %v", err)
+	}
+	cmd := exec.Command("go", "build", "-o", binPath, ".")
+	cmd.Dir = srcDir
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("build fake daemon failed: %v\n%s", err, string(out))
+	}
+	return binPath
+}
+
+func TestWriteManagedServeConfigRewriteProtection(t *testing.T) {
+	dataDir := t.TempDir()
+
+	// strict 或空值时可省略 protection 键（兼容未支持该键的 Core）
+	for _, prot := range []string{"", "strict"} {
+		path, err := writeManagedServeConfigWithProtection(dataDir, "300s", "300s", "", false, false, "", prot)
+		if err != nil {
+			t.Fatalf("writeManagedServeConfigWithProtection(%q) failed: %v", prot, err)
+		}
+		raw, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatalf("read yaml: %v", err)
+		}
+		if containsStr(string(raw), "protection:") {
+			t.Fatalf("strict/empty protection must be omitted for compat, got:\n%s", raw)
+		}
+	}
+
+	// balanced 时必须显式写入 text.cleanup.protection: balanced
+	path, err := writeManagedServeConfigWithProtection(dataDir, "300s", "300s", "", false, false, "", "balanced")
+	if err != nil {
+		t.Fatalf("writeManagedServeConfigWithProtection(balanced) failed: %v", err)
+	}
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("read yaml: %v", err)
+	}
+	if !containsAll(string(raw), "text:\n  cleanup:", "    protection: balanced") {
+		t.Fatalf("balanced protection missing in managed-serve.yaml:\n%s", raw)
+	}
+}
+
+func TestApplyRewriteProtectionLifecycleTransactions(t *testing.T) {
+	fakeBin := buildFakeDaemonForProtectionTests(t)
+
+	t.Run("stopped service does not force start and applies on next start", func(t *testing.T) {
+		tmp := t.TempDir()
+		mgr, err := preferences.NewManager(filepath.Join(tmp, "prefs"))
+		if err != nil {
+			t.Fatalf("NewManager: %v", err)
+		}
+		prefSvc := NewPreferenceService(mgr, nil)
+		port, _ := allocateLoopbackPort()
+		rt := NewRuntimeService(RuntimeConfig{
+			DataDir:          filepath.Join(tmp, "data"),
+			VoxkiteConfigDir: filepath.Join(tmp, "cfg"),
+			VoxkiteBinary:    fakeBin,
+			ExternalPort:     port,
+			StartupTimeout:   10 * time.Second,
+		})
+		rt.SetPreferenceService(prefSvc)
+		prefSvc.SetPerformanceApplier(func(profile string, idleEnabled bool, idleSeconds int, keepResident bool) error {
+			_, err := rt.ApplyPerformancePreferences(profile, idleEnabled, idleSeconds, keepResident)
+			return err
+		})
+
+		p, _ := prefSvc.GetPreferences()
+		p.TextProcessing.RewriteProtection = "balanced"
+		if _, err := prefSvc.SavePreferences(p); err != nil {
+			t.Fatalf("SavePreferences(balanced) when stopped: %v", err)
+		}
+		if snap := rt.Snapshot(); snap.Ownership != OwnershipNone || snap.PID != 0 {
+			t.Fatalf("stopped service must not force start: %+v", snap)
+		}
+
+		snap, err := rt.StartManaged(false)
+		if err != nil {
+			t.Fatalf("StartManaged: %v", err)
+		}
+		defer func() { _, _ = rt.StopManaged() }()
+		if snap.Ownership != OwnershipManaged || snap.PID <= 0 {
+			t.Fatalf("unexpected snap after StartManaged: %+v", snap)
+		}
+		raw, err := os.ReadFile(filepath.Join(rt.cfg.DataDir, "managed-serve.yaml"))
+		if err != nil {
+			t.Fatalf("read managed-serve.yaml: %v", err)
+		}
+		if !containsStr(string(raw), "    protection: balanced") {
+			t.Fatalf("next start did not apply balanced protection:\n%s", raw)
+		}
+	})
+
+	t.Run("default mode change does not restart; strategy and model together restart once", func(t *testing.T) {
+		tmp := t.TempDir()
+		startLog := filepath.Join(tmp, "starts.log")
+		t.Setenv("FAKE_START_LOG", startLog)
+
+		mgr, err := preferences.NewManager(filepath.Join(tmp, "prefs"))
+		if err != nil {
+			t.Fatalf("NewManager: %v", err)
+		}
+		prefSvc := NewPreferenceService(mgr, nil)
+		port, _ := allocateLoopbackPort()
+		rt := NewRuntimeService(RuntimeConfig{
+			DataDir:          filepath.Join(tmp, "data"),
+			VoxkiteConfigDir: filepath.Join(tmp, "cfg"),
+			VoxkiteBinary:    fakeBin,
+			ExternalPort:     port,
+			StartupTimeout:   10 * time.Second,
+		})
+		rt.SetPreferenceService(prefSvc)
+		prefSvc.SetPerformanceApplier(func(profile string, idleEnabled bool, idleSeconds int, keepResident bool) error {
+			_, err := rt.ApplyPerformancePreferences(profile, idleEnabled, idleSeconds, keepResident)
+			return err
+		})
+
+		snap1, err := rt.StartManaged(false)
+		if err != nil {
+			t.Fatalf("StartManaged: %v", err)
+		}
+		defer func() { _, _ = rt.StopManaged() }()
+
+		// 仅改 DefaultMode：不重启
+		p, _ := prefSvc.GetPreferences()
+		p.TextProcessing.DefaultMode = "smart"
+		if _, err := prefSvc.SavePreferences(p); err != nil {
+			t.Fatalf("SavePreferences(DefaultMode=smart): %v", err)
+		}
+		if snap := rt.Snapshot(); snap.PID != snap1.PID {
+			t.Fatalf("DefaultMode change must not restart daemon: pid %d -> %d", snap1.PID, snap.PID)
+		}
+
+		// 同时改策略与模型：只重启一次
+		p, _ = prefSvc.GetPreferences()
+		p.TextProcessing.RewriteProtection = "balanced"
+		p.Audio.LLMModel = "qwen3.5-0.8b-q4-k-m"
+		if _, err := prefSvc.SavePreferences(p); err != nil {
+			t.Fatalf("SavePreferences(strategy+model): %v", err)
+		}
+		snap2 := rt.Snapshot()
+		if snap2.PID == snap1.PID || snap2.PID <= 0 {
+			t.Fatalf("expected single restart with new PID, got old=%d new=%d", snap1.PID, snap2.PID)
+		}
+		logBytes, err := os.ReadFile(startLog)
+		if err != nil {
+			t.Fatalf("read start log: %v", err)
+		}
+		lines := strings.Split(strings.TrimSpace(string(logBytes)), "\n")
+		if len(lines) != 2 {
+			t.Fatalf("expected exactly 2 starts (initial + 1 combined restart), got %d:\n%s", len(lines), string(logBytes))
+		}
+		raw, err := os.ReadFile(filepath.Join(rt.cfg.DataDir, "managed-serve.yaml"))
+		if err != nil {
+			t.Fatalf("read managed-serve.yaml: %v", err)
+		}
+		if !containsAll(string(raw), "model: qwen3.5-0.8b-q4-k-m", "    protection: balanced") {
+			t.Fatalf("combined restart did not write both model and protection:\n%s", raw)
+		}
+		st, err := readManagedState(rt.cfg.DataDir)
+		if err != nil {
+			t.Fatalf("readManagedState: %v", err)
+		}
+		if st.RewriteProtection != "balanced" {
+			t.Fatalf("ManagedRuntimeState.RewriteProtection = %q, want balanced", st.RewriteProtection)
+		}
+	})
+
+	t.Run("managed busy rejects and start failure rolls back", func(t *testing.T) {
+		fake := &d07FakeServer{leases: 1}
+		pid, done, cleanup := d07SpawnFakeChild(t)
+		defer cleanup()
+		rt, _ := d07FakeRuntime(t, fake, pid, done, OwnershipManaged)
+		rt.mu.Lock()
+		rt.cfg.VoxkiteBinary = fakeBin
+		rt.mu.Unlock()
+
+		mgr, err := preferences.NewManager(filepath.Join(t.TempDir(), "prefs"))
+		if err != nil {
+			t.Fatalf("NewManager: %v", err)
+		}
+		prefSvc := NewPreferenceService(mgr, nil)
+		rt.SetPreferenceService(prefSvc)
+		prefSvc.SetPerformanceApplier(func(profile string, idleEnabled bool, idleSeconds int, keepResident bool) error {
+			_, err := rt.ApplyPerformancePreferences(profile, idleEnabled, idleSeconds, keepResident)
+			return err
+		})
+
+		// BUSY 拒绝，不杀原进程且偏好回滚
+		p, _ := prefSvc.GetPreferences()
+		p.TextProcessing.RewriteProtection = "balanced"
+		if _, err := prefSvc.SavePreferences(p); err == nil || d07ErrorCode(t, err) != "BUSY" {
+			t.Fatalf("expected BUSY, got %v", err)
+		}
+		if !isProcessAlive(pid) {
+			t.Fatalf("BUSY killed managed child")
+		}
+		if got := mgr.GetPreferences().TextProcessing.RewriteProtection; got != "strict" {
+			t.Fatalf("BUSY did not roll back preference: %q", got)
+		}
+
+		// 租约清零，但新启动失败：回滚策略并尝试恢复原服务
+		fake.setLeases(0)
+		failMarker := filepath.Join(t.TempDir(), "fail-start")
+		if err := os.WriteFile(failMarker, []byte("1"), 0o600); err != nil {
+			t.Fatalf("write fail marker: %v", err)
+		}
+		t.Setenv("FAKE_FAIL_ON_MARKER", failMarker)
+		go func() {
+			time.Sleep(150 * time.Millisecond)
+			_ = os.Remove(failMarker)
+		}()
+		if _, err := prefSvc.SavePreferences(p); err == nil {
+			t.Fatalf("expected SavePreferences failure when new daemon fails to start")
+		}
+		defer func() { _, _ = rt.StopManaged() }()
+		if got := mgr.GetPreferences().TextProcessing.RewriteProtection; got != "strict" {
+			t.Fatalf("start failure did not roll back preference: %q", got)
+		}
+		rt.mu.RLock()
+		gotProt := rt.rewriteProtection
+		rt.mu.RUnlock()
+		if gotProt != "strict" {
+			t.Fatalf("start failure did not roll back runtime rewriteProtection: %q", gotProt)
+		}
+	})
+
+	t.Run("external service records pending without restart and applies on next managed start", func(t *testing.T) {
+		fake := &d07FakeServer{leases: 0}
+		pid, done, cleanup := d07SpawnFakeChild(t)
+		defer cleanup()
+		rt, _ := d07FakeRuntime(t, fake, pid, done, OwnershipExternal)
+		rt.mu.Lock()
+		rt.cfg.VoxkiteBinary = fakeBin
+		rt.mu.Unlock()
+
+		mgr, err := preferences.NewManager(filepath.Join(t.TempDir(), "prefs"))
+		if err != nil {
+			t.Fatalf("NewManager: %v", err)
+		}
+		prefSvc := NewPreferenceService(mgr, nil)
+		rt.SetPreferenceService(prefSvc)
+		prefSvc.SetPerformanceApplier(func(profile string, idleEnabled bool, idleSeconds int, keepResident bool) error {
+			_, err := rt.ApplyPerformancePreferences(profile, idleEnabled, idleSeconds, keepResident)
+			return err
+		})
+
+		p, _ := prefSvc.GetPreferences()
+		p.TextProcessing.RewriteProtection = "balanced"
+		if _, err := prefSvc.SavePreferences(p); err != nil {
+			t.Fatalf("SavePreferences(external): %v", err)
+		}
+		if !isProcessAlive(pid) {
+			t.Fatalf("external process must not be killed")
+		}
+		if rt.pendingPerformance == nil || rt.pendingPerformance.rewriteProtection != "balanced" {
+			t.Fatalf("pendingPerformance missing balanced rewriteProtection: %+v", rt.pendingPerformance)
+		}
+
+		// 模拟外部服务退出，转入受管启动时应消费 pendingPerformance
+		rt.mu.Lock()
+		rt.snapshot.Ownership = OwnershipNone
+		rt.snapshot.PID = 0
+		rt.client = nil
+		rt.mu.Unlock()
+
+		snap, err := rt.StartManaged(false)
+		if err != nil {
+			t.Fatalf("StartManaged after external: %v", err)
+		}
+		defer func() { _, _ = rt.StopManaged() }()
+		if snap.Ownership != OwnershipManaged {
+			t.Fatalf("expected OwnershipManaged, got %v", snap.Ownership)
+		}
+		raw, err := os.ReadFile(filepath.Join(rt.cfg.DataDir, "managed-serve.yaml"))
+		if err != nil {
+			t.Fatalf("read managed-serve.yaml: %v", err)
+		}
+		if !containsStr(string(raw), "    protection: balanced") {
+			t.Fatalf("pending balanced protection not applied on next managed start:\n%s", raw)
+		}
+	})
 }

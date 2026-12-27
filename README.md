@@ -29,16 +29,19 @@ worker 子进程里做语音转写（ASR + VAD）、语音合成（TTS）、文�
 
 ## 本机模型清单
 
-截至 2026-12-12，当前 Demo 缓存安装了 12 个模型版本，清单文件合计约 **4.35 GiB**。
+截至 2026-12-15，当前本机持久模型库安装了 16 个模型版本，清单文件合计约 **5.23 GiB**（5,351.53 MiB）。
 下表大小以 `models/catalog.json` 列出的安装文件字节数为准，单位为 MiB（1 MiB = 1,048,576 字节）。
 完整版本、上游下载地址、文件名和 SHA-256 见[模型清单](voxkite/models/catalog.json)。
 表中的提交哈希使用短写，实际目录使用完整值。
 
 | 功能 | 模型 · Voxkite ID | 版本或制品修订 | 格式 / 量化 | 大小 |
 | --- | --- | --- | --- | ---: |
-| 离线转写，支持中英日韩粤，当前 Demo 默认 | SenseVoice Small · `sensevoice-int8` | `2024-07-17` | ONNX / INT8 | 229.36 MiB |
+| 离线转写，支持中英日韩粤，当前默认 | SenseVoice Small · `sensevoice-int8` | `2024-07-17` | ONNX / INT8 | 229.36 MiB |
 | 离线多语转写，可与 SenseVoice 对比 | Parakeet TDT 0.6B v3 · `parakeet-tdt-0.6b-v3-int8` | `asr-models-719769366` | ONNX / INT8 | 639.52 MiB |
-| 中英真流式麦克风转写（Embedded） | Sherpa Zipformer Small · `zipformer-streaming-zh-en` | 2023-02-16，资产 `asr-models-157661357` | ONNX / FP32 | 109.90 MiB |
+| 离线中英带标点转写（文件、听写与分段字幕） | X-ASR Zipformer · `x-asr-zipformer-zh-en-punct-int8` | `2026-06-03` | ONNX / INT8 | 166.86 MiB |
+| 中英真流式字幕（Embedded / 桌面端实时字幕） | Sherpa Zipformer Small · `zipformer-streaming-zh-en` | 2023-02-16，资产 `asr-models-157661357` | ONNX / FP32 | 109.90 MiB |
+| 中英带标点真流式字幕（160ms 分块） | X-ASR Streaming Zipformer 160ms · `x-asr-160ms-streaming-zipformer-zh-en-punct-int8` | `2026-06-05` | ONNX / INT8 | 161.39 MiB |
+| 中英带标点真流式字幕（480ms 分块） | X-ASR Streaming Zipformer 480ms · `x-asr-480ms-streaming-zipformer-zh-en-punct-int8` | `2026-06-05` | ONNX / INT8 | 161.39 MiB |
 | 检测语音和停顿，为离线转写分段 | Silero VAD · `silero-vad` | `v4` | ONNX / FP32 | 0.62 MiB |
 | 中英语音合成，24 kHz，103 个声线 | Kokoro 82M · `kokoro-int8-multi-lang-v1_1` | `v1_1` | ONNX / INT8 | 205.26 MiB |
 | 中英语音合成，可选非量化版 | Kokoro 82M · `kokoro-multi-lang-v1_1` | `v1_1` | ONNX / FP32 | 406.82 MiB |
@@ -62,12 +65,12 @@ worker 子进程里做语音转写（ASR + VAD）、语音合成（TTS）、文�
 
 | 子目录 | 内容 |
 | --- | --- |
-| `store/<模型 ID>/<完整版本>/` | Demo 和 CLI 实际读取的已安装模型 |
-| `by-task/{asr,vad,tts,llm,embedding}/` | 按用途浏览的入口，链接到 `store/`，共用同一份权重 |
-| `archives/{asr,tts}/` | SenseVoice、Parakeet、Zipformer 和 Kokoro 的原始下载包，可用于离线重装 |
+| `store/<模型 ID>/<完整版本>/` | 桌面端默认复用目录、Demo 和 CLI（指定 `--model-cache`）实际读取的已安装模型 |
+| `by-task/{asr,vad,tts,llm,embedding}/` | 按用途浏览的入口，链接到 `store/`（当前涵盖早期 13 个模型，新增 X-ASR 模型位于 `store/`） |
+| `archives/{asr,tts}/` | SenseVoice、Parakeet、Zipformer 和 Kokoro（INT8 / FP32）的原始下载包，可用于离线重装 |
 | `experimental/asr/` | transcribe.cpp 实验用 SenseVoice Small GGUF Q8_0（240.98 MiB，转换基于 `3eb3b4e`） |
 | `runtime-backup/` | llama.cpp b13051 本机运行时备份 |
-| `catalog.json` | 当前 Demo 使用的模型清单快照 |
+| `catalog.json` | 本机模型库同步的模型清单快照（与仓库 `voxkite/models/catalog.json` 一致） |
 
 运行命令时把 `--model-cache` 指向 `store/`。在 Finder 中按 `⌘⇧G`，输入
 `~/Library/Application Support/Voxkite/model-library/by-task` 可按用途查看。
@@ -82,6 +85,25 @@ LIBRARY="$BASE/model-library"
 Demo 的启动脚本、配置和凭据都在 `$BASE/demo/`。如果默认缓存中的 llama.cpp
 运行时被清理，可先用 `ditto "$LIBRARY/runtime-backup" "$HOME/Library/Caches/voxkite/runtime"`
 从备份恢复，再启动 Demo。其他机器可按下方步骤新建自己的模型库。
+
+### 模型管理、目录与更新逻辑
+
+- **存储路径与 Catalog 解析**：
+  - 桌面端（`VoxkiteDesktop`）优先读取 `VOXKITE_MODEL_CACHE` 与偏好 `general.modelCacheDir`，macOS 默认复用 `~/Library/Application Support/Voxkite/model-library/store`；可在桌面端「模型管理」页面查看、切换或恢复默认目录，修改受管服务目录时会自动优雅重启受管 Daemon 使其生效。
+  - CLI（`voxkite`）默认使用 `VOXKITE_MODEL_CACHE` 或系统缓存目录（macOS 为 `~/Library/Caches/voxkite/models`）；使用本机持久模型库时通过 `--model-cache` 指向 `store/`。
+  - 桌面端与打包应用（`package-macos.sh`）优先使用 `.app` 内置的 `Contents/Resources/catalog.json`（构建时从 `voxkite/models/catalog.json` 同步），开发态兜底读取工作目录的 `models/catalog.json`；CLI 可通过 `--catalog` 或 `VOXKITE_CATALOG` 指定清单。
+- **桌面端离线导入**
+  打开「模型管理 → 导入本地模型」，选择官方压缩包、模型文件或完整文件夹。若模型有附属文件（如 Silero 的 LICENSE），请把它们一起放在同一目录。也可打开导入目录，放入文件后重新扫描。核对识别结果并同意许可后，点击「确认导入」。应用会按清单再次校验并写入模型库，保留源文件，不自动加载或切换模型。无法匹配的文件不会安装。唤醒模型仍通过专用安装入口管理。
+- **更新模型清单**
+  「刷新状态」只查询当前模型。「刷新清单」才会联网获取 HTTPS 清单及其签名。更换清单地址不会更换受信任的发布公钥。只接受已验证、许可明确且不覆盖已有模型的新增条目，不会下载模型。若有新增，完成当前任务后退出并重开应用，在高级模式查看。若后台服务仍在使用旧清单，按提示重启本地服务。外部独立服务不受影响。
+- **普通模式与高级模式准入**：
+  - 桌面端普通模式仅展示 `verification: verified` 且列入基础准入白名单的模型（`silero-vad`、`sensevoice-int8`、`kokoro-int8-multi-lang-v1_1`、`kokoro-multi-lang-v1_1`、`qwen3-0.6b-q4-k-m`、`qwen2.5-0.5b-instruct-q4-k-m`、`qwen3-0.6b-q8_0`）；开启「高级模式」后展示 `catalog.json` 中的全部真实条目（含 `unverified` 候选）。
+- **流式字幕与离线 ASR 隔离及清单自动匹配**：
+  - 带有 `true_streaming` 能力的流式模型（`zipformer-streaming-zh-en`、`x-asr-160ms-streaming-zipformer-zh-en-punct-int8`、`x-asr-480ms-streaming-zipformer-zh-en-punct-int8`）在桌面端与偏好校验中单列为「实时字幕（`audio.captionModel`）」，不可用于普通离线识别或听写；离线模型 `x-asr-zipformer-zh-en-punct-int8` 可用于文件转写、普通识别、听写与分段实时字幕。
+  - 在线 transducer 模型支持从 `catalog.json` 文件清单自动解析 `encoder*.onnx`、`decoder*.onnx`、`joiner*.onnx` 与 `tokens.txt` 四件套文件名，兼容不同制品命名。
+- **下载、导入、校验与生命周期管理**：
+  - 桌面端安装前要求用户显式确认许可协议（未确认拒绝下载并返回 `LICENSE_NOT_ACCEPTED`），通过 Daemon `/v1/models/{id}/download` 异步拉取并推送进度；本地检测优先检查 `<cacheDir>/<modelID>/<version>`（兼容 `<cacheDir>/<modelID>`），自动忽略 `.lock`、`.tmp`、`.part` 及隐藏临时文件。
+  - CLI `voxkite models pull` 默认拒绝 `unverified` 与 `blocked` 模型（除非配置 `models.allow_unverified: true`）；`voxkite models import <path> --model <id>` 支持离线导入（`unverified` 模型要求在 `catalog.json` 中记录 `evidence`）。所有安装均经 staging 逐文件校验大小与 SHA-256 后原子落盘，并由跨进程 `<version>.lock` 文件锁保护；桌面端支持加载/卸载、自加载配置、一键释放空闲模型及调用 `voxkite models remove` 安全删除已卸载模型。
 
 ## 第一次跑通（照抄，真实识别）
 
@@ -175,8 +197,7 @@ WebSocket 与页面流程，**不证明识别质量**。手册中凡写“真实
 
 ## 功能与限制（摘要）
 
-- ASR/VAD：SenseVoice 和 Parakeet 使用 Silero 分段，支持 WAV 和
-  WebSocket 分段转写。Embedded 的麦克风面板可选 Zipformer 中英真流式。
+- ASR/VAD：离线转写支持 SenseVoice、Parakeet 与 X-ASR Zipformer（带中英标点），使用 Silero VAD 分段，支持 WAV 与 WebSocket 分段转写；真流式实时字幕支持 Sherpa Zipformer（`zipformer-streaming-zh-en`）及 X-ASR 160ms / 480ms 流式 Zipformer（带中英标点）。
 - TTS：Kokoro（`tts.enabled: true` 才挂载），返回 WAV。
 - Rewrite：`text.cleanup.enabled: true` + 本地 LLM 托管运行时；
   失败时后端回退原文并给出 warnings，不会静默改写原文。

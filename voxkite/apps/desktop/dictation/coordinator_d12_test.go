@@ -65,7 +65,9 @@ func TestD12ResolveFrozenTextMode(t *testing.T) {
 		{"no resolver keeps global smart", "smart", trusted, SessionProfile{}, false, "smart"},
 		{"hit raw overrides global smart", "smart", trusted, SessionProfile{Matched: true, TextMode: "raw"}, true, "raw"},
 		{"hit smart explicit kept", "fast", trusted, SessionProfile{Matched: true, TextMode: "smart"}, true, "smart"},
-		{"miss forces fast", "smart", trusted, SessionProfile{Matched: false, FallbackReason: "no_matching_profile"}, true, "fast"},
+		{"miss with no_matching_profile inherits global smart", "smart", trusted, SessionProfile{Matched: false, FallbackReason: "no_matching_profile"}, true, "smart"},
+		{"miss with no_matching_profile inherits global rewrite", "rewrite", trusted, SessionProfile{Matched: false, FallbackReason: "no_matching_profile"}, true, "rewrite"},
+		{"miss without no_matching_profile forces fast", "rewrite", trusted, SessionProfile{Matched: false, FallbackReason: "profile_manager_unavailable"}, true, "fast"},
 		{"untrusted forces fast even if resolver says smart", "smart", untrusted, SessionProfile{Matched: true, TextMode: "smart"}, true, "fast"},
 		{"secure forces fast", "rewrite", secure, SessionProfile{Matched: true, TextMode: "rewrite"}, true, "fast"},
 	}
@@ -108,8 +110,8 @@ func TestD12ProfileHitRawOverridesGlobalSmart(t *testing.T) {
 	}
 }
 
-// 未命中：强制 Fast，绝不调用 LLM（即使全局 Smart）。
-func TestD12ProfileMissForcesFastNoLLM(t *testing.T) {
+// 可信且已识别应用明确 no_matching_profile：正常继承全局模式（如全局 Smart 则末尾调用一次 LLM）。
+func TestD12ProfileMissInheritsGlobalMode(t *testing.T) {
 	speech := &d06Speech{detailed: true, rawText: "raw 123。", selectedText: "123."}
 	rewrite := &fakeRewriteRunner{}
 	resolver := &d12Resolver{profile: SessionProfile{Matched: false, FallbackReason: "no_matching_profile"}}
@@ -118,11 +120,14 @@ func TestD12ProfileMissForcesFastNoLLM(t *testing.T) {
 	coord := d12Coordinator(t, cfg, speech, rewrite, d12ValidFocus(), &d06Deliverer{}, resolver)
 
 	snap := d06RunSession(t, coord)
-	if snap.TextMode != "fast" || snap.SelectedText != "123." {
-		t.Fatalf("miss must freeze fast: mode=%q selected=%q", snap.TextMode, snap.SelectedText)
+	if got := speech.lastStartMode(); got != "fast" {
+		t.Fatalf("smart realtime must stay fast, got %q", got)
 	}
-	if rewrite.calls.Load() != 0 {
-		t.Fatalf("miss must not call LLM, calls=%d", rewrite.calls.Load())
+	if snap.TextMode != "smart" || snap.ActualMode != "smart" || !strings.Contains(snap.SelectedText, "[LLM:smart]") {
+		t.Fatalf("no_matching_profile must inherit global smart: mode=%q actual=%q selected=%q", snap.TextMode, snap.ActualMode, snap.SelectedText)
+	}
+	if rewrite.calls.Load() != 1 {
+		t.Fatalf("inherited smart must call LLM once, calls=%d", rewrite.calls.Load())
 	}
 }
 

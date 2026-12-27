@@ -1,9 +1,11 @@
 <script setup lang="ts">
 import { LOCAL_PARAKEET_ID } from '@/types/models'
-import { computed, nextTick, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import {
   AlertTriangle,
+  Check,
+  Copy,
   Download,
   ExternalLink,
   FileCheck2,
@@ -40,6 +42,7 @@ const emit = defineEmits<{
   (e: 'load', id: string): void
   (e: 'unload', id: string): void
   (e: 'delete', id: string): void
+  (e: 'verify', id: string): void
 }>()
 
 const { locale } = useI18n()
@@ -49,6 +52,38 @@ const confirmDeleteOpen = ref(false)
 const localLicenseWarning = ref('')
 const dialogRef = ref<HTMLElement | null>(null)
 const deletePending = ref(false)
+const copiedKey = ref('')
+const copyFailed = ref(false)
+let copyResetTimer: ReturnType<typeof setTimeout> | null = null
+
+function clearCopyResetTimer() {
+  if (copyResetTimer !== null) {
+    clearTimeout(copyResetTimer)
+    copyResetTimer = null
+  }
+}
+
+async function copyUrl(url: string, key: string) {
+  if (!url) return
+  clearCopyResetTimer()
+  copiedKey.value = ''
+  copyFailed.value = false
+  try {
+    await navigator.clipboard.writeText(url)
+    copiedKey.value = key
+    clearCopyResetTimer()
+    copyResetTimer = setTimeout(() => {
+      if (copiedKey.value === key) copiedKey.value = ''
+      copyResetTimer = null
+    }, 1500)
+  } catch {
+    copyFailed.value = true
+  }
+}
+
+onBeforeUnmount(() => {
+  clearCopyResetTimer()
+})
 
 interface DeleteSnapshot {
   id: string
@@ -100,6 +135,9 @@ watch(
       deleteSnapshot.value = null
       deletePending.value = false
       localLicenseWarning.value = ''
+      copiedKey.value = ''
+      copyFailed.value = false
+      clearCopyResetTimer()
     }
   }
 )
@@ -111,6 +149,9 @@ watch(
     if (confirmDeleteOpen.value || deletePending.value) return
     deleteSnapshot.value = null
     localLicenseWarning.value = ''
+    copiedKey.value = ''
+    copyFailed.value = false
+    clearCopyResetTimer()
   }
 )
 
@@ -171,15 +212,78 @@ const isDownloading = computed(() => {
   return st === 'queued' || st === 'downloading' || st === 'verifying'
 })
 
+const isKws = computed(() =>
+  props.detail?.abilityGroup === 'kws' || props.detail?.task === 'kws'
+)
+
+const canDeleteWake = computed(() => Boolean(props.detail?.canDelete && !props.detail.wakeEnabled &&
+  !props.detail.leaseProtected && !props.externalOwnership && !isDownloading.value && props.detail.wakePhase !== 'installing'))
+const wakePercent = computed(() => {
+  const progress = effectiveProgress.value
+  if (!isKws.value || !progress || progress.bytesTotal <= 0) return null
+  return Math.min(100, Math.round(100 * progress.bytesDone / progress.bytesTotal))
+})
+const isDamaged = computed(() => isKws.value && props.detail?.integrity === 'damaged')
+
+const kwsPhaseText = computed(() => {
+  const phase = props.detail?.wakePhase
+  if (!phase) return msg.value.overview.unknown
+  return (msg.value.kws.phases as Record<string, string>)[phase] ?? phase
+})
+
+const kwsReasonText = computed(() => {
+  const reason = props.detail?.wakeReason
+  if (!reason) return ''
+  return (msg.value.kws.reasons as Record<string, string>)[reason] ?? reason
+})
+
+const integrityText = computed(() => {
+  const integrity = props.detail?.integrity
+  if (!integrity) return ''
+  return (msg.value.kws.integrity as Record<string, string>)[integrity] ?? integrity
+})
+
 const isFailed = computed(() => {
   return (
     effectiveProgress.value?.stage === 'failed' ||
     props.detail?.state === 'FAILED' ||
-    props.detail?.state === 'failed'
+    props.detail?.state === 'failed' ||
+    isDamaged.value ||
+    (isKws.value && props.detail?.wakePhase === 'error')
   )
 })
 
+const urlMetadata = computed(() => {
+  // 按实际下载地址 -> 附属文件地址 -> 上游来源的优先级去重，相同地址只显示一次
+  const seen = new Set<string>()
+  const downloadUrl = (props.detail?.downloadUrl ?? '').trim()
+  if (downloadUrl) {
+    seen.add(downloadUrl)
+  }
+
+  const companions: Array<{ relativePath: string; url: string }> = []
+  for (const item of props.detail?.downloadCompanions ?? []) {
+    const url = (item.url ?? '').trim()
+    if (!url || seen.has(url)) continue
+    seen.add(url)
+    companions.push({ relativePath: item.relativePath, url })
+  }
+
+  const rawSourceUrl = (props.detail?.sourceUrl ?? '').trim()
+  const sourceUrl = rawSourceUrl && !seen.has(rawSourceUrl) ? rawSourceUrl : ''
+
+  return { downloadUrl, companions, sourceUrl }
+})
+
+const hasAnyUrlSection = computed(
+  () =>
+    Boolean(urlMetadata.value.downloadUrl) ||
+    urlMetadata.value.companions.length > 0 ||
+    Boolean(urlMetadata.value.sourceUrl)
+)
+
 const isInstalled = computed(() => {
+  if (isKws.value) return props.detail?.integrity === 'valid'
   const st = props.detail?.state ?? ''
   return props.detail?.installedOnDisk || st !== '' && st !== 'ABSENT' && st !== 'not_installed' && st !== 'unknown'
 })
@@ -210,7 +314,7 @@ function openDeleteConfirm() {
 
 function handleInstallClick() {
   if (!props.detail) return
-  if (!props.acceptedLicense) {
+  if ((!isKws.value || props.detail.requiresLicenseConfirm) && !props.acceptedLicense) {
     localLicenseWarning.value = msg.value.detail.licenseRequiredError
     return
   }
@@ -222,6 +326,7 @@ function handleDeleteConfirm() {
   const snap = deleteSnapshot.value
   if (!snap || deletePending.value || props.busy) return
   if (props.detail?.leaseProtected && props.detail.id === snap.id) return
+  if (isKws.value && !canDeleteWake.value) return
   deletePending.value = true
   emit('delete', snap.id)
 }
@@ -273,9 +378,38 @@ function handleDeleteConfirm() {
               {{ detail.localParakeetEnabled ? msg.detail.localOff : msg.detail.localOn }}
             </button>
           </section>
+          <section v-if="isKws" data-testid="kws-independent-notice" class="space-y-2 rounded-lg bg-[var(--accent-light)] p-3 text-[var(--ink)]">
+            <p>{{ msg.kws.independentNote }}</p>
+            <div class="flex flex-wrap items-center gap-2">
+              <a
+                href="#/dictation?focus=voice"
+                data-testid="detail-voice-control-link"
+                @click="emit('close')"
+                class="v-btn v-btn-secondary px-3 py-1.5 text-xs"
+                :aria-label="msg.kws.openVoiceControlAria"
+              >
+                {{ msg.actions.openVoiceControl }}
+              </a>
+              <button
+                type="button"
+                class="v-btn v-btn-secondary px-3 py-1.5 text-xs"
+                :disabled="loading || busy || isDownloading"
+                :aria-label="msg.table.verifyAria.replace('{id}', detail.id)"
+                data-testid="detail-verify-btn"
+                @click="emit('verify', detail.id)"
+              >
+                <RotateCcw class="h-3.5 w-3.5" :class="{ 'animate-spin': loading }" />
+                {{ loading ? msg.actions.verifying : msg.actions.verify }}
+              </button>
+            </div>
+          </section>
+          <section v-if="isDamaged" data-testid="kws-damaged-notice" class="flex items-start gap-2 rounded-lg border border-[var(--danger-line)] bg-[var(--danger-light)] p-3 text-[var(--danger)]">
+            <AlertTriangle class="mt-0.5 h-4 w-4 shrink-0" />
+            <span>{{ msg.kws.damagedHint }}</span>
+          </section>
           <!-- 失败与错误提示 (UI15c) -->
           <div
-            v-if="isFailed || actionError"
+            v-if="actionError || (isFailed && !isDamaged && (!isKws || detail.wakeReason === 'download'))"
             role="alert" data-testid="detail-error-box"
             class="rounded-lg border border-[var(--danger-line)] bg-[var(--danger-light)] p-3.5 text-[var(--danger)]"
           >
@@ -284,7 +418,7 @@ function handleDeleteConfirm() {
               <div class="flex-1">
                 <div class="font-medium">{{ msg.detail.progressFailed }}</div>
                 <div class="mt-1 text-xs">
-                  {{ actionError?.message || effectiveProgress?.error?.message }}
+                  {{ actionError?.message || effectiveProgress?.error?.message || kwsReasonText }}
                 </div>
               </div>
             </div>
@@ -330,23 +464,120 @@ function handleDeleteConfirm() {
                 {{ detail.commercialUse }} ({{ detail.redistribution }})
               </div>
             </div>
-            <div v-if="detail.localPath" class="col-span-2">
+            <div data-testid="detail-archive-size">
+              <span class="text-[var(--muted)]">{{ msg.detail.archiveSize }}</span>
+              <div class="mt-0.5 tabular-nums font-medium text-[var(--ink)]">{{ formatBytes(detail.archiveSizeBytes) }}</div>
+            </div>
+            <div v-if="detail.localPath" class="sm:col-span-2">
               <span class="text-[var(--muted)]">{{ msg.detail.localPath }}</span>
               <div class="mt-0.5 break-all font-mono text-xs text-[var(--ink)]">
                 {{ detail.localPath }} ({{ formatBytes(detail.diskSizeBytes) }})
               </div>
             </div>
-            <div v-if="detail.sourceUrl" class="col-span-2">
-              <span class="text-[var(--muted)]">{{ msg.detail.sourceUrl }}</span>
-              <div class="mt-0.5 break-all font-mono text-xs text-[var(--muted)]">{{ detail.sourceUrl }}</div>
+            <div
+              v-if="hasAnyUrlSection"
+              class="space-y-2.5 sm:col-span-2"
+              data-testid="detail-source-download-section"
+            >
+              <p v-if="copyFailed" role="status" class="text-xs text-[var(--muted)]">{{ msg.detail.copyFailed }}</p>
+              <div v-if="urlMetadata.downloadUrl" data-testid="detail-download-url">
+                <span class="text-[var(--muted)]">{{ msg.detail.downloadUrl }}</span>
+                <div class="mt-0.5 flex items-start gap-2">
+                  <div class="min-w-0 flex-1 break-all select-all font-mono text-xs text-[var(--ink)]">{{ urlMetadata.downloadUrl }}</div>
+                  <button
+                    type="button"
+                    class="shrink-0 rounded p-1 text-[var(--muted)] hover:bg-[var(--card)] hover:text-[var(--ink)]"
+                    :aria-label="msg.detail.copyUrlAria.replace('{label}', msg.detail.downloadUrl)"
+                    :title="copiedKey === 'download' ? msg.detail.copiedUrl : msg.detail.copyUrlAria.replace('{label}', msg.detail.downloadUrl)"
+                    data-testid="copy-download-url-btn"
+                    @click="copyUrl(urlMetadata.downloadUrl, 'download')"
+                  >
+                    <Check v-if="copiedKey === 'download'" class="h-3.5 w-3.5 text-[var(--green)]" />
+                    <Copy v-else class="h-3.5 w-3.5" />
+                  </button>
+                </div>
+              </div>
+              <div v-else-if="urlMetadata.sourceUrl" data-testid="detail-download-url-empty">
+                <span class="text-[var(--muted)]">{{ msg.detail.downloadUrl }}</span>
+                <div class="mt-0.5 text-xs text-[var(--muted)]">{{ msg.detail.noDownloadUrl }}</div>
+              </div>
+
+              <div v-if="urlMetadata.companions.length" data-testid="detail-download-companions">
+                <span class="text-[var(--muted)]">{{ msg.detail.downloadCompanions }}</span>
+                <ul class="mt-1 space-y-1.5">
+                  <li
+                    v-for="(item, idx) in urlMetadata.companions"
+                    :key="`${item.relativePath}:${item.url}`"
+                    class="rounded border border-[var(--line)] bg-[var(--card)]/70 px-2.5 py-1.5"
+                    :data-testid="`detail-companion-item-${idx}`"
+                  >
+                    <div class="break-all font-mono text-xs font-medium text-[var(--ink)]">{{ item.relativePath }}</div>
+                    <div class="mt-0.5 flex items-start gap-2">
+                      <div class="min-w-0 flex-1 break-all select-all font-mono text-xs text-[var(--muted)]">{{ item.url }}</div>
+                      <button
+                        type="button"
+                        class="shrink-0 rounded p-1 text-[var(--muted)] hover:bg-[var(--bg)] hover:text-[var(--ink)]"
+                        :aria-label="msg.detail.copyUrlAria.replace('{label}', item.relativePath || msg.detail.downloadCompanions)"
+                        :title="copiedKey === `companion-${idx}` ? msg.detail.copiedUrl : msg.detail.copyUrlAria.replace('{label}', item.relativePath || msg.detail.downloadCompanions)"
+                        :data-testid="`copy-companion-url-btn-${idx}`"
+                        @click="copyUrl(item.url, `companion-${idx}`)"
+                      >
+                        <Check v-if="copiedKey === `companion-${idx}`" class="h-3.5 w-3.5 text-[var(--green)]" />
+                        <Copy v-else class="h-3.5 w-3.5" />
+                      </button>
+                    </div>
+                  </li>
+                </ul>
+              </div>
+
+              <div v-if="urlMetadata.sourceUrl" data-testid="detail-source-url">
+                <span class="text-[var(--muted)]">{{ msg.detail.sourceUrl }}</span>
+                <div class="mt-0.5 flex items-start gap-2">
+                  <div class="min-w-0 flex-1 break-all select-all font-mono text-xs text-[var(--muted)]">{{ urlMetadata.sourceUrl }}</div>
+                  <button
+                    type="button"
+                    class="shrink-0 rounded p-1 text-[var(--muted)] hover:bg-[var(--card)] hover:text-[var(--ink)]"
+                    :aria-label="msg.detail.copyUrlAria.replace('{label}', msg.detail.sourceUrl)"
+                    :title="copiedKey === 'source' ? msg.detail.copiedUrl : msg.detail.copyUrlAria.replace('{label}', msg.detail.sourceUrl)"
+                    data-testid="copy-source-url-btn"
+                    @click="copyUrl(urlMetadata.sourceUrl, 'source')"
+                  >
+                    <Check v-if="copiedKey === 'source'" class="h-3.5 w-3.5 text-[var(--green)]" />
+                    <Copy v-else class="h-3.5 w-3.5" />
+                  </button>
+                </div>
+              </div>
             </div>
-            <div v-if="detail.nativeCompat?.length" class="col-span-2">
+            <div v-if="detail.nativeCompat?.length" class="sm:col-span-2">
               <span class="text-[var(--muted)]">{{ msg.detail.compat }}</span>
               <div class="mt-0.5 font-mono text-[var(--ink)]">{{ detail.nativeCompat.join(', ') }}</div>
             </div>
-            <div v-if="detail.sha256" class="col-span-2">
+            <div class="sm:col-span-2" data-testid="detail-sha256">
               <span class="text-[var(--muted)]">{{ msg.detail.sha256 }}</span>
-              <div class="mt-0.5 break-all font-mono text-xs text-[var(--muted)]">{{ detail.sha256 }}</div>
+              <div class="mt-0.5 break-all select-all font-mono text-xs text-[var(--muted)]">{{ detail.sha256 || msg.overview.unknown }}</div>
+            </div>
+            <div v-if="isKws">
+              <span class="text-[var(--muted)]">{{ msg.kws.statusLabel }}</span>
+              <div class="mt-0.5 font-medium text-[var(--ink)]" data-testid="detail-wake-phase">
+                {{ kwsPhaseText }}
+                <span v-if="kwsReasonText" class="ml-1 font-normal text-[var(--muted)]">· {{ kwsReasonText }}</span>
+              </div>
+            </div>
+            <div v-if="isKws && detail.integrity">
+              <span class="text-[var(--muted)]">{{ msg.kws.integrityLabel }}</span>
+              <div
+                class="mt-0.5 font-medium"
+                :class="
+                  detail.integrity === 'valid'
+                    ? 'text-[var(--green)]'
+                    : detail.integrity === 'damaged'
+                      ? 'text-[var(--danger)]'
+                      : 'text-[var(--muted)]'
+                "
+                data-testid="detail-integrity"
+              >
+                {{ integrityText }}
+              </div>
             </div>
           </div>
 
@@ -356,7 +587,7 @@ function handleDeleteConfirm() {
             class="flex items-start gap-2 rounded-lg border border-[var(--warn-line)] bg-[var(--warn-light)] p-3 text-[var(--warn)]"
           >
             <ShieldAlert class="mt-0.5 h-4 w-4 shrink-0" />
-            <span>{{ msg.detail.unverifiedWarningText }}</span>
+            <span>{{ isKws ? msg.kws.licenseHint : msg.detail.unverifiedWarningText }}</span>
           </div>
 
           <div
@@ -369,12 +600,30 @@ function handleDeleteConfirm() {
 
           <!-- Lease 保护提示 -->
           <div
-            v-if="detail.leaseProtected"
+            v-if="!isKws && detail.leaseProtected"
             data-testid="lease-protected-notice"
             class="flex items-start gap-2 rounded-lg border border-[var(--warn-line)] bg-[var(--warn-light)] p-3 text-[var(--warn)]"
           >
             <Lock class="mt-0.5 h-4 w-4 shrink-0" />
             <span>{{ msg.detail.leaseProtectedNotice.replace('{count}', String(detail.refCount)) }}</span>
+          </div>
+
+          <!-- KWS 启用中 / 安装中防误删提示 -->
+          <div
+            v-if="isKws && detail.wakeEnabled"
+            data-testid="kws-enabled-delete-notice"
+            class="flex items-start gap-2 rounded-lg border border-[var(--warn-line)] bg-[var(--warn-light)] p-3 text-[var(--warn)]"
+          >
+            <Lock class="mt-0.5 h-4 w-4 shrink-0" />
+            <span>{{ msg.kws.enabledDeleteNotice }}</span>
+          </div>
+          <div
+            v-else-if="isKws && isDownloading"
+            data-testid="kws-installing-delete-notice"
+            class="flex items-start gap-2 rounded-lg border border-[var(--warn-line)] bg-[var(--warn-light)] p-3 text-[var(--warn)]"
+          >
+            <Lock class="mt-0.5 h-4 w-4 shrink-0" />
+            <span>{{ msg.kws.installingDeleteNotice }}</span>
           </div>
 
           <!-- 外部服务删除提示 -->
@@ -386,7 +635,7 @@ function handleDeleteConfirm() {
             <span>{{ msg.detail.externalDeleteNotice }}</span>
           </div>
 
-          <p class="rounded-lg border border-[var(--line)] bg-[var(--bg)]/60 p-3 text-[var(--muted)]">
+          <p v-if="!isKws" class="rounded-lg border border-[var(--line)] bg-[var(--bg)]/60 p-3 text-[var(--muted)]">
             {{ msg.detail.releaseVsDeleteNote }}
           </p>
 
@@ -401,7 +650,9 @@ function handleDeleteConfirm() {
                 {{
                   effectiveProgress?.stage === 'verifying'
                     ? msg.detail.progressVerifying
-                    : msg.detail.progressIndeterminate
+                    : isKws
+                      ? msg.kws.phases.installing + (wakePercent == null ? '…' : ' ' + wakePercent + '%')
+                      : msg.detail.progressIndeterminate
                 }}
               </span>
               <button
@@ -416,22 +667,25 @@ function handleDeleteConfirm() {
               </button>
             </div>
             <div class="mt-2 h-2 w-full overflow-hidden rounded-full bg-white/80">
-              <div class="h-full w-2/5 animate-pulse rounded-full bg-[var(--accent)]" />
+              <div v-if="wakePercent != null" class="h-full rounded-full bg-[var(--accent)]" :style="{ width: wakePercent + '%' }" />
+              <div v-else class="h-full w-2/5 animate-pulse rounded-full bg-[var(--accent)]" />
             </div>
           </div>
 
 
 
-          <!-- 未安装时：无可下载 URL 提示 或 许可确认门禁 -->
+          <!-- 未安装或损坏时：无可下载 URL 提示 或 许可确认门禁 -->
           <div
-            v-if="!isInstalled && !isDownloading && detail.downloadable === false"
+            v-if="(!isInstalled || isDamaged) && !isDownloading && detail.downloadable === false && !(isKws && detail.wakeEnabled)"
             data-testid="not-downloadable-notice"
             class="rounded-lg border border-[var(--warn-line)] bg-[var(--warn-light)] p-3.5 text-[var(--warn)]"
           >
-            {{ msg.detail.notDownloadableNotice }}
+            <template v-if="isKws && externalOwnership">{{ msg.kws.externalNotice }}</template>
+            <template v-else-if="managed && !isKws && detail.verification === 'unverified' && detail.downloadUrl">{{ msg.detail.policyNotice }}</template>
+            <template v-else>{{ msg.detail.notDownloadableNotice }}</template>
           </div>
           <div
-            v-else-if="!isInstalled && !isDownloading"
+            v-else-if="(!isInstalled || isDamaged) && !isDownloading && (!isKws || detail.requiresLicenseConfirm)"
             class="rounded-lg border border-[var(--line)] p-3.5"
           >
             <div class="font-medium text-[var(--ink)]">{{ msg.detail.licenseSectionTitle }}</div>
@@ -511,7 +765,7 @@ function handleDeleteConfirm() {
               <button
                 type="button"
                 class="v-btn v-btn-danger px-3 py-1.5 text-xs"
-                :disabled="busy || deletePending || (detail.id === deleteSnapshot.id && detail.leaseProtected)"
+                :disabled="busy || deletePending || (detail.id === deleteSnapshot.id && detail.leaseProtected) || (isKws && !canDeleteWake)"
                 data-testid="confirm-delete-btn"
                 @click="handleDeleteConfirm"
               >
@@ -538,10 +792,18 @@ function handleDeleteConfirm() {
       >
         <div class="flex items-center gap-2">
           <button
-            v-if="isInstalled"
+            v-if="isInstalled || isDamaged"
             type="button"
             class="v-btn v-btn-danger px-3 py-1.5 text-xs"
-            :disabled="busy || deletePending || confirmDeleteOpen || detail.leaseProtected || externalOwnership || !detail.canDelete"
+            :disabled="
+              busy ||
+              deletePending ||
+              confirmDeleteOpen ||
+              detail.leaseProtected ||
+              externalOwnership ||
+              !detail.canDelete ||
+              (isKws && !canDeleteWake)
+            "
             :aria-label="msg.detail.deleteAria.replace('{id}', detail.id)"
             data-testid="dialog-delete-btn"
             @click="openDeleteConfirm"
@@ -553,7 +815,20 @@ function handleDeleteConfirm() {
 
         <div class="flex items-center gap-2">
           <button
-            v-if="!isInstalled && !isDownloading && detail.downloadable !== false"
+            v-if="isDamaged && !isDownloading && detail.downloadable !== false && !(isKws && externalOwnership)"
+            type="button"
+            class="v-btn v-btn-primary px-3.5 py-1.5 text-xs"
+            :disabled="busy"
+            :aria-label="msg.table.repairAria.replace('{id}', detail.id)"
+            data-testid="dialog-repair-btn"
+            @click="handleInstallClick"
+          >
+            <RotateCcw class="h-3.5 w-3.5" />
+            {{ msg.actions.repair }}
+          </button>
+
+          <button
+            v-else-if="!isInstalled && !isDownloading && detail.downloadable !== false && !(isKws && externalOwnership)"
             type="button"
             class="v-btn v-btn-primary px-3.5 py-1.5 text-xs"
             :disabled="busy"
@@ -569,7 +844,7 @@ function handleDeleteConfirm() {
           </button>
 
           <button
-            v-if="detail.canLoad && (detail.id !== LOCAL_PARAKEET_ID || externalOwnership || detail.localStartupAllowed || detail.localParakeetEnabled)"
+            v-if="!isKws && detail.canLoad && (detail.id !== LOCAL_PARAKEET_ID || externalOwnership || detail.localStartupAllowed || detail.localParakeetEnabled)"
             type="button"
             class="v-btn v-btn-primary px-3.5 py-1.5 text-xs"
             :disabled="busy"
@@ -582,7 +857,7 @@ function handleDeleteConfirm() {
           </button>
 
           <button
-            v-if="isLoaded"
+            v-if="!isKws && isLoaded"
             type="button"
             class="v-btn v-btn-secondary px-3.5 py-1.5 text-xs"
             :disabled="busy || detail.leaseProtected"

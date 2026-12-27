@@ -64,7 +64,8 @@ func TestASRDiscovery(t *testing.T) {
 			name, missing, offlineID, vadID, language             string
 			itn, localDisabled, asrStub, vadUnavailable, capsDown bool
 			allowUnverified, blocked, foreignProvider, duplicate  bool
-			online, onlineStub, badOnlineLayout, wantOnline       bool
+			noOffline, online, onlineStub, badOnlineLayout        bool
+			wantOnline                                            bool
 			compat, demo                                          []string
 		}{
 			{name: "local Parakeet", compat: both, demo: both},
@@ -83,6 +84,7 @@ func TestASRDiscovery(t *testing.T) {
 			{name: "mock VAD", vadID: mockVADModelID, missing: defaultVADModelID, compat: both, demo: both},
 			{name: "online with offline", online: true, allowUnverified: true, wantOnline: true, compat: bothWithXASR, demo: bothWithXASR},
 			{name: "online without VAD", online: true, allowUnverified: true, wantOnline: true, missing: defaultVADModelID},
+			{name: "online without offline", noOffline: true, online: true, allowUnverified: true, wantOnline: true, missing: defaultVADModelID},
 			{name: "online policy", online: true, missing: defaultVADModelID},
 			{name: "online stub", online: true, onlineStub: true, allowUnverified: true, missing: defaultVADModelID},
 			{name: "unknown online layout", online: true, badOnlineLayout: true, allowUnverified: true, missing: defaultVADModelID},
@@ -107,12 +109,14 @@ func TestASRDiscovery(t *testing.T) {
 				cfg.Models.AllowUnverified = tc.allowUnverified
 				rt := discoveryRuntime{caps: speech.Capabilities{
 					Mode: mode,
-					Models: []speech.ModelCapabilities{
-						{ID: firstNonEmpty(tc.offlineID, sense), Task: "asr", Streaming: speech.StreamingOffline, ITN: true, Unavailable: tc.asrStub},
-						{ID: firstNonEmpty(tc.vadID, defaultVADModelID), Task: "vad", Unavailable: tc.vadUnavailable},
-					},
-					VAD: speech.VADCapabilities{NativeSegmentation: true, SpeechDetection: true, SampleRate: 16000},
+					VAD:  speech.VADCapabilities{NativeSegmentation: true, SpeechDetection: true, SampleRate: 16000},
 				}}
+				if !tc.noOffline {
+					rt.caps.Models = append(rt.caps.Models,
+						speech.ModelCapabilities{ID: firstNonEmpty(tc.offlineID, sense), Task: "asr", Streaming: speech.StreamingOffline, ITN: true, Unavailable: tc.asrStub},
+						speech.ModelCapabilities{ID: firstNonEmpty(tc.vadID, defaultVADModelID), Task: "vad", Unavailable: tc.vadUnavailable},
+					)
+				}
 				if tc.online {
 					rt.caps.Models = append(rt.caps.Models, speech.ModelCapabilities{Task: "asr", Streaming: speech.StreamingTrue, Unavailable: tc.onlineStub})
 				}
@@ -174,6 +178,15 @@ func TestASRDiscovery(t *testing.T) {
 				}
 				const models = "/openai/v1/models"
 				type item struct{ ID, Version string }
+				wantCompat := slices.Clone(tc.compat)
+				if mode == "embedded" && tc.wantOnline {
+					if idx := slices.Index(wantCompat, xasr); idx >= 0 {
+						wantCompat = slices.Insert(wantCompat, idx, zipformer)
+					} else {
+						wantCompat = append(wantCompat, zipformer)
+					}
+					wantCompat = append(wantCompat, xasr160, xasr480)
+				}
 				if tc.capsDown {
 					get(models, http.StatusServiceUnavailable, nil)
 					get(models+"/"+sense, http.StatusServiceUnavailable, nil)
@@ -184,11 +197,11 @@ func TestASRDiscovery(t *testing.T) {
 					for _, item := range list.Data {
 						ids = append(ids, item.ID)
 					}
-					if !slices.Equal(ids, tc.compat) {
-						t.Errorf("compat list = %v, want %v", ids, tc.compat)
+					if !slices.Equal(ids, wantCompat) {
+						t.Errorf("compat list = %v, want %v", ids, wantCompat)
 					}
-					for _, id := range []string{sense, parakeet, zipformer, mockASRModelID, unknown} {
-						if !slices.Contains(tc.compat, id) {
+					for _, id := range []string{sense, parakeet, zipformer, xasr, xasr160, xasr480, mockASRModelID, unknown} {
+						if !slices.Contains(wantCompat, id) {
 							get(models+"/"+id, http.StatusNotFound, nil)
 							continue
 						}
@@ -367,5 +380,73 @@ func TestDemoLLMAvailability(t *testing.T) {
 				t.Errorf("direct: %d %s", w.Code, w.Body)
 			}
 		})
+	}
+}
+
+func TestCatalogASRDiscoveryAliases(t *testing.T) {
+	cat, err := model.Load(filepath.Join("..", "..", "models", "catalog.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	store, err := model.NewStore(model.StoreOptions{Root: t.TempDir()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var offline, online []string
+	for i := range cat.Entries {
+		entry := &cat.Entries[i]
+		if entry.ID == defaultVADModelID {
+			writeDemoInstalledMarker(t, store.Root(), *entry)
+			continue
+		}
+		if entry.ASRFamily != model.ASRFamilyZipformer2 {
+			continue
+		}
+		entry.ID = fmt.Sprintf("future-transducer-%d", i)
+		entry.Version = "2027-01-21"
+		if entry.IsOnlineASR() {
+			online = append(online, entry.ID)
+		} else {
+			offline = append(offline, entry.ID)
+		}
+		writeDemoInstalledMarker(t, store.Root(), *entry)
+	}
+	if len(offline) != 1 || len(online) != 2 {
+		t.Fatalf("missing catalog fixtures: %v %v", offline, online)
+	}
+	cfg := config.Default()
+	cfg.ASR.ITN = true
+	cfg.ASR.Language = "auto"
+	r := &serveRuntime{config: cfg, catalog: cat, store: store}
+	caps := speech.Capabilities{
+		Mode: "embedded",
+		Models: []speech.ModelCapabilities{
+			{ID: "sensevoice-int8", Task: "asr", Streaming: speech.StreamingOffline, ITN: true},
+			{Task: "asr", Streaming: speech.StreamingTrue},
+			{ID: defaultVADModelID, Task: "vad"},
+		},
+		VAD: speech.VADCapabilities{NativeSegmentation: true, SpeechDetection: true, SampleRate: 16000},
+	}
+	if models := r.callableASRModels(caps, true); len(models) != 0 {
+		t.Fatal("unverified aliases unexpectedly available by default")
+	}
+	r.config.Models.AllowUnverified = true
+	// Both discovery surfaces expose true streaming for embedded runtimes.
+	// Worker mode currently supports offline aliases only.
+	for _, mode := range []string{"embedded", "worker"} {
+		caps.Mode = mode
+		want := slices.Clone(offline)
+		if mode == "embedded" {
+			want = append(want, online...)
+		}
+		for _, demo := range []bool{false, true} {
+			var got []string
+			for _, entry := range r.callableASRModels(caps, demo) {
+				got = append(got, entry.ID)
+			}
+			if !slices.Equal(got, want) {
+				t.Errorf("%s demo %v: got %v, want %v", mode, demo, got, want)
+			}
+		}
 	}
 }

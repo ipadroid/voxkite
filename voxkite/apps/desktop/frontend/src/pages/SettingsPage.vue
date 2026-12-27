@@ -17,15 +17,16 @@ import {
 } from 'lucide-vue-next'
 import AppearancePicker from '@/components/AppearancePicker.vue'
 import PageHeader from '@/components/PageHeader.vue'
+import RewriteModelHint from '@/components/RewriteModelHint.vue'
 import StatusIndicator from '@/components/StatusIndicator.vue'
 import logoUrl from '@/assets/voxkite_logo.svg'
 import { useRuntimeStore } from '@/stores/runtime'
 import { useModelsStore } from '@/stores/models'
 import { isStreamingAsrModel } from '@/stores/speech'
 import type { ModelViewItem } from '@/types/models'
-import { applyFontSize, FONT_SIZE_PRESETS, usePreferenceStore } from '@/stores/preferences'
+import { applyFontSize, FONT_SIZE_PRESETS, normalizeCaptionPunctuation, normalizeRewriteProtection, usePreferenceStore } from '@/stores/preferences'
 import { settingsMessages } from '@/locales/settings'
-import type { PermissionKind, PermissionState, Preferences } from '@/types/preferences'
+import type { CaptionPunctuationPolicy, PermissionKind, PermissionState, Preferences, RewriteProtectionPolicy } from '@/types/preferences'
 
 const { locale } = useI18n()
 const route = useRoute()
@@ -141,6 +142,21 @@ watch(
       Object.assign(draft, clonePreferences(next))
     } else if (nextJson === draftJson.value) {
       baseline.value = clonePreferences(next)
+    } else if (
+      next.textProcessing?.defaultMode &&
+      next.textProcessing.defaultMode !== baseline.value.textProcessing.defaultMode &&
+      draft.textProcessing.defaultMode === baseline.value.textProcessing.defaultMode
+    ) {
+      // 另一页面已成功保存默认文字模式且本页未单独编辑该项时，同步基线与草稿避免后续保存覆盖。
+      baseline.value.textProcessing.defaultMode = next.textProcessing.defaultMode
+      draft.textProcessing.defaultMode = next.textProcessing.defaultMode
+    }
+    if (
+      next.textProcessing?.rewriteProtection !== baseline.value.textProcessing.rewriteProtection &&
+      draft.textProcessing.rewriteProtection === baseline.value.textProcessing.rewriteProtection
+    ) {
+      baseline.value.textProcessing.rewriteProtection = next.textProcessing.rewriteProtection
+      draft.textProcessing.rewriteProtection = next.textProcessing.rewriteProtection
     }
     // 编辑中收到外部变更时不覆盖草稿，避免未保存内容被静默冲掉。
   },
@@ -235,6 +251,44 @@ const textModeDesc = computed(() => {
   }
 })
 
+const isExternalService = computed(() => runtimeStore.snapshot.ownership === 'external')
+const isManagedRunning = computed(
+  () =>
+    runtimeStore.snapshot.ownership === 'managed' &&
+    (runtimeStore.snapshot.connState === 'connected' || runtimeStore.snapshot.healthy)
+)
+
+const rewriteProtection = computed<RewriteProtectionPolicy>({
+  get: () => normalizeRewriteProtection(draft.textProcessing.rewriteProtection),
+  set: (value) => {
+    if (value === 'strict' && !baseline.value.textProcessing.rewriteProtection) {
+      draft.textProcessing.rewriteProtection = undefined
+      return
+    }
+    draft.textProcessing.rewriteProtection = value
+  }
+})
+
+const rewriteProtectionDesc = computed(() => {
+  switch (rewriteProtection.value) {
+    case 'balanced':
+      return msg.value.audio.rewriteProtectionDescBalanced
+    case 'off':
+      return msg.value.audio.rewriteProtectionDescOff
+    default:
+      return msg.value.audio.rewriteProtectionDescStrict
+  }
+})
+
+const showRewriteRestartNotice = computed(() => {
+  if (!isManagedRunning.value) return false
+  const llmChanged = (draft.audio.llmModel ?? '') !== (baseline.value.audio.llmModel ?? '')
+  const protectionChanged =
+    normalizeRewriteProtection(draft.textProcessing.rewriteProtection) !==
+    normalizeRewriteProtection(baseline.value.textProcessing.rewriteProtection)
+  return llmChanged || protectionChanged
+})
+
 type AudioModelField = 'asrModel' | 'ttsModel' | 'llmModel' | 'captionModel'
 function makeAudioModelField(field: AudioModelField) {
   return computed<string>({
@@ -248,6 +302,57 @@ const asrModel = makeAudioModelField('asrModel')
 const ttsModel = makeAudioModelField('ttsModel')
 const llmModel = makeAudioModelField('llmModel')
 const captionModel = makeAudioModelField('captionModel')
+const captionPunctuation = computed<CaptionPunctuationPolicy>({
+  get: () => normalizeCaptionPunctuation(draft.audio.captionPunctuation),
+  set: (value) => {
+    draft.audio.captionPunctuation = normalizeCaptionPunctuation(value)
+  }
+})
+const captionPunctuationNote = computed(() => {
+  if (captionPunctuation.value === 'raw') return msg.value.audio.captionPunctuationNoteRaw
+  const modelId =
+    captionPunctuation.value === 'accurate' ? 'sensevoice-int8' : 'ct-transformer-zh-en-int8'
+  const base = (
+    captionPunctuation.value === 'accurate'
+      ? msg.value.audio.captionPunctuationNoteAccurateBase
+      : msg.value.audio.captionPunctuationNoteAutoBase
+  ).replace('{model}', modelId)
+
+  // 目录未知（尚未返回或为空）时保守提示，不误报未安装或错误
+  if (modelsStore.models.length === 0) {
+    return base
+  }
+  const entry = modelsStore.models.find((m) => m.id === modelId)
+  if (!entry) {
+    return base
+  }
+  const state = (entry.state || '').toUpperCase()
+  const blocked =
+    (entry.verification || '').toLowerCase() === 'blocked' ||
+    state === 'BLOCKED' ||
+    state === 'DISABLED' ||
+    Boolean(entry.blockedReason)
+  const installed =
+    entry.installedOnDisk || ['INSTALLED', 'VERIFIED', 'READY', 'LOADED'].includes(state)
+  const loaded = state === 'READY' || state === 'LOADED'
+  const restricted =
+    blocked ||
+    ((entry.verification || '').toLowerCase() === 'unverified' &&
+      !loaded &&
+      !entry.localStartupAllowed &&
+      Boolean(draft.performance.restrictModelStartup))
+
+  if (!installed) {
+    return `${base}${msg.value.audio.captionPunctuationStateMissing}`
+  }
+  if (restricted) {
+    return `${base}${msg.value.audio.captionPunctuationStateRestricted}`
+  }
+  if (loaded) {
+    return `${base}${msg.value.audio.captionPunctuationStateReady}`
+  }
+  return `${base}${msg.value.audio.captionPunctuationStateInstalled}`
+})
 
 type ModelOption = { id: string; unavailable?: boolean }
 
@@ -297,6 +402,7 @@ const llmModelOptions = computed(() =>
     modelsStore.models.filter(
       (item) =>
         isSelectableInstalledModel(item) &&
+        item.task !== 'punctuation' &&
         (item.task === 'llm' || item.task === 'text' || item.abilityGroup === 'text')
     ),
     llmModel.value
@@ -729,6 +835,31 @@ const permissionRows = computed(() => [
 
         <div class="settings-row">
           <div class="settings-row__label">
+            <label for="settings-caption-punctuation" class="block v-text-body font-medium text-[var(--ink)]">{{ msg.audio.captionPunctuation }}</label>
+            <span class="block v-text-aux text-[var(--muted)]">{{ msg.audio.captionPunctuationDesc }}</span>
+            <span class="mt-1 block v-text-aux text-[var(--muted)]" data-testid="caption-punctuation-note">
+              {{ captionPunctuationNote }}
+              <button
+                type="button"
+                data-testid="caption-punctuation-models-link"
+                class="ml-1 inline underline text-[var(--accent)]"
+                @click="requestLeave(() => router.push('/models'))"
+              >
+                {{ msg.audio.captionPunctuationModelsLink }}
+              </button>
+            </span>
+          </div>
+          <div class="settings-control">
+            <select id="settings-caption-punctuation" v-model="captionPunctuation" data-testid="select-caption-punctuation" class="settings-field v-text-body">
+              <option value="raw">{{ msg.audio.captionPunctuationRaw }}</option>
+              <option value="auto">{{ msg.audio.captionPunctuationAuto }}</option>
+              <option value="accurate">{{ msg.audio.captionPunctuationAccurate }}</option>
+            </select>
+          </div>
+        </div>
+
+        <div class="settings-row">
+          <div class="settings-row__label">
             <label for="settings-tts-model" class="block v-text-body font-medium text-[var(--ink)]">{{ msg.audio.ttsModel }}</label>
           </div>
           <div class="settings-control">
@@ -768,6 +899,12 @@ const permissionRows = computed(() => [
           <div class="settings-row__label">
             <label for="settings-text-mode" class="block v-text-body font-medium text-[var(--ink)]">{{ msg.audio.textMode }}</label>
             <span class="block v-text-aux text-[var(--muted)]" data-testid="settings-text-mode-desc">{{ textModeDesc }}</span>
+            <span class="block v-text-aux text-[var(--muted)]" data-testid="settings-text-mode-scope">{{ msg.audio.textModeScopeNote }}</span>
+            <RewriteModelHint
+              v-if="draft.textProcessing.defaultMode === 'smart' || draft.textProcessing.defaultMode === 'rewrite'"
+              :preferred-model-id="llmModel"
+              class="mt-1 block"
+            />
           </div>
           <div class="settings-control">
             <select
@@ -780,6 +917,40 @@ const permissionRows = computed(() => [
               <option value="raw">{{ msg.audio.textModeRaw }}</option>
               <option value="smart">{{ msg.audio.textModeSmart }}</option>
               <option value="rewrite">{{ msg.audio.textModeRewrite }}</option>
+            </select>
+          </div>
+        </div>
+
+        <div class="settings-row">
+          <div class="settings-row__label">
+            <label for="settings-rewrite-protection" class="block v-text-body font-medium text-[var(--ink)]">{{ msg.audio.rewriteProtection }}</label>
+            <span class="block v-text-aux text-[var(--muted)]" data-testid="settings-rewrite-protection-desc">{{ rewriteProtectionDesc }}</span>
+            <span
+              v-if="isExternalService"
+              class="mt-1 block v-text-aux text-[var(--muted)]"
+              data-testid="settings-rewrite-protection-external"
+            >
+              {{ msg.audio.rewriteProtectionExternal }}
+            </span>
+            <span
+              v-if="showRewriteRestartNotice"
+              class="mt-1 block v-text-aux text-[var(--warn)]"
+              data-testid="settings-rewrite-restart-notice"
+            >
+              {{ msg.audio.rewriteRestartNotice }}
+            </span>
+          </div>
+          <div class="settings-control">
+            <select
+              id="settings-rewrite-protection"
+              v-model="rewriteProtection"
+              data-testid="select-rewrite-protection"
+              :disabled="isExternalService"
+              class="settings-field v-text-body"
+            >
+              <option value="strict">{{ msg.audio.rewriteProtectionStrict }}</option>
+              <option value="balanced">{{ msg.audio.rewriteProtectionBalanced }}</option>
+              <option value="off">{{ msg.audio.rewriteProtectionOff }}</option>
             </select>
           </div>
         </div>

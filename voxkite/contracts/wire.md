@@ -75,6 +75,11 @@ SDK/IPC/WS 都遵循相同事件语义。`session.completed` / `session.canceled
 
 hello/hello_ack, ping/pong, shutdown, runtime.capabilities, runtime.metrics, text.rewrite, text.rewrite.cancel, embedding.encode, request.cancel, transcribe.begin（文件通过同样 PCM session/finish 传输，不传任意路径）, session.create/feed/finish/cancel, model.list/load/unload/status, response, error。音频 frame kind=2 代替 JSON feed；model pull 由受信管理层处理，传入 catalog ID。详见 WORKER.md 帧格式。协议 fuzz、最大长度、断帧、unknown major、重复 request_id、事件序号、非法状态均需测试；同一 contract suite 必须在 uds / namedpipe / stdio 三种 Transport 上通过。
 
+## IPC 文件转写词时间戳（S13-10）
+
+- `transcribe.begin` 的 payload 沿用共享的 `SessionCreatePayload`，可带可选布尔字段 `word_timestamps`，缺省 `false`，旧消息不变。该字段只用于 `transcribe.begin`；`session.create` 携带时返回 `INVALID_ARGUMENT`。
+- `word_timestamps=true` 时仅接受离线英文 `mode=raw`、`purpose=general` 的 `parakeet-tdt-0.6b-v3-int8` 请求。成功后 `session.completed` 的 payload 按 `speech.Transcript` 原样携带可选 `words`（`[{word,start,end}]`，最多 4096 词，按段顺序聚合，绝对秒 [start,end)）。未请求时 `words` 保持省略；模型或模式不支持、缺少时间或超出结果／IPC 字节上限时按原错误返回，绝不按字数均摊或伪造时间。
+
 ## IPC 逐帧音频准入（S01-02A）
 
 父进程在 hello 的 capabilities 中声明 `audio.admission`，支持此能力的 Worker 在 hello_ack 回显。双方均确认后启用以下规则。其余连接继续使用原二进制帧和本地队列接管语义。

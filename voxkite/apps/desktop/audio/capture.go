@@ -139,11 +139,13 @@ func (b *RingBuffer) BufferedBytes() int {
 // managedCaptureStream 将底层驱动回调与 RingBuffer 组合为标准的 CaptureStream。
 type managedCaptureStream struct {
 	ring     *RingBuffer
+	gate     *callbackGate
 	stopFn   func() error
 	stopping atomic.Bool
 	finished atomic.Bool
 	lost     atomic.Bool
 	doneCh   chan struct{}
+	doneOnce sync.Once
 	once     sync.Once
 	stopErr  error
 }
@@ -160,15 +162,22 @@ func NewManagedCaptureStream(capacityFrames int, start func(onData func([]byte),
 	}
 	s := &managedCaptureStream{
 		ring:   ring,
+		gate:   newCallbackGate(),
 		doneCh: make(chan struct{}),
 	}
 	stopFn, err := start(func(data []byte) {
-		if len(data) > 0 {
-			s.ring.Push(data)
+		if len(data) == 0 {
+			return
 		}
+		if !s.gate.enter() {
+			return
+		}
+		s.ring.Push(data)
+		s.gate.leave()
 	}, func() {
 		if !s.stopping.Load() {
 			s.lost.Store(true)
+			s.gate.close()
 			s.markDone()
 		}
 	})
@@ -183,11 +192,9 @@ func NewManagedCaptureStream(capacityFrames int, start func(onData func([]byte),
 }
 
 func (s *managedCaptureStream) markDone() {
-	select {
-	case <-s.doneCh:
-	default:
+	s.doneOnce.Do(func() {
 		close(s.doneCh)
-	}
+	})
 }
 
 // Read 阻塞读取 PCM16 数据，直到读取到数据、流正常结束（排空后返回 io.EOF）、设备断开或 ctx 取消。
@@ -229,8 +236,11 @@ func (s *managedCaptureStream) Stop() error {
 	s.once.Do(func() {
 		s.stopping.Store(true)
 		s.stopErr = s.stopFn()
+		s.gate.closeAndWait()
 		if s.stopErr != nil {
 			s.lost.Store(true)
+		} else if s.lost.Load() {
+			s.stopErr = ErrDeviceUnavailable
 		} else {
 			s.finished.Store(true)
 		}

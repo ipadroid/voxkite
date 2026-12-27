@@ -10,6 +10,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 )
 
 const (
@@ -238,7 +239,8 @@ func (lm *LearningManager) RecordCandidate(original, corrected, sourceApp, bundl
 	}
 
 	var promoted *LearnedTerm
-	if cand.Occurrences >= lm.config.MinOccurrences {
+	// 单字原词（1 个 Unicode 码点）不自动晋升，避免误替换其他包含该字的词，需手动确认。
+	if utf8.RuneCountInString(orig) > 1 && cand.Occurrences >= lm.config.MinOccurrences {
 		term := LearnedTerm{
 			ID:           newID("lt_"),
 			Original:     cand.Original,

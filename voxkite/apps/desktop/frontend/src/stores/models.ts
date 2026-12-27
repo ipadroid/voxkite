@@ -2,6 +2,7 @@ import { LOCAL_PARAKEET_ID } from '@/types/models'
 import { defineStore } from 'pinia'
 import { computed, ref } from 'vue'
 import { getModelsBridge } from '@/services/models'
+import type { WakeStatus } from '@/types/dictation'
 import {
   EVENT_MODEL_PROGRESS,
   EVENT_RUNTIME_STATUS,
@@ -15,6 +16,12 @@ import {
   type ResourceOverview,
   type ServiceError
 } from '@/types/models'
+
+const EVENT_DICTATION_WAKE = 'dictation.wake'
+
+function isKwsModel(item: { abilityGroup?: string; task?: string }): boolean {
+  return item.abilityGroup === 'kws' || item.task === 'kws'
+}
 
 function normalizeError(err: unknown): ServiceError {
   if (err && typeof err === 'object' && 'code' in err && 'message' in err) {
@@ -56,7 +63,8 @@ export const useModelsStore = defineStore('models', () => {
       asr_vad: [],
       tts: [],
       text: [],
-      embedding: []
+      embedding: [],
+      kws: []
     }
     for (const item of models.value) {
       const group = item.abilityGroup || 'text'
@@ -99,17 +107,46 @@ export const useModelsStore = defineStore('models', () => {
     return progressByModel.value[item.id] ?? item.activeOperation
   }
 
+  function reconcileWakeProgress(item: ModelViewItem): void {
+    const progress = progressByModel.value[item.id]
+    if (!progress) return
+    if (item.activeOperation
+      ? item.activeOperation.operationId !== progress.operationId
+      : item.wakePhase !== 'installing') {
+      delete progressByModel.value[item.id]
+    }
+  }
+
+  // Replace the whole entry: properties omitted by Go (such as a finished
+  // activeOperation) must disappear from the previous snapshot as well.
+  function syncWakeDetail(detail: ModelDetail): void {
+    reconcileWakeProgress(detail)
+    const idx = models.value.findIndex((item) => item.id === detail.id)
+    if (idx >= 0) models.value[idx] = detail
+  }
+
+  let catalogRequest = 0
+  let wakeRequest = 0
   async function refreshCatalog(): Promise<void> {
+    const request = ++catalogRequest
+    const started = wakeRequest
     loadingCatalog.value = true
     try {
       // 默认展示全部支持的模型列表，高级模式仅控制详细技术字段展示
-      const list = await getModelsBridge().listCatalog(true)
+      const list = (await getModelsBridge().listCatalog(true)).slice()
+      if (request !== catalogRequest) return
+      const idx = list.findIndex(isKwsModel)
+      if (idx >= 0) {
+        const newer = started !== wakeRequest && models.value.find(isKwsModel)
+        if (newer) list[idx] = newer
+        reconcileWakeProgress(list[idx])
+      }
       models.value = list
       actionError.value = null
     } catch (err) {
-      actionError.value = normalizeError(err)
+      if (request === catalogRequest) actionError.value = normalizeError(err)
     } finally {
-      loadingCatalog.value = false
+      if (request === catalogRequest) loadingCatalog.value = false
     }
   }
 
@@ -181,12 +218,23 @@ export const useModelsStore = defineStore('models', () => {
     loadingDetail.value = true
     try {
       const detail = await getModelsBridge().getModelDetail(id)
-      if (request === detailRequest && detailOpen.value && detail.id === id) selectedDetail.value = detail
+      if (request === detailRequest && detailOpen.value && detail.id === id) {
+        selectedDetail.value = detail
+        if (isKwsModel(detail)) {
+          wakeRequest++
+          syncWakeDetail(detail)
+        }
+      }
     } catch (err) {
       if (request === detailRequest) actionError.value = normalizeError(err)
     } finally {
       if (request === detailRequest) loadingDetail.value = false
     }
+  }
+
+  async function verifyDetail(id: string): Promise<void> {
+    actionError.value = null
+    await refreshSelectedDetail(id)
   }
 
   async function openDetail(id: string): Promise<void> {
@@ -208,6 +256,8 @@ export const useModelsStore = defineStore('models', () => {
     actionError.value = null
     try {
       const ref = await getModelsBridge().installModel(id, accepted)
+      // A fast local download can emit a newer progress event before the bridge resolves.
+      if (progressByModel.value[id]?.operationId === ref.operationId) return true
       progressByModel.value = {
         ...progressByModel.value,
         [id]: {
@@ -229,7 +279,10 @@ export const useModelsStore = defineStore('models', () => {
   }
 
   async function cancelInstall(id: string): Promise<void> {
-    const opID = progressByModel.value[id]?.operationId
+    const opID =
+      progressByModel.value[id]?.operationId ||
+      models.value.find((m) => m.id === id)?.activeOperation?.operationId ||
+      (selectedDetail.value?.id === id ? selectedDetail.value.activeOperation?.operationId : undefined)
     if (!opID) return
     setModelBusy(id, true)
     actionError.value = null
@@ -353,6 +406,25 @@ export const useModelsStore = defineStore('models', () => {
     }
   }
 
+  async function handleWakeEvent(ev: WakeStatus): Promise<void> {
+    if (!ev?.phase) return
+    const item = models.value.find(isKwsModel)
+    if (!item) return
+    if (detailOpen.value && selectedDetail.value?.id === item.id) {
+      await refreshSelectedDetail(item.id)
+      return
+    }
+    // Wake/pause can repeat on every utterance. Only the local KWS entry
+    // changes, so do not enumerate daemon models and poll every status.
+    const seq = ++wakeRequest
+    try {
+      const detail = await getModelsBridge().getModelDetail(item.id)
+      if (seq === wakeRequest && detail.id === item.id) syncWakeDetail(detail)
+    } catch (err) {
+      if (seq === wakeRequest) actionError.value = normalizeError(err)
+    }
+  }
+
   function initEvents(): void {
     disposeEvents()
     const bridge = getModelsBridge()
@@ -366,9 +438,15 @@ export const useModelsStore = defineStore('models', () => {
         void refreshOverview()
       })
     )
+    unsubs.push(
+      bridge.onEvent<WakeStatus>(EVENT_DICTATION_WAKE, (ev) => {
+        void handleWakeEvent(ev)
+      })
+    )
   }
 
   function disposeEvents(): void {
+    wakeRequest++
     for (const off of unsubs) {
       try {
         off()
@@ -413,6 +491,7 @@ export const useModelsStore = defineStore('models', () => {
     toggleAdvanced,
     openDetail,
     closeDetail,
+    verifyDetail,
     installModel,
     cancelInstall,
     setLocalParakeetEnabled,
@@ -422,6 +501,7 @@ export const useModelsStore = defineStore('models', () => {
     deleteModel,
     releaseIdleModels,
     handleProgressEvent,
+    handleWakeEvent,
     initEvents,
     disposeEvents
   }

@@ -87,6 +87,9 @@ func New(opts Options, cfg speech.SessionConfig) (session.EngineFactory, error) 
 	if err := speech.ValidatePurposeMode(cfg.Purpose, cfg.Mode); err != nil {
 		return nil, err
 	}
+	if err := validateWordRequest(cfg); err != nil {
+		return nil, err
+	}
 	if opts.Scheduler == nil {
 		return nil, speech.NewError(speech.CodeInvalidArgument, "pipeline: the scheduler must not be nil")
 	}
@@ -202,6 +205,13 @@ type engine struct {
 	pending map[int]*decoded
 	// committed holds the finals in the order of their segments.
 	committed []speech.Segment
+	// committedWords holds the word timeline of the committed finals in the
+	// order of their segments. It is only populated when requested.
+	committedWords     []speech.Word
+	committedWordBytes int
+	// wordOverflow records that the aggregated word timeline exceeded its
+	// bounds; the session fails instead of truncating it.
+	wordOverflow bool
 	// outstanding is the number of segments that were submitted but not
 	// committed yet.
 	outstanding int
@@ -658,6 +668,7 @@ const maxASRResults = 256
 // asrResultBudget bounds one provider work unit before results are retained.
 type asrResultBudget struct {
 	count int
+	words int
 	bytes int
 }
 
@@ -675,6 +686,18 @@ func (b *asrResultBudget) add(results []asr.SegmentResult) error {
 			return speech.NewError(speech.CodeResourceExhausted, "pipeline: ASR result limit exceeded")
 		}
 		b.bytes += len(result.Language)
+		if result.Words != nil {
+			if len(result.Words.Words) > speech.MaxTimedWords-b.words {
+				return speech.NewError(speech.CodeResourceExhausted, "pipeline: ASR result limit exceeded")
+			}
+			for _, word := range result.Words.Words {
+				if len(word.Word) > maxASRResultBytes-b.bytes {
+					return speech.NewError(speech.CodeResourceExhausted, "pipeline: ASR result limit exceeded")
+				}
+				b.bytes += len(word.Word)
+			}
+			b.words += len(result.Words.Words)
+		}
 	}
 	b.count += len(results)
 	return nil
@@ -757,7 +780,7 @@ func (e *engine) decodeAudio(runCtx context.Context, seg *segment) (asr.SegmentR
 		Samples:     seg.samples,
 		StartSample: seg.start,
 	}
-	decodeOpts := asr.DecodeOptions{Language: e.opts.Language}
+	decodeOpts := asr.DecodeOptions{Language: e.opts.Language, WordTimestamps: e.cfg.WordTimestamps}
 	start := e.decodeClock.Now()
 	res, err := e.opts.ASR.Decode(ctx, buf, decodeOpts)
 	elapsed := e.decodeClock.Now().Sub(start)
@@ -784,6 +807,11 @@ func (e *engine) decodeAudio(runCtx context.Context, seg *segment) (asr.SegmentR
 	var budget asrResultBudget
 	if err := budget.add([]asr.SegmentResult{res}); err != nil {
 		return asr.SegmentResult{}, err
+	}
+	if e.cfg.WordTimestamps {
+		if err := validateDecodedWords(buf, res); err != nil {
+			return asr.SegmentResult{}, err
+		}
 	}
 	return res, nil
 }
@@ -847,8 +875,19 @@ func (e *engine) commit(seg *segment, res asr.SegmentResult) {
 			if strings.TrimSpace(d.res.Text) == "" {
 				continue
 			}
+			if e.cfg.WordTimestamps && d.res.Words != nil {
+				if err := e.validateNextWordsLocked(d.res.Words.Words); err != nil {
+					e.delivering = false
+					e.mu.Unlock()
+					e.sink.Fail(err)
+					return
+				}
+			}
 			committed := speech.Segment{SegmentID: d.seg.id, Revision: 1, StartSample: d.seg.start, EndSample: d.seg.end, Text: d.res.Text, Language: d.res.Language}
 			e.committed = append(e.committed, committed)
+			if d.res.Words != nil {
+				e.appendWordsLocked(d.res.Words.Words)
+			}
 			ready = append(ready, committed)
 		}
 		if completed == 0 {
@@ -897,8 +936,19 @@ func (e *engine) commitReserved(seg *segment, res asr.SegmentResult) {
 		e.nextCommit++
 		var output *speech.Segment
 		if strings.TrimSpace(d.res.Text) != "" {
+			if e.cfg.WordTimestamps && d.res.Words != nil {
+				if err := e.validateNextWordsLocked(d.res.Words.Words); err != nil {
+					e.delivering = false
+					e.mu.Unlock()
+					e.sink.Fail(err)
+					return
+				}
+			}
 			item := speech.Segment{SegmentID: d.seg.id, Revision: 1, StartSample: d.seg.start, EndSample: d.seg.end, Text: d.res.Text, Language: d.res.Language}
 			e.committed = append(e.committed, item)
+			if d.res.Words != nil {
+				e.appendWordsLocked(d.res.Words.Words)
+			}
 			output = &item
 		}
 		slot := d.seg.result
@@ -944,6 +994,9 @@ func (e *engine) maybeFinalize(sink session.Sink) {
 	e.finalized = true
 	committed := make([]speech.Segment, len(e.committed))
 	copy(committed, e.committed)
+	words := make([]speech.Word, len(e.committedWords))
+	copy(words, e.committedWords)
+	overflow := e.wordOverflow
 	timer := e.timer
 	e.timer = nil
 	e.mu.Unlock()
@@ -951,11 +1004,16 @@ func (e *engine) maybeFinalize(sink session.Sink) {
 	if timer != nil {
 		timer.Stop()
 	}
-	e.finalize(committed, sink)
+	if overflow {
+		sink.Fail(speech.NewError(speech.CodeResourceExhausted,
+			"pipeline: word timestamp payload exceeds limit"))
+		return
+	}
+	e.finalize(committed, words, sink)
 }
 
 // finalize assembles the raw text and applies the text policy.
-func (e *engine) finalize(committed []speech.Segment, sink session.Sink) {
+func (e *engine) finalize(committed []speech.Segment, words []speech.Word, sink session.Sink) {
 	mode := e.cfg.Mode
 	if mode == "" {
 		mode = speech.ModeRaw
@@ -972,6 +1030,9 @@ func (e *engine) finalize(committed []speech.Segment, sink session.Sink) {
 		Purpose:      purpose,
 		Segments:     committed,
 		Warnings:     []string{},
+	}
+	if e.cfg.WordTimestamps {
+		result.Words = append([]speech.Word{}, words...)
 	}
 
 	if purpose == speech.PurposeAssessment || mode == speech.ModeRaw {
@@ -1085,6 +1146,9 @@ func (e *engine) Cancel() {
 	e.inflight = make(map[int]*segment)
 	e.pending = make(map[int]*decoded)
 	e.committed = nil
+	e.committedWords = nil
+	e.committedWordBytes = 0
+	e.wordOverflow = false
 	timer := e.timer
 	e.timer = nil
 	e.mu.Unlock()

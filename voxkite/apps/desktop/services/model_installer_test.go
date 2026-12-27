@@ -161,6 +161,15 @@ func TestModelInstallerProgressCancelAndRetry(t *testing.T) {
 			mu.Unlock()
 			w.WriteHeader(http.StatusAccepted)
 			_ = json.NewEncoder(w).Encode(map[string]string{"operation_id": opID})
+		case strings.HasPrefix(r.URL.Path, "/v1/operations/") && r.Method == http.MethodDelete:
+			opID := strings.TrimPrefix(r.URL.Path, "/v1/operations/")
+			if strings.Contains(opID, "sensevoice-int8") {
+				w.WriteHeader(http.StatusMethodNotAllowed)
+				return
+			}
+			if err := json.NewEncoder(w).Encode(map[string]string{"operation_id": opID, "state": "canceled"}); err != nil {
+				t.Error(err)
+			}
 		case strings.HasPrefix(r.URL.Path, "/v1/operations/") && r.Method == http.MethodGet:
 			opID := strings.TrimPrefix(r.URL.Path, "/v1/operations/")
 			mu.Lock()
@@ -238,6 +247,16 @@ func TestModelInstallerProgressCancelAndRetry(t *testing.T) {
 	if !ok || ev3.Stage != ModelStageCancelled {
 		t.Fatalf("expected cancelled stage, got %+v", ev3)
 	}
+
+	// An older daemon may reject DELETE. Keep observing its actual result.
+	ref4, err := installer.InstallModel(context.Background(), "sensevoice-int8", true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := installer.CancelInstall(ref4.OperationID); err == nil {
+		t.Fatal("reported cancellation without daemon support")
+	}
+	waitForOpStage(t, installer, ref4.OperationID, ModelStageCompleted, 2*time.Second)
 
 	evMu.Lock()
 	defer evMu.Unlock()

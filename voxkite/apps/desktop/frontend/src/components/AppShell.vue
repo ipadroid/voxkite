@@ -51,7 +51,13 @@ const copyNotice = ref(false)
 const copyFailedText = ref('')
 let copyNoticeTimer: number | null = null
 
+watch(() => dictationStore.snapshot.sessionId, () => {
+  copyFailedText.value = ''
+  copyNotice.value = false
+})
+
 async function copyRetainedResult() {
+  const sessionId = dictationStore.snapshot.sessionId
   copyNotice.value = false
   copyFailedText.value = ''
   if (copyNoticeTimer !== null) {
@@ -64,7 +70,9 @@ async function copyRetainedResult() {
     if (!text || !navigator?.clipboard?.writeText) {
       throw new Error('clipboard unavailable')
     }
+    if (sessionId !== dictationStore.snapshot.sessionId) return
     await navigator.clipboard.writeText(text)
+    if (sessionId !== dictationStore.snapshot.sessionId) return
     copyNotice.value = true
     copyNoticeTimer = window.setTimeout(() => {
       copyNotice.value = false
@@ -72,18 +80,19 @@ async function copyRetainedResult() {
     }, 3000)
   } catch {
     // 失败时把文本留在页脚供手动选中复制，不静默、无自动重试。
+    if (sessionId !== dictationStore.snapshot.sessionId) return
     copyFailedText.value = text || dictationStore.retainedText || ''
   }
 }
 </script>
 
 <template>
-  <div class="flex h-full w-full flex-col overflow-hidden bg-[var(--bg)]">
+  <div data-testid="app-shell" class="flex h-full w-full flex-col overflow-hidden overscroll-none bg-[var(--bg)]">
     <div class="flex min-h-0 flex-1 overflow-hidden">
       <SidebarNav />
-      <div class="flex min-w-0 flex-1 flex-col">
+      <div class="flex min-h-0 min-w-0 flex-1 flex-col">
         <div class="window-drag h-5 shrink-0 sm:h-6" data-testid="window-drag-strip" aria-hidden="true" />
-        <main ref="scrollRoot" class="workspace-scroll min-h-0 flex-1 overflow-y-auto pb-5 sm:pb-6">
+        <main ref="scrollRoot" class="workspace-scroll min-h-0 flex-1 overflow-y-auto overscroll-none pb-5 sm:pb-6">
           <div class="workspace-canvas mx-auto" :data-page="route.name" data-testid="workspace-canvas">
             <slot />
           </div>

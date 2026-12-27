@@ -50,6 +50,8 @@ type Session interface {
 
 // TranscribeRequest is the input of Runtime.Transcribe.
 type TranscribeRequest struct {
+	// WordTimestamps requests the offline English raw word timeline.
+	WordTimestamps bool
 	// Model is the catalog id of the model to use.
 	Model string
 	// Language is a language hint; "" or "auto" lets the provider decide.
@@ -68,10 +70,12 @@ type TranscribeRequest struct {
 
 // SessionConfig is the input of Runtime.NewSession.
 type SessionConfig struct {
-	Model    string
-	Language string
-	Mode     Mode
-	Purpose  Purpose
+	// WordTimestamps requests the offline English raw word timeline.
+	WordTimestamps bool
+	Model          string
+	Language       string
+	Mode           Mode
+	Purpose        Purpose
 	// Format is the format of every frame passed to Feed.
 	Format AudioFormat
 	// Segmentation selects the segmentation authority. Empty means "auto":

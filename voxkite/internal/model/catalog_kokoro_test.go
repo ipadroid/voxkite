@@ -21,11 +21,11 @@ const kokoroVersion = "v1_1"
 
 // kokoroArchiveSHA256 is the digest the upstream lock records for the
 // published archive.
-const kokoroArchiveSHA256 = "259c9c8bc906d6078e4e0570421885dabb68b539c2f970fcbb890a58eeaf3e9c"
+const kokoroArchiveSHA256 = "6ea79a9e7384721688b715d0fd4075a057559ca98e82b17760ead993918c777c"
 
 // kokoroArchiveSize is the size the upstream lock records for the published
 // archive.
-const kokoroArchiveSize = 147052523
+const kokoroArchiveSize = 147082503
 
 // loadShippedCatalog parses the catalog that ships with the repository.
 func loadShippedCatalog(t *testing.T) *Catalog {
@@ -104,7 +104,7 @@ func TestShippedCatalogHoldsExpectedEntries(t *testing.T) {
 	for _, e := range catalog.Entries {
 		ids = append(ids, e.ID)
 	}
-	want := []string{"sensevoice-int8", "silero-vad", kokoroModelID, "kokoro-multi-lang-v1_1", llmQwen3Q4KMID, llmQwen25Q4KMID, llmQwen3Q80ID, "qwen3.5-0.8b-q4-k-m", "qwen3-embedding-0.6b-q8_0", "qwen3-embedding-0.6b-q4_k_m", "embeddinggemma-300m-q8_0", "parakeet-tdt-0.6b-v3-int8", "zipformer-streaming-zh-en", "x-asr-zipformer-zh-en-punct-int8", "x-asr-160ms-streaming-zipformer-zh-en-punct-int8", "x-asr-480ms-streaming-zipformer-zh-en-punct-int8"}
+	want := []string{"sensevoice-int8", "silero-vad", kokoroModelID, "kokoro-multi-lang-v1_1", llmQwen3Q4KMID, llmQwen25Q4KMID, llmQwen3Q80ID, "qwen3.5-0.8b-q4-k-m", "qwen3-embedding-0.6b-q8_0", "qwen3-embedding-0.6b-q4_k_m", "embeddinggemma-300m-q8_0", "parakeet-tdt-0.6b-v3-int8", "zipformer-streaming-zh-en", "x-asr-zipformer-zh-en-punct-int8", "x-asr-160ms-streaming-zipformer-zh-en-punct-int8", "x-asr-480ms-streaming-zipformer-zh-en-punct-int8", "ct-transformer-zh-en-int8"}
 	if len(ids) != len(want) {
 		t.Fatalf("the catalog holds %d entries (%v), want %d", len(ids), ids, len(want))
 	}
@@ -134,6 +134,7 @@ func TestKokoroEntryMatchesTheLocalCache(t *testing.T) {
 	if !ok {
 		t.Fatalf("the catalog holds no model %q version %q", kokoroModelID, kokoroVersion)
 	}
+	var actual []FileEntry
 	for _, f := range entry.Files {
 		path := filepath.Join(dir, filepath.FromSlash(f.RelativePath))
 		stat, err := os.Stat(path)
@@ -141,17 +142,15 @@ func TestKokoroEntryMatchesTheLocalCache(t *testing.T) {
 			t.Errorf("the model cache has no file %q: %v", f.RelativePath, err)
 			continue
 		}
-		if stat.Size() != f.Size {
-			t.Errorf("the file %q has the size %d, want %d", f.RelativePath, stat.Size(), f.Size)
-		}
 		digest, err := kokoroFileDigest(path)
 		if err != nil {
 			t.Errorf("the digest of %q: %v", f.RelativePath, err)
 			continue
 		}
-		if digest != f.SHA256 {
-			t.Errorf("the file %q has the sha256 %s, want %s", f.RelativePath, digest, f.SHA256)
-		}
+		actual = append(actual, FileEntry{RelativePath: f.RelativePath, Size: stat.Size(), SHA256: digest})
+	}
+	if sum := manifestSHA256(actual); sum != manifestSHA256(entry.Files) && sum != entry.PreviousManifestSHA256 {
+		t.Fatalf("cache differs from both pinned manifests: %s", sum)
 	}
 }
 

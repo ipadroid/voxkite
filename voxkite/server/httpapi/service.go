@@ -29,6 +29,7 @@ type ServiceOptions struct {
 	Health                 HealthOptions
 	Normalize              NormalizeOptions
 	Rewrite                RewriteOptions
+	Punctuate              PunctuateOptions
 	ModelRead              ModelReadOptions
 	ModelAdmin             ModelAdminOptions
 	Resources              ResourcesOptions
@@ -75,6 +76,7 @@ func ServiceHandler(opts ServiceOptions) http.Handler {
 	opts.Health.Auth = cached
 	opts.Normalize.Auth = cached
 	opts.Rewrite.Auth = cached
+	opts.Punctuate.Auth = cached
 	opts.ModelRead.Auth = cached
 	opts.ModelAdmin.Auth = cached
 	opts.Resources.Auth = cached
@@ -104,6 +106,7 @@ func ServiceHandler(opts ServiceOptions) http.Handler {
 		})
 	}
 	transcription := protect(middleware.ScopeInference, limitPostUpload(TranscriptionsHandler(opts.Transcriptions)))
+	alignment := protect(middleware.ScopeInference, limitPostUpload(AlignmentsHandler(opts.Transcriptions)))
 	openAITranscription := protect(middleware.ScopeInference, limitPostUpload(openAITranscriptionsHandler(opts.Transcriptions)))
 	if opts.Speech.MaxRequestBytes <= 0 || opts.Speech.MaxRequestBytes > limit {
 		opts.Speech.MaxRequestBytes = limit
@@ -117,6 +120,7 @@ func ServiceHandler(opts ServiceOptions) http.Handler {
 	modelAdmin := protect(middleware.ScopeAdmin, admin)
 	normalize := protect(middleware.ScopeInference, limitPostUpload(NormalizeHandler(opts.Normalize)))
 	rewrite := protect(middleware.ScopeInference, limitPostUpload(RewriteHandler(opts.Rewrite)))
+	punctuate := protect(middleware.ScopeInference, limitPostUpload(PunctuateHandler(opts.Punctuate)))
 	var demoModels, demoGenerate http.Handler
 	if opts.Demo != nil {
 		demo := DemoHandler(*opts.Demo)
@@ -135,6 +139,7 @@ func ServiceHandler(opts ServiceOptions) http.Handler {
 	probes := origin(health)
 	realtime := ws.RealtimeHandler(ws.RealtimeOptions{Auth: opts.Auth, Origins: policy, Tickets: tickets, Session: opts.Realtime, Lifecycle: opts.Lifecycle})
 	realtimePreflight := origin(realtime)
+	openAIRealtime := protect(middleware.ScopeInference, openAIRealtimeHandler(opts.Realtime, opts.Lifecycle))
 	router := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var h http.Handler
 		switch r.URL.Path {
@@ -144,6 +149,8 @@ func ServiceHandler(opts ServiceOptions) http.Handler {
 			h = metrics
 		case "/v1/audio/transcriptions":
 			h = transcription
+		case AlignmentsPath:
+			h = alignment
 		case openAITranscriptionsPath:
 			h = openAITranscription
 		case SpeechPath:
@@ -157,6 +164,8 @@ func ServiceHandler(opts ServiceOptions) http.Handler {
 			if r.Method == http.MethodOptions && r.Header.Get("Access-Control-Request-Method") != "" {
 				h = realtimePreflight
 			}
+		case openAIRealtimePath:
+			h = openAIRealtime
 		case openAIModelsPath:
 			h = openAIModels
 		case "/v1/models":
@@ -165,6 +174,8 @@ func ServiceHandler(opts ServiceOptions) http.Handler {
 			h = normalize
 		case "/v1/text/rewrite":
 			h = rewrite
+		case "/v1/text/punctuate":
+			h = punctuate
 		case demoModelsPath:
 			h = demoModels
 		case demoLLMGeneratePath:

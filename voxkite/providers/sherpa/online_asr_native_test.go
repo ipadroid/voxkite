@@ -639,3 +639,114 @@ func TestOnlineDecodeUsesTemporaryStream(t *testing.T) {
 		t.Fatalf("the sample rate was not rejected: %v", err)
 	}
 }
+
+func TestOnlineFinishFlushesTailSilenceOnlyForOpenSegment(t *testing.T) {
+	t.Run("open segment receives 1200ms zero tail without extending timeline", func(t *testing.T) {
+		rec := &stubRecognizer{budget: 1, result: "tail ok"}
+		model := stubModel(t, rec)
+		defer model.Close()
+		stream, err := model.NewStream(context.Background(), asr.DecodeOptions{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer stream.Close()
+		if err := stream.Feed(context.Background(), stubBuffer(12)); err != nil {
+			t.Fatal(err)
+		}
+		final, err := stream.Finish(context.Background())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if final.StartSample != 0 || final.EndSample != 12 {
+			t.Fatalf("timeline extended unexpectedly: %+v", final)
+		}
+		wantSamples := 12 + 19200
+		got := rec.streams[0].accepted
+		if len(got) != wantSamples {
+			t.Fatalf("accepted sample count = %d, want %d", len(got), wantSamples)
+		}
+		for i, v := range got[12:] {
+			if v != 0 {
+				t.Fatalf("tail sample[%d] = %v, want 0", i, v)
+			}
+		}
+		// 重复 Finish 不再追加零样本
+		if _, err := stream.Finish(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+		if len(rec.streams[0].accepted) != wantSamples || rec.streams[0].finishes != 1 {
+			t.Fatalf("repeat Finish mutated native stream: samples=%d finishes=%d", len(rec.streams[0].accepted), rec.streams[0].finishes)
+		}
+	})
+
+	t.Run("empty input does not append tail silence", func(t *testing.T) {
+		rec := &stubRecognizer{budget: 1, result: ""}
+		model := stubModel(t, rec)
+		defer model.Close()
+		stream, err := model.NewStream(context.Background(), asr.DecodeOptions{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer stream.Close()
+		final, err := stream.Finish(context.Background())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if final.StartSample != 0 || final.EndSample != 0 {
+			t.Fatalf("unexpected timeline: %+v", final)
+		}
+		if len(rec.streams[0].accepted) != 0 || rec.streams[0].finishes != 1 {
+			t.Fatalf("empty input unexpectedly fed %d samples (finishes=%d)", len(rec.streams[0].accepted), rec.streams[0].finishes)
+		}
+	})
+
+	t.Run("after endpoint without new audio does not append tail silence", func(t *testing.T) {
+		rec := &stubRecognizer{budget: 1, result: "seg1", endpointOnDecode: true}
+		model := stubModel(t, rec)
+		defer model.Close()
+		stream, err := model.NewStream(context.Background(), asr.DecodeOptions{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer stream.Close()
+		if err := stream.Feed(context.Background(), stubBuffer(10)); err != nil {
+			t.Fatal(err)
+		}
+		segs, err := stream.DecodeAvailable(context.Background())
+		if err != nil || len(segs) != 1 {
+			t.Fatalf("DecodeAvailable = %+v, err=%v", segs, err)
+		}
+		final, err := stream.Finish(context.Background())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if final.StartSample != 10 || final.EndSample != 10 {
+			t.Fatalf("unexpected timeline after endpoint: %+v", final)
+		}
+		if len(rec.streams[0].accepted) != 10 {
+			t.Fatalf("accepted = %d, want 10 (no tail silence)", len(rec.streams[0].accepted))
+		}
+	})
+
+	t.Run("canceled context skips tail silence and finish", func(t *testing.T) {
+		rec := &stubRecognizer{budget: 1, result: "x"}
+		model := stubModel(t, rec)
+		defer model.Close()
+		stream, err := model.NewStream(context.Background(), asr.DecodeOptions{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer stream.Close()
+		if err := stream.Feed(context.Background(), stubBuffer(10)); err != nil {
+			t.Fatal(err)
+		}
+		ctx, cancel := context.WithCancel(context.Background())
+		cancel()
+		if _, err := stream.Finish(ctx); !errors.Is(err, speech.ErrCanceled) {
+			t.Fatalf("Finish(canceled) = %v, want ErrCanceled", err)
+		}
+		if len(rec.streams[0].accepted) != 10 || rec.streams[0].finishes != 0 {
+			t.Fatalf("canceled Finish touched native stream: samples=%d finishes=%d", len(rec.streams[0].accepted), rec.streams[0].finishes)
+		}
+	})
+}

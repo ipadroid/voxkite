@@ -33,13 +33,15 @@ type HotkeyUpdateResult struct {
 
 // DictationConfigView 汇总 UI05 常规设置页所需的只读视图状态。
 type DictationConfigView struct {
-	HUDStyle    string                        `json:"hudStyle"`
-	Hotkey      platform.HotkeyConfig         `json:"hotkey"`
-	TextMode    string                        `json:"textMode"`
-	ShowHUD     bool                          `json:"showHud"`
-	Conflicts   []platform.HotkeyConflict     `json:"conflicts"`
-	Permissions preferences.PermissionSummary `json:"permissions"`
-	State       dictation.SessionSnapshot     `json:"state"`
+	VoiceCommandLanguage string                        `json:"voiceCommandLanguage"`
+	VoiceCommands        string                        `json:"voiceCommands"`
+	HUDStyle             string                        `json:"hudStyle"`
+	Hotkey               platform.HotkeyConfig         `json:"hotkey"`
+	TextMode             string                        `json:"textMode"`
+	ShowHUD              bool                          `json:"showHud"`
+	Conflicts            []platform.HotkeyConflict     `json:"conflicts"`
+	Permissions          preferences.PermissionSummary `json:"permissions"`
+	State                dictation.SessionSnapshot     `json:"state"`
 }
 
 // DictationService 向 Wails 前端暴露系统级语音输入服务（D00 契约 §4.1）。
@@ -49,8 +51,11 @@ type DictationService struct {
 	prefs   *PreferenceService
 	adapter platform.Adapter
 	coord   *dictation.Coordinator
+	startup *dictationStartupCoordinator
 
 	styleMu      sync.Mutex
+	voiceWriteMu sync.Mutex
+	wake         wakeController
 	mu           sync.RWMutex
 	emit         func(eventName string, payload any)
 	lastResult   string
@@ -63,6 +68,7 @@ type dictationSessionRef struct {
 	sessionID  string
 	generation uint64
 	mode       string
+	backendGen uint64
 }
 
 // NewDictationService 创建 DictationService 实例并绑定单 Coordinator。
@@ -72,11 +78,20 @@ func NewDictationService(
 	prefSvc *PreferenceService,
 	adapter platform.Adapter,
 ) *DictationService {
+	var rt *RuntimeService
+	if speechSvc != nil {
+		rt = speechSvc.runtime
+	}
+	if rt == nil && rewriteSvc != nil {
+		rt = rewriteSvc.runtime
+	}
 	svc := &DictationService{
+		wake:       wakeController{sessionOpen: wakeSessionOpen},
 		speech:     speechSvc,
 		rewrite:    rewriteSvc,
 		prefs:      prefSvc,
 		adapter:    adapter,
+		startup:    newDictationStartupCoordinator(rt),
 		sessionMap: make(map[string]dictationSessionRef),
 	}
 
@@ -97,17 +112,26 @@ func NewDictationService(
 	}
 
 	deps := dictation.Dependencies{
-		Hotkey:    adapter.Hotkey,
-		Focus:     adapter.Focus,
-		Deliverer: adapter.Deliverer,
-		HUD:       adapter.HUD,
-		Speech:    &speechServiceAdapter{svc: svc},
-		Rewrite:   &rewriteServiceAdapter{svc: rewriteSvc},
-		Vocab:     &preferenceVocabAdapter{svc: prefSvc},
-		History:   &preferenceHistoryAdapter{svc: prefSvc},
-		OnState:   svc.handleCoordinatorState,
+		VoiceCommands: svc.voiceCommands,
+		VoicePhrases:  svc.voicePhrases,
+		Hotkey:        adapter.Hotkey,
+		Focus:         adapter.Focus,
+		Deliverer:     adapter.Deliverer,
+		HUD:           adapter.HUD,
+		Speech:        &speechServiceAdapter{svc: svc},
+		Rewrite:       &rewriteServiceAdapter{svc: rewriteSvc},
+		Vocab:         &preferenceVocabAdapter{svc: prefSvc, runtime: rt},
+		History:       &preferenceHistoryAdapter{svc: prefSvc},
+		OnState:       svc.handleCoordinatorState,
 	}
 	svc.coord = dictation.NewCoordinator(deps, cfg)
+	if prefSvc != nil {
+		prefSvc.setTextModeApplier(func(mode string) {
+			if svc.coord != nil {
+				svc.coord.SetDefaultTextMode(mode)
+			}
+		})
+	}
 	if hud, ok := adapter.HUD.(interface{ SetPreviewCloseHandler(func()) }); ok {
 		hud.SetPreviewCloseHandler(func() { svc.emitState(svc.coord.StateSnapshot()) })
 	}
@@ -115,7 +139,7 @@ func NewDictationService(
 }
 
 // SetProfileService 接线应用 Profile 服务：Coordinator 会话在捕获可信目标后冻结本次 Profile，
-// 预览与执行共用 ResolveFrozenTextMode 逻辑（未命中/不可信强制 Fast 且不调用 LLM）。
+// 预览与执行共用 ResolveFrozenTextMode 逻辑（命中规则优先；可信已识别应用无匹配规则时继承全局模式；不可信/无标识/安全字段/不可编辑强制 Fast）。
 func (s *DictationService) SetProfileService(profileSvc *ProfileService) {
 	s.mu.Lock()
 	s.profileSvc = profileSvc
@@ -174,10 +198,19 @@ func (s *DictationService) frozenPreviewTextMode(globalMode string) string {
 	if profileSvc == nil {
 		return normalizeDictationMode(globalMode)
 	}
-	// ResolveActiveTarget 已完成可信/未命中门控：命中为真当且仅当目标可信且规则命中，
-	// 以其结论编码合成目标后复用共用冻结函数（未命中一律 Fast）。
-	res := profileSvc.ResolveActiveTarget()
-	target := platform.TargetInfo{Verified: res.Matched, IsEditable: res.Matched}
+	profileSvc.mu.RLock()
+	focus := profileSvc.focus
+	profileSvc.mu.RUnlock()
+	if focus == nil {
+		mode, _, _, _ := dictation.ResolveFrozenTextMode(globalMode, platform.TargetInfo{}, platform.ErrTargetUnverified, dictation.SessionProfile{}, true)
+		return mode
+	}
+	target, capErr := focus.CaptureTarget()
+	if capErr != nil {
+		mode, _, _, _ := dictation.ResolveFrozenTextMode(globalMode, target, capErr, dictation.SessionProfile{}, true)
+		return mode
+	}
+	res := profileSvc.ResolveProfile(target)
 	mode, _, _, _ := dictation.ResolveFrozenTextMode(globalMode, target, nil, dictation.SessionProfile{
 		Matched: res.Matched, TextMode: res.TextMode, Language: res.Language, FallbackReason: res.FallbackReason,
 	}, true)
@@ -216,6 +249,10 @@ func (s *DictationService) StartHotkeyListener() error {
 
 // Close 停止热键监听并清理活跃听写会话。
 func (s *DictationService) Close() error {
+	s.voiceWriteMu.Lock()
+	s.wake.closed = true
+	s.stopWakeLocked()
+	s.voiceWriteMu.Unlock()
 	if s.coord != nil {
 		return s.coord.Close()
 	}
@@ -231,10 +268,14 @@ func (s *DictationService) GetState() dictation.SessionSnapshot {
 func (s *DictationService) GetConfig() DictationConfigView {
 	cfg := dictation.DefaultConfig()
 	style := "capsule"
+	commands := "off"
+	language := preferences.DefaultVoiceCommandLanguage
 	var perms preferences.PermissionSummary
 	if s.prefs != nil {
 		if p, err := s.prefs.GetPreferences(); err == nil {
 			style = p.Dictation.HUDStyle
+			commands = p.Dictation.VoiceCommands
+			language = p.Dictation.VoiceCommandLanguage
 			cfg.TextMode = normalizeDictationMode(p.TextProcessing.DefaultMode)
 			cfg.ShowHUD = p.Dictation.ShowHUD
 			cfg.Hotkey = platform.HotkeyConfig{
@@ -248,9 +289,11 @@ func (s *DictationService) GetConfig() DictationConfigView {
 	}
 
 	return DictationConfigView{
-		Hotkey:   cfg.Hotkey,
-		TextMode: cfg.TextMode,
-		ShowHUD:  cfg.ShowHUD, HUDStyle: style,
+		VoiceCommandLanguage: language,
+		VoiceCommands:        commands,
+		Hotkey:               cfg.Hotkey,
+		TextMode:             cfg.TextMode,
+		ShowHUD:              cfg.ShowHUD, HUDStyle: style,
 		Conflicts:   platform.DetectHotkeyConflicts(cfg.Hotkey),
 		Permissions: perms,
 		State:       s.coord.StateSnapshot(),
@@ -261,6 +304,32 @@ func (s *DictationService) applyHUDStyle(style string) {
 	if hud, ok := s.adapter.HUD.(interface{ SetStyle(string) }); ok {
 		hud.SetStyle(style)
 	}
+}
+
+func (s *DictationService) voiceCommands() string {
+	if s.prefs.ensureReady() != nil {
+		return "off"
+	}
+	return s.prefs.mgr.GetPreferences().Dictation.VoiceCommands
+}
+
+// SetVoiceCommands changes the command language without registering hotkeys or starting audio.
+func (s *DictationService) SetVoiceCommands(language string) error {
+	s.voiceWriteMu.Lock()
+	defer s.voiceWriteMu.Unlock()
+	if err := s.prefs.ensureReady(); err != nil {
+		return err
+	}
+	if err := s.prefs.mgr.SetVoiceCommands(language); err != nil {
+		return mapPreferenceError(err)
+	}
+	if language == "off" && s.coord != nil {
+		s.coord.DisableVoiceCommandsForCurrentSession()
+	}
+	if s.wake.cancel != nil || s.GetWakeStatus().Reason == "commands" {
+		s.refreshWakeLocked()
+	}
+	return nil
 }
 
 // SetHUDStyle persists the selection independently of hotkey permissions.
@@ -415,7 +484,7 @@ func (s *DictationService) coordStateHotkey() platform.HotkeyConfig {
 	return s.coord.HotkeyConfig()
 }
 
-// UpdateMode 切换系统语音输入的文本处理模式（默认 fast）。
+// UpdateMode 切换系统语音输入的文本处理模式（默认 fast），不重注册热键或覆盖其他参数。
 func (s *DictationService) UpdateMode(mode string) error {
 	norm := normalizeDictationMode(mode)
 	if s.prefs != nil {
@@ -427,13 +496,12 @@ func (s *DictationService) UpdateMode(mode string) error {
 		if _, err := s.prefs.SavePreferences(p); err != nil {
 			return err
 		}
+		return nil
 	}
-	snap := s.GetConfig()
-	coordCfg := dictation.DefaultConfig()
-	coordCfg.TextMode = norm
-	coordCfg.ShowHUD = snap.ShowHUD
-	coordCfg.Hotkey = snap.Hotkey
-	return s.coord.UpdateConfig(coordCfg)
+	if s.coord != nil {
+		s.coord.SetDefaultTextMode(norm)
+	}
+	return nil
 }
 
 // StartManual 手动启动一次语音输入会话（与 PTT/Toggle 严格互斥）。
@@ -574,8 +642,13 @@ func (s *DictationService) HandleASREvent(ev ASRTextEvent) {
 	if !ok {
 		return
 	}
-	if ev.Kind == "partial" || ev.Kind == "final" {
+	if ref.backendGen != 0 && ev.Generation != ref.backendGen {
+		return
+	}
+	if ev.Kind == "partial" {
 		s.coord.OnASRPartial(ref.sessionID, ref.generation, ev.Text)
+	} else if ev.Kind == "final" {
+		s.coord.OnASRFinal(ref.sessionID, ref.generation, ev.SessionID, ev.SegmentID, ev.Revision, ev.Text)
 	}
 }
 
@@ -591,7 +664,11 @@ func (s *DictationService) HandleAudioLevel(ev AudioLevelEvent) {
 }
 
 func (s *DictationService) handleCoordinatorState(snap dictation.SessionSnapshot) {
-	if strings.TrimSpace(snap.SelectedText) != "" {
+	if snap.TransientResult {
+		s.mu.Lock()
+		s.lastResult = ""
+		s.mu.Unlock()
+	} else if strings.TrimSpace(snap.SelectedText) != "" {
 		s.mu.Lock()
 		s.lastResult = snap.SelectedText
 		s.mu.Unlock()
@@ -614,6 +691,17 @@ type speechServiceAdapter struct {
 	svc *DictationService
 }
 
+func (a *speechServiceAdapter) PrepareHotkeyBackend(ctx context.Context) context.Context {
+	if a.svc == nil || a.svc.startup == nil {
+		return ctx
+	}
+	flight := a.svc.startup.ensureAsync()
+	if flight == nil {
+		return ctx
+	}
+	return context.WithValue(ctx, hotkeyStartupKey{}, flight)
+}
+
 func (a *speechServiceAdapter) StartRealtime(ctx context.Context, deviceID, model, language, mode string) (string, error) {
 	if a.svc == nil || a.svc.speech == nil {
 		return "", &ServiceError{Code: "UNAVAILABLE", Message: "SpeechService 未初始化"}
@@ -621,6 +709,34 @@ func (a *speechServiceAdapter) StartRealtime(ctx context.Context, deviceID, mode
 	if ctx != nil {
 		if err := ctx.Err(); err != nil {
 			return "", err
+		}
+		early, _ := ctx.Value(captureKey{}).(*earlyInput)
+		consumeEmptyEarly := func() bool {
+			if early == nil || !early.isStoppedEmpty() {
+				return false
+			}
+			a.svc.speech.mu.Lock()
+			if a.svc.speech.early == early {
+				a.svc.speech.early = nil
+			}
+			a.svc.speech.mu.Unlock()
+			return true
+		}
+		if consumeEmptyEarly() {
+			return "", nil
+		}
+		if flight, ok := ctx.Value(hotkeyStartupKey{}).(*backendStartupFlight); ok && flight != nil {
+			timeout := 30 * time.Second
+			if a.svc.startup != nil && a.svc.startup.timeout > 0 {
+				timeout = a.svc.startup.timeout
+			}
+			if err := flight.wait(ctx, timeout); err != nil {
+				return "", err
+			}
+			// 等待后台启动期间若已松手且确认无音频，不再建空会话。
+			if consumeEmptyEarly() {
+				return "", nil
+			}
 		}
 	}
 	snap := a.svc.coord.StateSnapshot()
@@ -640,11 +756,18 @@ func (a *speechServiceAdapter) StartRealtime(ctx context.Context, deviceID, mode
 	if err != nil {
 		return "", err
 	}
+	var backendGen uint64
+	a.svc.speech.mu.Lock()
+	if h := a.svc.speech.activeRT; h != nil && h.sessionID == ref.SessionID {
+		backendGen = h.generation
+	}
+	a.svc.speech.mu.Unlock()
 	a.svc.mu.Lock()
 	a.svc.sessionMap[ref.SessionID] = dictationSessionRef{
 		sessionID:  snap.SessionID,
 		generation: snap.Generation,
 		mode:       mode,
+		backendGen: backendGen,
 	}
 	a.svc.mu.Unlock()
 	return ref.SessionID, nil
@@ -657,19 +780,24 @@ func (a *speechServiceAdapter) StopRealtime(backendSessionID string) (string, er
 
 // StopRealtimeDetailed 返回真正原文与模式选中文本：Raw 仅取 RawText，其他模式保留 Fast 选中语义。
 func (a *speechServiceAdapter) StopRealtimeDetailed(backendSessionID string) (string, string, error) {
+	mode, ev, err := a.stopWithEvent(backendSessionID)
+	if err != nil {
+		return "", "", err
+	}
+	raw, selected := selectDictationStopText(mode, ev)
+	return raw, selected, nil
+}
+
+func (a *speechServiceAdapter) stopWithEvent(backendSessionID string) (string, ASRTextEvent, error) {
 	if a.svc == nil || a.svc.speech == nil {
-		return "", "", &ServiceError{Code: "UNAVAILABLE", Message: "SpeechService 未初始化"}
+		return "", ASRTextEvent{}, &ServiceError{Code: "UNAVAILABLE", Message: "SpeechService 未初始化"}
 	}
 	a.svc.mu.Lock()
 	mode := a.svc.sessionMap[backendSessionID].mode
 	delete(a.svc.sessionMap, backendSessionID)
 	a.svc.mu.Unlock()
 	ev, err := a.svc.speech.StopRealtime(backendSessionID)
-	if err != nil {
-		return "", "", err
-	}
-	raw, selected := selectDictationStopText(mode, ev)
-	return raw, selected, nil
+	return mode, ev, err
 }
 
 // selectDictationStopText 依据实时模式选择停录文本（纯函数，便于隔离测试）。
@@ -741,7 +869,8 @@ func (a *rewriteServiceAdapter) ProcessText(ctx context.Context, text string, mo
 }
 
 type preferenceVocabAdapter struct {
-	svc *PreferenceService
+	svc     *PreferenceService
+	runtime *RuntimeService
 }
 
 func (a *preferenceVocabAdapter) ApplyEnabledTerms(text string, scope string) (string, error) {
@@ -754,6 +883,13 @@ func (a *preferenceVocabAdapter) ApplyEnabledTerms(text string, scope string) (s
 func (a *preferenceVocabAdapter) ProtectedTerms() []string {
 	if a.svc == nil {
 		return nil
+	}
+	// 仅在受管服务实际生效策略为 off 时，自动词典保护词不再参与一致性回退；
+	// 外部、无服务、未知或非 off 状态保持原有保护，个人词典替换不受影响。
+	if a.runtime != nil {
+		if policy, ok := a.runtime.managedRewriteProtection(); ok && policy == preferences.RewriteProtectionOff {
+			return nil
+		}
 	}
 	rules := a.svc.ExportVocabularyRules()
 	out := make([]string, 0, len(rules))

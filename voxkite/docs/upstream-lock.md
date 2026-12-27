@@ -690,3 +690,15 @@ SHA-256 与 catalog 一致，无排除文件。两份归档均未发现其他条
 显式下载固定版 Parakeet、Qwen3.5 Q4、Qwen3 Embedding Q8/Q4 及 EmbeddingGemma Q8。
 `models pull` 继续检查锁定的归档大小与 SHA-256，安装后可用 `models verify` 复验。
 目录中的分发状态仍为 unknown。复跑命令见 [S14-03](../evidence/S14-03.md) 和 [E02](../evidence/E02.md)。
+
+## 16. D07 同名发布包更新（2026-12-27）
+
+以下记录取代第 10、13 节的对应下载校验值。项目主页仅用于溯源。下载按目录中固定的 HTTPS 制品地址和附属文件地址进行，不拼接主页，也不保存重定向后的临时链接。以下三份归档与 GitHub Release 资产大小和摘要一致，已在隔离目录按新清单导入并逐文件复验。
+
+| 模型 | Release 资产 ID | 字节数 | 归档 SHA-256 |
+|---|---:|---:|---|
+| kokoro-int8-multi-lang-v1_1 | 946901675 | 147082503 | `6ea79a9e7384721688b715d0fd4075a057559ca98e82b17760ead993918c777c` |
+| kokoro-multi-lang-v1_1 | 946899590 | 364828737 | `6875844c082121da6e448dcb1e7f22f579042589e48611907a7d4913e88bed62` |
+| parakeet-tdt-0.6b-v3-int8 | 939750547 | 488140948 | `45894326b0394a80b928be7f80dad937e94275acd0ebbd8de356c95f4d539f9d` |
+
+Kokoro 两个规格的中文词典更新，INT8 单独更新了模型文件。Parakeet 新增独立的 encoder.int8.weights、bpe.vocab 和 ort.config。旧版本目录名继续作为逻辑版本键，不代表本次下载的资产编号。保留原实验模型准入状态。详见 [D07](../evidence/D07.md)。

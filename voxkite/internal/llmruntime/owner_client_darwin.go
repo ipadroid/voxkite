@@ -7,6 +7,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"sync"
+	"syscall"
 	"time"
 )
 
@@ -91,6 +92,8 @@ func startDarwinOwner(ctx context.Context, absoluteWorkerPath string, opts Super
 		}
 	}()
 	cmd := exec.Command(absoluteWorkerPath, "__managed-owner")
+	// 停止守护进程组（含升级到 SIGKILL）时，使独立 owner 保持存活以观测 lifeline EOF 并回收其私有推理进程组。
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	cmd.ExtraFiles = []*os.File{startR, readyW, lifeR}
 	if receiptW != nil {
 		cmd.Args = append(cmd.Args, "--cleanup-receipt")

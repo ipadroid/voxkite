@@ -2,7 +2,7 @@ import { computed, ref } from 'vue'
 import { defineStore } from 'pinia'
 import { getDictationBridge } from '@/services/dictation'
 import { getSpeechBridge } from '@/services/speech'
-import { usePreferenceStore } from '@/stores/preferences'
+import { normalizeTextProcessingMode, usePreferenceStore } from '@/stores/preferences'
 import { useRuntimeStore } from '@/stores/runtime'
 import type { ASRTextEvent, SpeechMode } from '@/types/speech'
 import type {
@@ -11,9 +11,13 @@ import type {
   DictationState,
   HotkeyConfig,
   HotkeyConflict,
-  HotkeyUpdateRequest
+  HotkeyUpdateRequest,
+  VoiceCommands,
+  VoicePhraseConfig,
+  VoicePhrases,
+  WakeStatus
 } from '@/types/dictation'
-import type { PermissionSummary } from '@/types/preferences'
+import type { PermissionSummary, VoiceCommandLanguage } from '@/types/preferences'
 
 function defaultSnapshot(): DictationSessionSnapshot {
   return {
@@ -274,6 +278,144 @@ export function detectLocalHotkeyConflicts(cfg: HotkeyConfig): HotkeyConflict[] 
 
 export type TrialState = 'idle' | 'starting' | 'recording' | 'finalizing' | 'completed' | 'error'
 export type TrialErrorCode = 'busy' | 'microphone' | 'model' | 'failed' | null
+export type VoiceCommandsErrorCode = 'unsupported' | 'failed' | null
+export type WakeErrorCode = 'unsupported' | 'failed' | null
+export type VoicePhrasesErrorCode =
+  | 'unsupported'
+  | 'failed'
+  | 'invalid'
+  | 'duplicate'
+  | 'model'
+  | 'pronunciation'
+  | 'storage'
+  | null
+
+function cloneVoicePhrases(src: VoicePhrases): VoicePhrases {
+  return {
+    zh: {
+      wake: src.zh.wake,
+      finish: src.zh.finish,
+      cancel: src.zh.cancel
+    },
+    en: {
+      wake: src.en.wake,
+      finish: src.en.finish,
+      cancel: src.en.cancel
+    }
+  }
+}
+
+function normalizeVoicePhrases(raw: unknown): VoicePhrases | null {
+  if (!raw || typeof raw !== 'object') return null
+  const obj = raw as Record<string, unknown>
+  const zh = obj.zh as Record<string, unknown> | undefined
+  const en = obj.en as Record<string, unknown> | undefined
+  if (!zh || !en) return null
+  if (
+    typeof zh.wake !== 'string' ||
+    typeof zh.finish !== 'string' ||
+    typeof zh.cancel !== 'string' ||
+    typeof en.wake !== 'string' ||
+    typeof en.finish !== 'string' ||
+    typeof en.cancel !== 'string'
+  ) {
+    return null
+  }
+  return {
+    zh: { wake: zh.wake, finish: zh.finish, cancel: zh.cancel },
+    en: { wake: en.wake, finish: en.finish, cancel: en.cancel }
+  }
+}
+
+const VOICE_PHRASE_ERRORS: ReadonlySet<NonNullable<VoicePhraseConfig['error']>> = new Set([
+  'invalid',
+  'duplicate',
+  'model',
+  'pronunciation',
+  'storage'
+])
+
+function normalizeVoicePhraseConfig(raw: unknown): VoicePhraseConfig | null {
+  if (!raw || typeof raw !== 'object') return null
+  const obj = raw as Record<string, unknown>
+  const current = normalizeVoicePhrases(obj.current)
+  const defaults = normalizeVoicePhrases(obj.defaults)
+  if (!current || !defaults) return null
+  const error =
+    typeof obj.error === 'string' &&
+    VOICE_PHRASE_ERRORS.has(obj.error as NonNullable<VoicePhraseConfig['error']>)
+      ? (obj.error as NonNullable<VoicePhraseConfig['error']>)
+      : undefined
+  const field = typeof obj.field === 'string' ? obj.field : undefined
+  return {
+    current,
+    defaults,
+    ...(field ? { field } : {}),
+    ...(error ? { error } : {})
+  }
+}
+
+const WAKE_PHASES: ReadonlySet<WakeStatus['phase']> = new Set([
+  'off',
+  'starting',
+  'listening',
+  'paused',
+  'error',
+  'installing'
+])
+
+const WAKE_REASONS: ReadonlySet<WakeStatus['reason']> = new Set([
+  '',
+  'model',
+  'permission',
+  'locked',
+  'external',
+  'busy',
+  'playback',
+  'device',
+  'detector',
+  'download',
+  'commands',
+  'storage',
+  'unsupported'
+])
+
+export function normalizeWakeStatus(raw: unknown): WakeStatus | null {
+  if (!raw || typeof raw !== 'object') return null
+  const obj = raw as Record<string, unknown>
+  const phase = typeof obj.phase === 'string' && WAKE_PHASES.has(obj.phase as WakeStatus['phase'])
+    ? (obj.phase as WakeStatus['phase'])
+    : 'off'
+  const reason = typeof obj.reason === 'string' && WAKE_REASONS.has(obj.reason as WakeStatus['reason'])
+    ? (obj.reason as WakeStatus['reason'])
+    : ''
+  return {
+    enabled: Boolean(obj.enabled),
+    installed: Boolean(obj.installed),
+    phase,
+    reason,
+    zhPhrase: typeof obj.zhPhrase === 'string' ? obj.zhPhrase : '',
+    enPhrase: typeof obj.enPhrase === 'string' ? obj.enPhrase : ''
+  }
+}
+
+export function isVoiceCommandLanguage(value: unknown): value is VoiceCommandLanguage {
+  return value === 'zh' || value === 'en' || value === 'zh-en'
+}
+
+export function isVoiceCommands(value: unknown): value is VoiceCommands {
+  return value === 'off' || isVoiceCommandLanguage(value)
+}
+
+/** 缺失或未知值按 off 读取，与后端旧配置兼容。 */
+export function normalizeVoiceCommands(value: unknown): VoiceCommands {
+  return isVoiceCommands(value) ? value : 'off'
+}
+
+/** 缺失或未知值按 zh-en 作为首次开启默认语言。 */
+export function normalizeVoiceCommandLanguage(value: unknown): VoiceCommandLanguage {
+  return isVoiceCommandLanguage(value) ? value : 'zh-en'
+}
 
 export const useDictationStore = defineStore('dictation', () => {
   const hotkey = ref<HotkeyConfig>({
@@ -282,11 +424,61 @@ export const useDictationStore = defineStore('dictation', () => {
     pttEnabled: true,
     toggleEnabled: true
   })
-  const textMode = ref<string>('fast')
+  const preferenceStore = usePreferenceStore()
+  // 复用 preferenceStore.preferences.textProcessing.defaultMode 作为唯一已保存数据源，避免双副本漂移。
+  const textMode = computed<string>({
+    get: () => normalizeTextProcessingMode(preferenceStore.preferences.textProcessing?.defaultMode),
+    set: (mode: string) => {
+      preferenceStore.commitDefaultMode(normalizeTextProcessingMode(mode))
+    }
+  })
+  const modeSaving = computed(() => preferenceStore.prefsSaving)
+  let configRequestSeq = 0
   const hudStyle = ref('capsule')
   const styleBusy = ref(false)
   const styleFailed = ref(false)
   const showHud = ref<boolean>(true)
+  // 语音控制为独立持久化偏好，不受快捷键草稿/回滚影响；关闭总开关时保留上次选择的语言。
+  const voiceCommands = ref<VoiceCommands>('off')
+  const voiceCommandLanguage = ref<VoiceCommandLanguage>('zh-en')
+  const voiceCommandsEnabled = computed(() => voiceCommands.value !== 'off')
+  const voiceCommandsLoading = ref<boolean>(false)
+  const voiceCommandsLoadFailed = ref(false)
+  const voiceCommandsSaving = ref<boolean>(false)
+  const voiceCommandsError = ref<VoiceCommandsErrorCode>(null)
+  const voiceCommandsErrorDetail = ref<string>('')
+  const lastAttemptedVoiceCommands = ref<VoiceCommands | null>(null)
+  let voiceCommandsSeq = 0
+  // 唤醒词状态：默认关闭，仅通过独立入口开启；关总开关同步关闭，重开不自动恢复。
+  const wakeStatus = ref<WakeStatus | null>(null)
+  const wakeLoading = ref<boolean>(false)
+  const wakeLoadFailed = ref<boolean>(false)
+  const wakeActionBusy = ref<boolean>(false)
+  const wakeSupported = ref<boolean>(true)
+  const wakeError = ref<WakeErrorCode>(null)
+  const wakeErrorDetail = ref<string>('')
+  const lastWakeAction = ref<
+    { kind: 'toggle'; enabled: boolean } | { kind: 'install' } | { kind: 'cancel' } | null
+  >(null)
+  const wakeEnabled = computed(() => Boolean(wakeStatus.value?.enabled))
+  const wakeInstalled = computed(() => Boolean(wakeStatus.value?.installed))
+  const wakePhase = computed<WakeStatus['phase']>(() => wakeStatus.value?.phase ?? 'off')
+  const wakeReason = computed<WakeStatus['reason']>(() => wakeStatus.value?.reason ?? '')
+  let wakeSeq = 0
+  let wakeLoadSeq = 0
+  let wakeUnsub: (() => void) | null = null
+  // 自定义唤醒/结束/取消口令配置（权威值来自后端 GetVoicePhrases / SetVoicePhrases）
+  const voicePhrasesConfig = ref<VoicePhraseConfig | null>(null)
+  const voicePhrasesLoading = ref<boolean>(false)
+  const voicePhrasesLoadFailed = ref<boolean>(false)
+  const voicePhrasesSaving = ref<boolean>(false)
+  const voicePhrasesSupported = ref<boolean>(true)
+  const voicePhrasesError = ref<VoicePhrasesErrorCode>(null)
+  const voicePhrasesErrorField = ref<string>('')
+  const voicePhrasesErrorDetail = ref<string>('')
+  const lastAttemptedVoicePhrases = ref<VoicePhrases | null>(null)
+  let voicePhrasesSeq = 0
+  let voicePhrasesLoadSeq = 0
   const conflicts = ref<HotkeyConflict[]>([])
   const permissions = ref<PermissionSummary | null>(null)
   const snapshot = ref<DictationSessionSnapshot>(defaultSnapshot())
@@ -388,12 +580,19 @@ export const useDictationStore = defineStore('dictation', () => {
   }
 
   async function loadConfig() {
+    const reqSeq = ++configRequestSeq
+    const startModeSeq = preferenceStore.getModeMutationSeq()
+    const voiceSeqAtStart = voiceCommandsSeq
+    voiceCommandsLoading.value = true
     error.value = null
     try {
       const cfg: DictationConfigView = await getDictationBridge().getConfig()
+      if (reqSeq !== configRequestSeq) {
+        return
+      }
       hotkey.value = { ...cfg.hotkey }
       lastSavedHotkey.value = { ...cfg.hotkey }
-      textMode.value = cfg.textMode || 'fast'
+      preferenceStore.syncLoadedDefaultMode(cfg.textMode, startModeSeq)
       showHud.value = cfg.showHud
       hudStyle.value = cfg.hudStyle || 'capsule'
       conflicts.value = cfg.conflicts || []
@@ -401,8 +600,31 @@ export const useDictationStore = defineStore('dictation', () => {
       if (cfg.state) {
         snapshot.value = cfg.state
       }
+      // 旧服务缺字段按 off；加载期间若已发生语音控制写入，则丢弃这份迟到的旧值。
+      if (voiceSeqAtStart === voiceCommandsSeq && !voiceCommandsSaving.value) {
+        voiceCommandsLoadFailed.value = false
+        const loadedMode = normalizeVoiceCommands(cfg.voiceCommands)
+        voiceCommands.value = loadedMode
+        if (isVoiceCommandLanguage(loadedMode)) {
+          voiceCommandLanguage.value = loadedMode
+        } else {
+          voiceCommandLanguage.value = normalizeVoiceCommandLanguage(cfg.voiceCommandLanguage)
+        }
+        voiceCommandsError.value = null
+        voiceCommandsErrorDetail.value = ''
+        lastAttemptedVoiceCommands.value = null
+      }
     } catch (err) {
-      error.value = err instanceof Error ? err.message : String(err)
+      if (reqSeq === configRequestSeq) {
+        error.value = err instanceof Error ? err.message : String(err)
+        if (voiceSeqAtStart === voiceCommandsSeq && !voiceCommandsSaving.value) {
+          voiceCommandsLoadFailed.value = true
+        }
+      }
+    } finally {
+      if (reqSeq === configRequestSeq) {
+        voiceCommandsLoading.value = false
+      }
     }
   }
 
@@ -453,13 +675,455 @@ export const useDictationStore = defineStore('dictation', () => {
     }
   }
 
-  async function updateMode(mode: string) {
-    textMode.value = mode
+  /**
+   * 独立即时保存语音控制模式：保存期间防重入，失败回滚到原值并保留记忆语言，可重试；
+   * 旧服务缺桥接时不假报成功。不重新注册快捷键，也不重启服务。
+   */
+  async function saveVoiceCommands(next: VoiceCommands): Promise<boolean> {
+    if (!isVoiceCommands(next)) return false
+    if (voiceCommandsSaving.value) return false
+    if (next === voiceCommands.value && voiceCommandsError.value === null) return true
+    const bridge = getDictationBridge()
+    const previousMode = voiceCommands.value
+    const previousLang = voiceCommandLanguage.value
+    lastAttemptedVoiceCommands.value = next
+    if (typeof bridge.setVoiceCommands !== 'function') {
+      voiceCommands.value = previousMode
+      voiceCommandLanguage.value = previousLang
+      voiceCommandsError.value = 'unsupported'
+      voiceCommandsErrorDetail.value = ''
+      return false
+    }
+    const seq = ++voiceCommandsSeq
+    voiceCommandsSaving.value = true
+    voiceCommands.value = next
+    if (isVoiceCommandLanguage(next)) {
+      voiceCommandLanguage.value = next
+    }
+    voiceCommandsError.value = null
+    voiceCommandsErrorDetail.value = ''
+    try {
+      await bridge.setVoiceCommands(next)
+      if (seq === voiceCommandsSeq) {
+        lastAttemptedVoiceCommands.value = null
+        // 关闭总开关会同步关闭唤醒，重新打开时不会自动恢复。
+        if (next === 'off' && wakeStatus.value?.enabled) {
+          wakeSeq += 1
+          wakeStatus.value = {
+            ...wakeStatus.value,
+            enabled: false,
+            phase: wakeStatus.value.phase === 'installing' ? 'installing' : 'off',
+            reason: wakeStatus.value.phase === 'installing' ? wakeStatus.value.reason : ''
+          }
+          if (typeof bridge.getWakeStatus === 'function') {
+            void loadWakeStatus()
+          }
+        }
+      }
+      return seq === voiceCommandsSeq
+    } catch (err) {
+      if (seq === voiceCommandsSeq) {
+        voiceCommands.value = previousMode
+        voiceCommandLanguage.value = previousLang
+        voiceCommandsError.value = 'failed'
+        voiceCommandsErrorDetail.value = err instanceof Error ? err.message : String(err)
+      }
+      return false
+    } finally {
+      // 递增序号使保存期间发起的迟到配置加载不会覆盖本次结果。
+      if (seq === voiceCommandsSeq) {
+        voiceCommandsSaving.value = false
+        voiceCommandsSeq += 1
+      }
+    }
+  }
+
+  async function setVoiceCommandsEnabled(enabled: boolean): Promise<boolean> {
+    return saveVoiceCommands(enabled ? voiceCommandLanguage.value : 'off')
+  }
+
+  async function retryVoiceCommands(): Promise<boolean> {
+    const next = lastAttemptedVoiceCommands.value
+    if (!next) return false
+    return saveVoiceCommands(next)
+  }
+
+  function applyWakeStatus(next: WakeStatus | null) {
+    if (!next) return
+    wakeStatus.value = next
+    wakeLoadFailed.value = false
+    wakeSupported.value = true
+    if (next.phase === 'error') {
+      if (next.reason === 'unsupported') {
+        wakeSupported.value = false
+        wakeError.value = 'unsupported'
+        wakeErrorDetail.value = ''
+      }
+    } else if (wakeError.value === 'failed' || wakeError.value === 'unsupported') {
+      // 状态事件推进到正常阶段后清理陈旧错误
+      wakeError.value = null
+      wakeErrorDetail.value = ''
+    }
+  }
+
+  function subscribeWakeEvents() {
+    if (wakeUnsub) return
+    const bridge = getDictationBridge()
+    if (typeof bridge.onWakeStatus !== 'function') {
+      return
+    }
+    const off = bridge.onWakeStatus((raw) => {
+      const normalized = normalizeWakeStatus(raw)
+      if (!normalized) return
+      // 事件推送视为最新权威状态，递增序号丢弃更早发起的未决响应
+      wakeSeq += 1
+      applyWakeStatus(normalized)
+    })
+    wakeUnsub = typeof off === 'function' ? off : () => {}
+  }
+
+  function unsubscribeWakeEvents() {
+    if (wakeUnsub) {
+      wakeUnsub()
+      wakeUnsub = null
+    }
+  }
+
+  async function loadWakeStatus(): Promise<boolean> {
+    const bridge = getDictationBridge()
+    if (typeof bridge.getWakeStatus !== 'function') {
+      wakeSupported.value = false
+      wakeLoadFailed.value = false
+      wakeStatus.value = null
+      wakeError.value = 'unsupported'
+      wakeErrorDetail.value = ''
+      return false
+    }
+    const seq = ++wakeSeq
+    const loadSeq = ++wakeLoadSeq
+    wakeLoading.value = true
+    try {
+      const raw = await bridge.getWakeStatus()
+      if (seq !== wakeSeq) return false
+      const normalized = normalizeWakeStatus(raw)
+      if (!normalized) {
+        wakeLoadFailed.value = true
+        wakeError.value = 'failed'
+        wakeErrorDetail.value = 'Invalid wake status payload'
+        return false
+      }
+      applyWakeStatus(normalized)
+      wakeError.value = normalized.reason === 'unsupported' ? 'unsupported' : null
+      wakeErrorDetail.value = ''
+      return true
+    } catch (err) {
+      if (seq === wakeSeq) {
+        wakeLoadFailed.value = true
+        wakeError.value = 'failed'
+        wakeErrorDetail.value = err instanceof Error ? err.message : String(err)
+      }
+      return false
+    } finally {
+      // 独立追踪 loadSeq，避免主动事件推进 wakeSeq 时遗留 wakeLoading 为 true
+      if (loadSeq === wakeLoadSeq) {
+        wakeLoading.value = false
+      }
+    }
+  }
+
+  async function setWakeEnabled(enabled: boolean): Promise<boolean> {
+    if (wakeActionBusy.value) return false
+    const bridge = getDictationBridge()
+    if (typeof bridge.setWakeEnabled !== 'function') {
+      wakeSupported.value = false
+      wakeError.value = 'unsupported'
+      wakeErrorDetail.value = ''
+      return false
+    }
+    // 开启前必须满足：总开关已开启，且唤醒模型已安装
+    if (enabled && !voiceCommandsEnabled.value) {
+      return false
+    }
+    if (enabled && wakeStatus.value && !wakeStatus.value.installed) {
+      return false
+    }
+    const seq = ++wakeSeq
+    wakeActionBusy.value = true
+    lastWakeAction.value = { kind: 'toggle', enabled }
+    wakeError.value = null
+    wakeErrorDetail.value = ''
+    try {
+      const raw = await bridge.setWakeEnabled(enabled)
+      if (seq !== wakeSeq) return false
+      const normalized = normalizeWakeStatus(raw)
+      if (!normalized) {
+        wakeError.value = 'failed'
+        wakeErrorDetail.value = 'Invalid wake status payload'
+        return false
+      }
+      applyWakeStatus(normalized)
+      lastWakeAction.value = null
+      return true
+    } catch (err) {
+      if (seq === wakeSeq) {
+        wakeError.value = 'failed'
+        wakeErrorDetail.value = err instanceof Error ? err.message : String(err)
+      }
+      return false
+    } finally {
+      wakeActionBusy.value = false
+    }
+  }
+
+  async function installWakeModel(): Promise<boolean> {
+    if (wakeActionBusy.value || wakePhase.value === 'installing') return false
+    const bridge = getDictationBridge()
+    if (typeof bridge.installWakeModel !== 'function') {
+      wakeSupported.value = false
+      wakeError.value = 'unsupported'
+      wakeErrorDetail.value = ''
+      return false
+    }
+    const seq = ++wakeSeq
+    wakeActionBusy.value = true
+    lastWakeAction.value = { kind: 'install' }
+    wakeError.value = null
+    wakeErrorDetail.value = ''
+    try {
+      const raw = await bridge.installWakeModel()
+      if (seq !== wakeSeq) return false
+      const normalized = normalizeWakeStatus(raw)
+      if (!normalized) {
+        wakeError.value = 'failed'
+        wakeErrorDetail.value = 'Invalid wake status payload'
+        return false
+      }
+      applyWakeStatus(normalized)
+      if (normalized.phase === 'installing') {
+        lastWakeAction.value = null
+      }
+      return true
+    } catch (err) {
+      if (seq === wakeSeq) {
+        wakeError.value = 'failed'
+        wakeErrorDetail.value = err instanceof Error ? err.message : String(err)
+      }
+      return false
+    } finally {
+      wakeActionBusy.value = false
+    }
+  }
+
+  async function cancelWakeInstall(): Promise<boolean> {
+    const bridge = getDictationBridge()
+    if (typeof bridge.cancelWakeInstall !== 'function') {
+      wakeSupported.value = false
+      wakeError.value = 'unsupported'
+      wakeErrorDetail.value = ''
+      return false
+    }
+    const seq = ++wakeSeq
+    wakeActionBusy.value = true
+    lastWakeAction.value = { kind: 'cancel' }
+    wakeError.value = null
+    wakeErrorDetail.value = ''
+    try {
+      const raw = await bridge.cancelWakeInstall()
+      if (seq !== wakeSeq) return false
+      const normalized = normalizeWakeStatus(raw)
+      if (!normalized) {
+        wakeError.value = 'failed'
+        wakeErrorDetail.value = 'Invalid wake status payload'
+        return false
+      }
+      applyWakeStatus(normalized)
+      lastWakeAction.value = null
+      return true
+    } catch (err) {
+      if (seq === wakeSeq) {
+        wakeError.value = 'failed'
+        wakeErrorDetail.value = err instanceof Error ? err.message : String(err)
+      }
+      return false
+    } finally {
+      wakeActionBusy.value = false
+    }
+  }
+
+  async function retryWakeAction(): Promise<boolean> {
+    const action = lastWakeAction.value
+    if (!action) {
+      if (wakeLoadFailed.value || !wakeStatus.value) {
+        return loadWakeStatus()
+      }
+      if (wakeStatus.value.phase === 'error') {
+        if (!wakeStatus.value.installed && wakeStatus.value.reason === 'download') {
+          return installWakeModel()
+        }
+        if (wakeStatus.value.enabled) {
+          return setWakeEnabled(true)
+        }
+        return installWakeModel()
+      }
+      return loadWakeStatus()
+    }
+    switch (action.kind) {
+      case 'toggle':
+        return setWakeEnabled(action.enabled)
+      case 'install':
+        return installWakeModel()
+      case 'cancel':
+        return cancelWakeInstall()
+    }
+  }
+
+  function clearVoicePhrasesError() {
+    voicePhrasesError.value = null
+    voicePhrasesErrorField.value = ''
+    voicePhrasesErrorDetail.value = ''
+  }
+
+  async function loadVoicePhrases(): Promise<boolean> {
+    const bridge = getDictationBridge()
+    if (typeof bridge.getVoicePhrases !== 'function') {
+      voicePhrasesSupported.value = false
+      voicePhrasesLoadFailed.value = false
+      voicePhrasesConfig.value = null
+      voicePhrasesError.value = 'unsupported'
+      voicePhrasesErrorField.value = ''
+      voicePhrasesErrorDetail.value = ''
+      return false
+    }
+    const seq = ++voicePhrasesSeq
+    const loadSeq = ++voicePhrasesLoadSeq
+    voicePhrasesLoading.value = true
+    try {
+      const raw = await bridge.getVoicePhrases()
+      if (seq !== voicePhrasesSeq) return false
+      const normalized = normalizeVoicePhraseConfig(raw)
+      if (!normalized) {
+        voicePhrasesLoadFailed.value = true
+        voicePhrasesError.value = 'failed'
+        voicePhrasesErrorDetail.value = 'Invalid voice phrases payload'
+        return false
+      }
+      voicePhrasesSupported.value = true
+      voicePhrasesLoadFailed.value = false
+      voicePhrasesConfig.value = {
+        current: cloneVoicePhrases(normalized.current),
+        defaults: cloneVoicePhrases(normalized.defaults)
+      }
+      if (normalized.error) {
+        voicePhrasesError.value = normalized.error
+        voicePhrasesErrorField.value = normalized.field ?? ''
+      } else {
+        clearVoicePhrasesError()
+      }
+      return true
+    } catch (err) {
+      if (seq === voicePhrasesSeq) {
+        voicePhrasesLoadFailed.value = true
+        voicePhrasesError.value = 'failed'
+        voicePhrasesErrorDetail.value = err instanceof Error ? err.message : String(err)
+      }
+      return false
+    } finally {
+      if (loadSeq === voicePhrasesLoadSeq) {
+        voicePhrasesLoading.value = false
+      }
+    }
+  }
+
+  async function saveVoicePhrases(next: VoicePhrases): Promise<boolean> {
+    if (voicePhrasesSaving.value) return false
+    const bridge = getDictationBridge()
+    if (typeof bridge.setVoicePhrases !== 'function') {
+      voicePhrasesSupported.value = false
+      voicePhrasesError.value = 'unsupported'
+      voicePhrasesErrorField.value = ''
+      voicePhrasesErrorDetail.value = ''
+      return false
+    }
+    const payload = cloneVoicePhrases(next)
+    lastAttemptedVoicePhrases.value = payload
+    const seq = ++voicePhrasesSeq
+    voicePhrasesSaving.value = true
+    clearVoicePhrasesError()
+    try {
+      const raw = await bridge.setVoicePhrases(payload)
+      if (seq !== voicePhrasesSeq) return false
+      const normalized = normalizeVoicePhraseConfig(raw)
+      if (!normalized) {
+        voicePhrasesError.value = 'failed'
+        voicePhrasesErrorDetail.value = 'Invalid voice phrases payload'
+        return false
+      }
+      voicePhrasesSupported.value = true
+      voicePhrasesConfig.value = {
+        current: cloneVoicePhrases(normalized.current),
+        defaults: cloneVoicePhrases(normalized.defaults)
+      }
+      if (normalized.error) {
+        voicePhrasesError.value = normalized.error
+        voicePhrasesErrorField.value = normalized.field ?? ''
+        return false
+      }
+      // 同步唤醒词显示与后端保存后的当前自定义短语一致
+      if (wakeStatus.value) {
+        wakeStatus.value = {
+          ...wakeStatus.value,
+          zhPhrase: normalized.current.zh.wake,
+          enPhrase: normalized.current.en.wake
+        }
+      }
+      lastAttemptedVoicePhrases.value = null
+      return true
+    } catch (err) {
+      if (seq === voicePhrasesSeq) {
+        voicePhrasesError.value = 'failed'
+        voicePhrasesErrorDetail.value = err instanceof Error ? err.message : String(err)
+      }
+      return false
+    } finally {
+      voicePhrasesSaving.value = false
+    }
+  }
+
+  async function resetVoicePhrases(lang?: 'zh' | 'en'): Promise<boolean> {
+    const cfg = voicePhrasesConfig.value
+    if (!cfg) return false
+    const next = cloneVoicePhrases(cfg.current)
+    if (!lang || lang === 'zh') {
+      next.zh = { ...cfg.defaults.zh }
+    }
+    if (!lang || lang === 'en') {
+      next.en = { ...cfg.defaults.en }
+    }
+    return saveVoicePhrases(next)
+  }
+
+  async function retryVoicePhrases(): Promise<boolean> {
+    if (lastAttemptedVoicePhrases.value) {
+      return saveVoicePhrases(lastAttemptedVoicePhrases.value)
+    }
+    return loadVoicePhrases()
+  }
+
+  async function updateMode(mode: string): Promise<boolean> {
+    const normalized = normalizeTextProcessingMode(mode)
+    if (!preferenceStore.beginPrefsWrite()) {
+      return false
+    }
     error.value = null
     try {
-      await getDictationBridge().updateMode(mode)
+      await getDictationBridge().updateMode(normalized)
+      preferenceStore.commitDefaultMode(normalized)
+      return true
     } catch (err) {
       error.value = err instanceof Error ? err.message : String(err)
+      return false
+    } finally {
+      preferenceStore.endPrefsWrite()
     }
   }
 
@@ -767,7 +1431,53 @@ export const useDictationStore = defineStore('dictation', () => {
   return {
     hotkey,
     textMode,
+    modeSaving,
     showHud, hudStyle, selectHudStyle, styleBusy, styleFailed,
+    voiceCommands,
+    voiceCommandLanguage,
+    voiceCommandsEnabled,
+    voiceCommandsLoading,
+    voiceCommandsLoadFailed,
+    voiceCommandsSaving,
+    voiceCommandsError,
+    voiceCommandsErrorDetail,
+    lastAttemptedVoiceCommands,
+    saveVoiceCommands,
+    setVoiceCommandsEnabled,
+    retryVoiceCommands,
+    wakeStatus,
+    wakeEnabled,
+    wakeInstalled,
+    wakePhase,
+    wakeReason,
+    wakeLoading,
+    wakeLoadFailed,
+    wakeActionBusy,
+    wakeSupported,
+    wakeError,
+    wakeErrorDetail,
+    lastWakeAction,
+    subscribeWakeEvents,
+    unsubscribeWakeEvents,
+    loadWakeStatus,
+    setWakeEnabled,
+    installWakeModel,
+    cancelWakeInstall,
+    retryWakeAction,
+    voicePhrasesConfig,
+    voicePhrasesLoading,
+    voicePhrasesLoadFailed,
+    voicePhrasesSaving,
+    voicePhrasesSupported,
+    voicePhrasesError,
+    voicePhrasesErrorField,
+    voicePhrasesErrorDetail,
+    lastAttemptedVoicePhrases,
+    clearVoicePhrasesError,
+    loadVoicePhrases,
+    saveVoicePhrases,
+    resetVoicePhrases,
+    retryVoicePhrases,
     conflicts,
     permissions,
     snapshot,

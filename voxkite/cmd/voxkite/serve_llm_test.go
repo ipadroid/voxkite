@@ -153,6 +153,14 @@ func TestHelperLlamaServer(t *testing.T) {
 		w.Header().Set("Content-Type", "application/json")
 		_, _ = fmt.Fprintf(w, `{"data":[{"id":%q}]}`, modelArg)
 	})
+	mux.HandleFunc("/v1/chat/completions", func(w http.ResponseWriter, r *http.Request) {
+		if apiKey != "" && r.Header.Get("Authorization") != "Bearer "+apiKey {
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = fmt.Fprintf(w, `{"id":"chatcmpl-test","model":%q,"created":1,"choices":[{"index":0,"message":{"role":"assistant","content":"整理后的文本"},"finish_reason":"stop"}]}`, modelArg)
+	})
 	_ = http.Serve(ln, mux)
 	os.Exit(0)
 }

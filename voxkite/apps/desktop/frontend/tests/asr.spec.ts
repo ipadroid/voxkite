@@ -7,10 +7,12 @@ import { createDesktopI18n } from '@/locales'
 import AsrPage from '@/pages/AsrPage.vue'
 import { setSpeechBridge, type SpeechBridge } from '@/services/speech'
 import { setBatchBridge, type BatchBridge } from '@/services/batch'
-import { useRuntimeStore } from '@/stores/runtime'
+import { setPreferenceBridge, type PreferenceBridge } from '@/services/preferences'
+import { createEmptySnapshot, useRuntimeStore } from '@/stores/runtime'
+import { useRewriteStore } from '@/stores/rewrite'
 import { useSpeechStore } from '@/stores/speech'
 import { useBatchStore } from '@/stores/batch'
-import { usePreferenceStore } from '@/stores/preferences'
+import { createDefaultPreferences, usePreferenceStore } from '@/stores/preferences'
 import { useModelsStore } from '@/stores/models'
 import type { ASRTextEvent, BatchQueueItem, BatchQueueSnapshot, TaskProgressEvent } from '@/types/speech'
 
@@ -961,8 +963,8 @@ describe('D03 实时模型选择与悬浮字幕', () => {
     // 首屏折叠：样式控件不渲染，但模式切换与当前模式提示可见
     expect(wrapper.get('[data-testid="caption-panel-toggle"]').attributes('aria-expanded')).toBe('false')
     expect(wrapper.find('[data-testid="caption-font-size"]').exists()).toBe(false)
-    expect(wrapper.get('[data-testid="caption-mode-hint"]').text()).toContain('zipformer-streaming-zh-en')
-    expect(wrapper.get('[data-testid="caption-mode-hint"]').text()).toContain('固定')
+    expect(wrapper.get('[data-testid="caption-mode-hint"]').text()).not.toContain('zipformer-streaming-zh-en')
+    expect(wrapper.get('[data-testid="caption-mode-hint"]').text()).toContain('默认')
 
     await wrapper.get('[data-testid="caption-mode-segmented"]').trigger('click')
     expect(speechStore.captionMode).toBe('segmented')
@@ -1004,8 +1006,8 @@ describe('D03 实时模型选择与悬浮字幕', () => {
     const { wrapper, speechStore } = await mountAsrPage('en')
     await wrapper.get('[data-testid="tab-settings"]').trigger('click')
 
-    expect(wrapper.get('[data-testid="caption-mode-hint"]').text()).toContain('zipformer-streaming-zh-en')
-    expect(wrapper.get('[data-testid="caption-mode-hint"]').text()).toContain('Always')
+    expect(wrapper.get('[data-testid="caption-mode-hint"]').text()).not.toContain('zipformer-streaming-zh-en')
+    expect(wrapper.get('[data-testid="caption-mode-hint"]').text()).toContain('Settings')
     await wrapper.get('[data-testid="caption-mode-segmented"]').trigger('click')
     expect(wrapper.get('[data-testid="caption-mode-hint"]').text()).toContain('selected above')
     expect(wrapper.get('[data-testid="caption-mode-hint"]').text()).toContain('auto')
@@ -1017,6 +1019,1107 @@ describe('D03 实时模型选择与悬浮字幕', () => {
     expect(wrapper.text()).toContain('Max lines')
     expect(wrapper.text()).not.toContain('字幕模式')
     expect(wrapper.text()).not.toContain('固定使用')
+    wrapper.unmount()
+  })
+
+  it('能力 ID 指向流式模型时，实时自动选项与列表均排除仅流式（含新 true_streaming 模型）', async () => {
+    const mock = createMockBridge()
+    setSpeechBridge(mock.bridge)
+    const { wrapper, runtimeStore, modelsStore, prefStore } = await mountAsrPage()
+    prefStore.preferences.audio.asrModel = ''
+    modelsStore.models = []
+    runtimeStore.snapshot.capabilities.asr = {
+      task: 'asr',
+      status: 'available',
+      modelId: 'zipformer-streaming-zh-en'
+    }
+    runtimeStore.snapshot.models = [
+      {
+        id: 'zipformer-streaming-zh-en',
+        version: '1',
+        provider: 'sherpa-onnx',
+        task: 'asr',
+        verification: 'verified',
+        capabilities: ['true_streaming'],
+        state: 'READY',
+        refCount: 0
+      },
+      {
+        id: 'new-true-streaming-asr',
+        version: '1',
+        provider: 'sherpa-onnx',
+        task: 'asr',
+        verification: 'verified',
+        capabilities: ['true_streaming'],
+        state: 'READY',
+        refCount: 0
+      },
+      {
+        id: 'blocked-offline-asr',
+        version: '1',
+        provider: 'sherpa-onnx',
+        task: 'asr',
+        verification: 'blocked',
+        capabilities: ['offline'],
+        state: 'READY',
+        refCount: 0
+      },
+      {
+        id: 'sensevoice-int8',
+        version: '1',
+        provider: 'sherpa-onnx',
+        task: 'asr',
+        verification: 'verified',
+        capabilities: ['offline'],
+        state: 'ABSENT',
+        refCount: 0
+      }
+    ]
+    await flushPromises()
+
+    await wrapper.get('[data-testid="tab-settings"]').trigger('click')
+    const select = wrapper.get('[data-testid="realtime-model"]')
+    const optionValues = select.findAll('option').map((o) => o.attributes('value'))
+    const autoOptionText = select.find('option[value=""]').text()
+
+    expect(autoOptionText).not.toContain('zipformer-streaming-zh-en')
+    expect(autoOptionText).not.toContain('new-true-streaming-asr')
+    expect(autoOptionText).toContain('sensevoice-int8')
+    expect(optionValues).toEqual(['', 'sensevoice-int8'])
+
+    // 当能力 ID 指向未知 ID 的新 true_streaming 模型时，同样不得出现在自动选项中
+    runtimeStore.snapshot.capabilities.asr = {
+      task: 'asr',
+      status: 'available',
+      modelId: 'new-true-streaming-asr'
+    }
+    await flushPromises()
+    expect(select.find('option[value=""]').text()).not.toContain('new-true-streaming-asr')
+    expect(select.find('option[value=""]').text()).toContain('sensevoice-int8')
+
+    // 目录加载后保持已装目录优先
+    modelsStore.models = [
+      {
+        id: 'parakeet-tdt-0.6b-v3-int8',
+        version: 'v3',
+        provider: 'sherpa-onnx',
+        task: 'asr',
+        verification: 'verified',
+        capabilities: ['offline'],
+        state: 'ABSENT',
+        installedOnDisk: true,
+        canLoad: true,
+        canDelete: true
+      } as never,
+      {
+        id: 'new-true-streaming-asr',
+        version: '1',
+        provider: 'sherpa-onnx',
+        task: 'asr',
+        verification: 'verified',
+        capabilities: ['true_streaming'],
+        state: 'READY',
+        installedOnDisk: true,
+        canLoad: false,
+        canDelete: true
+      } as never
+    ]
+    await flushPromises()
+    expect(select.findAll('option').map((o) => o.attributes('value'))).toEqual(['', 'parakeet-tdt-0.6b-v3-int8'])
+    expect(select.find('option[value=""]').text()).toContain('parakeet-tdt-0.6b-v3-int8')
+
+    wrapper.unmount()
+  })
+
+  it('文件批量面板复用共享过滤：排除仅流式与 blocked，自动选项不误显示流式 ID 且目录优先', async () => {
+    const { wrapper } = await mountBatchPage()
+    const runtimeStore = useRuntimeStore()
+    const modelsStore = useModelsStore()
+    const prefStore = usePreferenceStore()
+    prefStore.preferences.audio.asrModel = ''
+    modelsStore.models = []
+    runtimeStore.snapshot.capabilities.asr = {
+      task: 'asr',
+      status: 'available',
+      modelId: 'zipformer-streaming-zh-en'
+    }
+    runtimeStore.snapshot.models = [
+      {
+        id: 'zipformer-streaming-zh-en',
+        version: '1',
+        provider: 'sherpa-onnx',
+        task: 'asr',
+        verification: 'verified',
+        capabilities: ['true_streaming'],
+        state: 'READY',
+        refCount: 0
+      },
+      {
+        id: 'new-true-streaming-asr',
+        version: '1',
+        provider: 'sherpa-onnx',
+        task: 'asr',
+        verification: 'verified',
+        capabilities: ['true_streaming'],
+        state: 'READY',
+        refCount: 0
+      },
+      {
+        id: 'sensevoice-int8',
+        version: '1',
+        provider: 'sherpa-onnx',
+        task: 'asr',
+        verification: 'verified',
+        capabilities: ['offline'],
+        state: 'ABSENT',
+        refCount: 0
+      }
+    ]
+    await flushPromises()
+
+    const fileSelect = wrapper.get('[data-testid="file-model"]')
+    expect(fileSelect.findAll('option').map((o) => o.attributes('value'))).toEqual(['', 'sensevoice-int8'])
+    expect(fileSelect.find('option[value=""]').text()).not.toContain('zipformer-streaming-zh-en')
+    expect(fileSelect.find('option[value=""]').text()).toContain('sensevoice-int8')
+
+    // 目录加载后保持已装目录优先
+    modelsStore.models = [
+      {
+        id: 'parakeet-tdt-0.6b-v3-int8',
+        version: 'v3',
+        provider: 'sherpa-onnx',
+        task: 'asr',
+        verification: 'verified',
+        capabilities: ['offline'],
+        state: 'ABSENT',
+        installedOnDisk: true,
+        canLoad: true,
+        canDelete: true
+      } as never
+    ]
+    await flushPromises()
+    expect(fileSelect.findAll('option').map((o) => o.attributes('value'))).toEqual(['', 'parakeet-tdt-0.6b-v3-int8'])
+
+    wrapper.unmount()
+  })
+
+  it('实时结果与文件面板共用告警格式化：否定词变化中英解释清晰且不拼长英文诊断', async () => {
+    const negZh = 'rewriter output rejected: the rewrite changed the number of the negation "不" from 1 to 0'
+    const negEn = 'rewriter output rejected: the rewrite changed the number of the negation "not" from 2 to 1'
+    const otherRejected = 'rewriter output rejected: the rewrite changed a URL'
+
+    // 1. 实时结果（中文）
+    const mock = createMockBridge()
+    setSpeechBridge(mock.bridge)
+    const rtZh = await mountAsrPage('zh-CN')
+    rtZh.speechStore.rawText = '我不想去'
+    rtZh.speechStore.selectedText = '我不想去'
+    rtZh.speechStore.warnings = [negZh, otherRejected]
+    await flushPromises()
+    const rtZhText = rtZh.wrapper.get('.transcript').text()
+    expect(rtZhText).toContain('不')
+    expect(rtZhText).toContain('出现次数')
+    expect(rtZhText).toContain('保留原文')
+    expect(rtZhText).not.toContain('rewriter output rejected')
+    expect(rtZhText).not.toContain('the rewrite changed')
+    expect(rtZhText).not.toContain('Fast')
+    rtZh.wrapper.unmount()
+
+    // 2. 实时结果（英文）
+    const rtEn = await mountAsrPage('en')
+    rtEn.speechStore.rawText = 'I do not want to go'
+    rtEn.speechStore.selectedText = 'I do not want to go'
+    rtEn.speechStore.warnings = [negEn]
+    await flushPromises()
+    const rtEnText = rtEn.wrapper.get('.transcript').text()
+    expect(rtEnText).toContain('not')
+    expect(rtEnText).toContain('meaning')
+    expect(rtEnText).toContain('Original kept')
+    expect(rtEnText).not.toContain('rewriter output rejected')
+    expect(rtEnText).not.toContain('Fast')
+    expect(rtEnText).not.toContain('保留原文')
+    rtEn.wrapper.unmount()
+
+    // 3. 文件面板（中文 & 英文）
+    const batchZh = await mountBatchPage('zh-CN')
+    batchZh.batchMock.emitQueue(
+      queueSnap([
+        batchItem({
+          id: 'warn-zh',
+          mode: 'smart',
+          result: {
+            taskId: 'tw-zh',
+            filePath: '/tmp/w.wav',
+            rawText: '今天不去',
+            selectedText: '今天不去',
+            mode: 'smart',
+            segments: [{ segmentId: 1, revision: 1, startSample: 0, endSample: 16000, startMs: 0, endMs: 1000, text: '今天不去' }],
+            warnings: [negZh]
+          }
+        })
+      ])
+    )
+    await flushPromises()
+    const warnElZh = batchZh.wrapper.get('[data-testid="item-warnings-warn-zh"]').text()
+    expect(warnElZh).toContain('不')
+    expect(warnElZh).toContain('出现次数')
+    expect(warnElZh).not.toContain('rewriter output rejected')
+    expect(warnElZh).not.toContain('Fast')
+    batchZh.wrapper.unmount()
+  })
+})
+
+describe('D03 全局默认文字处理模式继承与 Smart/Rewrite 结果状态', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+  })
+
+  function setupPrefBridge(initialMode: 'raw' | 'fast' | 'smart' | 'rewrite' = 'fast') {
+    let stored = createDefaultPreferences()
+    stored.textProcessing.defaultMode = initialMode
+    const prefBridge: PreferenceBridge = {
+      getPreferences: vi.fn(async () => structuredClone(stored)),
+      savePreferences: vi.fn(async (next) => {
+        stored = structuredClone(next)
+        return structuredClone(stored)
+      }),
+      listTerms: vi.fn().mockResolvedValue([]),
+      upsertTerm: vi.fn(),
+      deleteTerm: vi.fn().mockResolvedValue(undefined),
+      toggleTerm: vi.fn(),
+      getHistoryConfig: vi.fn(),
+      saveHistoryConfig: vi.fn(),
+      listHistory: vi.fn().mockResolvedValue([]),
+      clearHistory: vi.fn().mockResolvedValue(undefined),
+      deleteHistoryItem: vi.fn().mockResolvedValue(undefined),
+      appendHistory: vi.fn(),
+      getPermissions: vi.fn(),
+      requestMicrophonePermission: vi.fn(),
+      openPermissionSettings: vi.fn()
+    }
+    setPreferenceBridge(prefBridge)
+    return {
+      prefBridge,
+      setStoredMode: (m: 'raw' | 'fast' | 'smart' | 'rewrite') => {
+        stored = { ...stored, textProcessing: { defaultMode: m } }
+      }
+    }
+  }
+
+  it('异步加载与保存全局 defaultMode 后，实时、单文件与批量转写继承新默认值；同值重载不冲掉本页显式选择且互不影响', async () => {
+    const mock = createMockBridge()
+    setSpeechBridge(mock.bridge)
+    const batchMock = createMockBatchBridge(queueSnap([]))
+    setBatchBridge(batchMock.bridge)
+    const { setStoredMode } = setupPrefBridge('smart')
+
+    const { wrapper, speechStore, prefStore } = await mountAsrPage()
+    const batchStore = useBatchStore()
+
+    // 1. 初始缺省 fast；AppShell 异步加载返回 smart 后，实时与文件均跟随
+    expect(speechStore.mode).toBe('fast')
+    expect(batchStore.fileMode).toBe('fast')
+    await prefStore.loadPreferences()
+    await flushPromises()
+    expect(speechStore.mode).toBe('smart')
+    expect(batchStore.fileMode).toBe('smart')
+
+    // 验证真实桥接参数携带 smart
+    await speechStore.startRealtime()
+    expect(mock.bridge.startRealtime).toHaveBeenLastCalledWith(expect.objectContaining({ mode: 'smart' }))
+    await speechStore.stopRealtime()
+
+    speechStore.setSelectedFile('/tmp/single.wav')
+    await speechStore.startFileTranscription()
+    expect(mock.bridge.transcribeFile).toHaveBeenLastCalledWith(expect.objectContaining({ mode: 'smart' }))
+
+    await batchStore.enqueuePaths(['/tmp/batch1.wav'])
+    expect(batchMock.bridge.enqueueFiles).toHaveBeenLastCalledWith(expect.objectContaining({ mode: 'smart' }))
+
+    // 2. 实时与文件各自显式切换，互不影响；同值重载不冲掉显式选择
+    await wrapper.get('[data-testid="tab-settings"]').trigger('click')
+    await wrapper.get('[data-testid="mode-raw"]').trigger('click')
+    expect(speechStore.mode).toBe('raw')
+    expect(batchStore.fileMode).toBe('smart')
+
+    await wrapper.get('[data-testid="tab-batch"]').trigger('click')
+    await flushPromises()
+    await wrapper.get('[data-testid="file-settings-toggle"]').trigger('click')
+    await wrapper.get('[data-testid="file-mode-rewrite"]').trigger('click')
+    expect(batchStore.fileMode).toBe('rewrite')
+    expect(speechStore.mode).toBe('raw')
+
+    // 同值重载（仍为 smart）不冲掉本页显式选择
+    await prefStore.loadPreferences()
+    await flushPromises()
+    expect(speechStore.mode).toBe('raw')
+    expect(batchStore.fileMode).toBe('rewrite')
+
+    // 3. 明确保存新的全局默认值 rewrite 后，实时与文件跟随，新任务使用 rewrite
+    const nextPref = JSON.parse(JSON.stringify(prefStore.preferences))
+    nextPref.textProcessing.defaultMode = 'rewrite'
+    await prefStore.savePreferences(nextPref)
+    await flushPromises()
+    expect(speechStore.mode).toBe('rewrite')
+    expect(batchStore.fileMode).toBe('rewrite')
+
+    setStoredMode('rewrite')
+    await batchStore.enqueuePaths(['/tmp/batch2.wav'])
+    expect(batchMock.bridge.enqueueFiles).toHaveBeenLastCalledWith(expect.objectContaining({ mode: 'rewrite' }))
+
+    wrapper.unmount()
+  })
+
+  it('异步加载或进行中全局修改不改写已开始会话、已入队设置与已完成结果，悬浮字幕始终强制原文', async () => {
+    const mock = createMockBridge()
+    setSpeechBridge(mock.bridge)
+
+    let resolvePick!: (files: string[]) => void
+    const batchMock = createMockBatchBridge(queueSnap([]))
+    vi.mocked(batchMock.bridge.pickMediaFiles).mockImplementationOnce(
+      () => new Promise<string[]>((res) => { resolvePick = res })
+    )
+    setBatchBridge(batchMock.bridge)
+
+    let resolveLoad!: (p: ReturnType<typeof createDefaultPreferences>) => void
+    const { prefBridge } = setupPrefBridge('fast')
+    vi.mocked(prefBridge.getPreferences).mockImplementationOnce(
+      () => new Promise((res) => { resolveLoad = res })
+    )
+
+    const { wrapper, speechStore, prefStore } = await mountAsrPage()
+    const batchStore = useBatchStore()
+
+    // 1. 进行中实时录音：开始后全局异步加载返回 rewrite，不得改写已开始会话与结果
+    const loadPromise = prefStore.loadPreferences()
+    await speechStore.startRealtime()
+    expect(mock.bridge.startRealtime).toHaveBeenLastCalledWith(expect.objectContaining({ mode: 'fast' }))
+
+    const loadedRewrite = createDefaultPreferences()
+    loadedRewrite.textProcessing.defaultMode = 'rewrite'
+    resolveLoad(loadedRewrite)
+    await loadPromise
+    await flushPromises()
+
+    // 停止时若后端未回显 mode，也不得被外部全局修改写成 rewrite
+    vi.mocked(mock.bridge.stopRealtime).mockResolvedValueOnce({
+      sessionId: 'rt-1-1',
+      generation: 1,
+      kind: 'completed',
+      revision: 0,
+      segmentId: 0,
+      text: '完成原文',
+      rawText: '完成原文',
+      selectedText: '完成原文'
+    })
+    await speechStore.stopRealtime()
+    expect(speechStore.actualMode).toBe('fast')
+
+    // 结束后新任务才跟随新全局默认 rewrite
+    expect(speechStore.mode).toBe('rewrite')
+
+    // 2. 悬浮字幕（streaming & segmented）在全局 rewrite 下仍强制 mode: 'raw'
+    speechStore.captionMode = 'streaming'
+    await speechStore.startRealtime(true)
+    expect(mock.bridge.startRealtime).toHaveBeenLastCalledWith(expect.objectContaining({ captions: true, mode: 'raw' }))
+    await speechStore.stopRealtime()
+
+    speechStore.captionMode = 'segmented'
+    await speechStore.startRealtime(true)
+    expect(mock.bridge.startRealtime).toHaveBeenLastCalledWith(expect.objectContaining({ captions: true, mode: 'raw' }))
+    await speechStore.stopRealtime()
+
+    // 3. 批量选文件等待期间全局改为 smart，已冻结的入队请求仍用 rewrite
+    const pickPromise = batchStore.pickAndEnqueue()
+    const nextPref = JSON.parse(JSON.stringify(prefStore.preferences))
+    nextPref.textProcessing.defaultMode = 'smart'
+    await prefStore.savePreferences(nextPref)
+    resolvePick(['/tmp/frozen.wav'])
+    await pickPromise
+    expect(batchMock.bridge.enqueueFiles).toHaveBeenLastCalledWith(expect.objectContaining({ mode: 'rewrite' }))
+
+    wrapper.unmount()
+  })
+
+  it('实时与文件结果区对成功 Smart/Rewrite 区分『已纠错/已润色』与『已检查，模型未修改文字』，失败/回退/无证据绝不误报', async () => {
+    const mock = createMockBridge()
+    setSpeechBridge(mock.bridge)
+
+    // 1. 实时结果（中文）
+    const rtZh = await mountAsrPage('zh-CN')
+    rtZh.speechStore.realtimeState = 'completed'
+    rtZh.speechStore.actualMode = 'smart'
+    rtZh.speechStore.rawText = '我今天去公园'
+    rtZh.speechStore.rewrittenText = '我今天去公园。'
+    rtZh.speechStore.selectedText = '我今天去公园。'
+    await flushPromises()
+    expect(rtZh.wrapper.get('[data-testid="realtime-rewrite-status"]').text()).toBe('已纠错')
+
+    rtZh.speechStore.actualMode = 'rewrite'
+    rtZh.speechStore.rewrittenText = '我今日前往公园散步。'
+    rtZh.speechStore.selectedText = '我今日前往公园散步。'
+    await flushPromises()
+    expect(rtZh.wrapper.get('[data-testid="realtime-rewrite-status"]').text()).toBe('已润色')
+
+    // 模型未修改文字
+    rtZh.speechStore.actualMode = 'smart'
+    rtZh.speechStore.rawText = '天气不错。'
+    rtZh.speechStore.rewrittenText = '天气不错。'
+    rtZh.speechStore.selectedText = '天气不错。'
+    await flushPromises()
+    expect(rtZh.wrapper.get('[data-testid="realtime-rewrite-status"]').text()).toBe('已检查，模型未修改文字')
+
+    // 无证据（rewrittenText 为空）不误报
+    rtZh.speechStore.rewrittenText = ''
+    await flushPromises()
+    expect(rtZh.wrapper.find('[data-testid="realtime-rewrite-status"]').exists()).toBe(false)
+
+    // 有回退警告不误报
+    rtZh.speechStore.rewrittenText = '天气不错。'
+    rtZh.speechStore.warnings = ['post-processing failed: RESOURCE_EXHAUSTED']
+    await flushPromises()
+    expect(rtZh.wrapper.find('[data-testid="realtime-rewrite-status"]').exists()).toBe(false)
+    rtZh.wrapper.unmount()
+
+    // 2. 实时结果（英文）
+    const rtEn = await mountAsrPage('en')
+    rtEn.speechStore.realtimeState = 'completed'
+    rtEn.speechStore.actualMode = 'smart'
+    rtEn.speechStore.rawText = 'hello world'
+    rtEn.speechStore.rewrittenText = 'Hello, world.'
+    rtEn.speechStore.selectedText = 'Hello, world.'
+    await flushPromises()
+    expect(rtEn.wrapper.get('[data-testid="realtime-rewrite-status"]').text()).toBe('Corrected')
+
+    rtEn.speechStore.actualMode = 'rewrite'
+    rtEn.speechStore.rewrittenText = 'Hello, world!'
+    rtEn.speechStore.selectedText = 'Hello, world!'
+    await flushPromises()
+    expect(rtEn.wrapper.get('[data-testid="realtime-rewrite-status"]').text()).toBe('Rewritten')
+
+    rtEn.speechStore.rawText = 'Hello, world!'
+    await flushPromises()
+    expect(rtEn.wrapper.get('[data-testid="realtime-rewrite-status"]').text()).toBe('Checked, no text changed')
+    rtEn.wrapper.unmount()
+
+    // 3. 文件结果区（中文）
+    const batchZh = await mountBatchPage('zh-CN')
+    batchZh.batchMock.emitQueue(
+      queueSnap([
+        batchItem({
+          id: 'b-smart-changed',
+          mode: 'smart',
+          result: {
+            taskId: 't1',
+            filePath: '/tmp/1.wav',
+            rawText: '原文测试',
+            rewrittenText: '原文测试。',
+            selectedText: '原文测试。',
+            mode: 'smart',
+            segments: [],
+            warnings: []
+          }
+        }),
+        batchItem({
+          id: 'b-rewrite-same',
+          mode: 'rewrite',
+          result: {
+            taskId: 't2',
+            filePath: '/tmp/2.wav',
+            rawText: '已是完整句子。',
+            rewrittenText: '已是完整句子。',
+            selectedText: '已是完整句子。',
+            mode: 'rewrite',
+            segments: [],
+            warnings: []
+          }
+        }),
+        batchItem({
+          id: 'b-no-evidence',
+          mode: 'smart',
+          result: {
+            taskId: 't3',
+            filePath: '/tmp/3.wav',
+            rawText: '无证据',
+            selectedText: '无证据',
+            mode: 'smart',
+            segments: [],
+            warnings: []
+          }
+        }),
+        batchItem({
+          id: 'b-fallback',
+          mode: 'smart',
+          result: {
+            taskId: 't4',
+            filePath: '/tmp/4.wav',
+            rawText: '回退测试',
+            rewrittenText: '回退测试。',
+            selectedText: '回退测试',
+            mode: 'smart',
+            segments: [],
+            warnings: ['rewriter output rejected: the rewrite changed a URL']
+          }
+        })
+      ])
+    )
+    await flushPromises()
+
+    await batchZh.wrapper.get('[data-testid="batch-item-b-smart-changed"] button').trigger('click')
+    expect(batchZh.wrapper.get('[data-testid="batch-rewrite-status-b-smart-changed"]').text()).toBe('已纠错')
+
+    await batchZh.wrapper.get('[data-testid="batch-item-b-rewrite-same"] button').trigger('click')
+    expect(batchZh.wrapper.get('[data-testid="batch-rewrite-status-b-rewrite-same"]').text()).toBe('已检查，模型未修改文字')
+
+    await batchZh.wrapper.get('[data-testid="batch-item-b-no-evidence"] button').trigger('click')
+    expect(batchZh.wrapper.find('[data-testid="batch-rewrite-status-b-no-evidence"]').exists()).toBe(false)
+
+    await batchZh.wrapper.get('[data-testid="batch-item-b-fallback"] button').trigger('click')
+    expect(batchZh.wrapper.find('[data-testid="batch-rewrite-status-b-fallback"]').exists()).toBe(false)
+
+    batchZh.wrapper.unmount()
+  })
+
+  it('实时请求智能但实际返回 fast 且无 warning 时标明已回退快速，不误标智能完成', async () => {
+    const mock = createMockBridge()
+    vi.mocked(mock.bridge.stopRealtime).mockResolvedValueOnce({
+      sessionId: 'rt-1-1',
+      generation: 1,
+      kind: 'completed',
+      revision: 0,
+      segmentId: 0,
+      text: '快速纠错文本',
+      rawText: '快速纠错文本',
+      selectedText: '快速纠错文本',
+      mode: 'fast',
+      warnings: []
+    })
+    setSpeechBridge(mock.bridge)
+
+    // 中文
+    const rtZh = await mountAsrPage('zh-CN')
+    rtZh.speechStore.mode = 'smart'
+    await rtZh.speechStore.startRealtime()
+    expect((rtZh.speechStore as unknown as { activeRequestedMode: string }).activeRequestedMode).toBe('smart')
+    await rtZh.speechStore.stopRealtime()
+    await flushPromises()
+    expect(rtZh.speechStore.actualMode).toBe('fast')
+    expect(rtZh.wrapper.find('[data-testid="realtime-rewrite-status"]').exists()).toBe(false)
+    expect(rtZh.wrapper.get('[data-testid="realtime-fallback-status"]').text()).toContain('智能纠错未完成，已改用快速纠错')
+    rtZh.wrapper.unmount()
+
+    // 英文
+    vi.mocked(mock.bridge.stopRealtime).mockResolvedValueOnce({
+      sessionId: 'rt-1-1',
+      generation: 1,
+      kind: 'completed',
+      revision: 0,
+      segmentId: 0,
+      text: 'Fast text',
+      rawText: 'Fast text',
+      selectedText: 'Fast text',
+      mode: 'fast',
+      warnings: []
+    })
+    const rtEn = await mountAsrPage('en')
+    rtEn.speechStore.mode = 'smart'
+    await rtEn.speechStore.startRealtime()
+    await rtEn.speechStore.stopRealtime()
+    await flushPromises()
+    expect(rtEn.wrapper.find('[data-testid="realtime-rewrite-status"]').exists()).toBe(false)
+    expect(rtEn.wrapper.get('[data-testid="realtime-fallback-status"]').text()).toContain('Smart correction failed. Quick correction was used.')
+    rtEn.wrapper.unmount()
+  })
+
+  it('存在真实 rewrittenText、无回退且 selectedText 与 rewrittenText 不同时，实时与批量均显示保守中性说明（中英文）', async () => {
+    const mock = createMockBridge()
+    setSpeechBridge(mock.bridge)
+
+    // 1. 实时（中文）
+    const rtZh = await mountAsrPage('zh-CN')
+    rtZh.speechStore.realtimeState = 'completed'
+    ;(rtZh.speechStore as unknown as { activeRequestedMode: string }).activeRequestedMode = 'smart'
+    rtZh.speechStore.actualMode = 'smart'
+    rtZh.speechStore.rawText = 'hello voxkite'
+    rtZh.speechStore.rewrittenText = 'Hello, voxkite.'
+    rtZh.speechStore.selectedText = 'Hello, Voxkite.'
+    rtZh.speechStore.warnings = []
+    await flushPromises()
+    expect(rtZh.wrapper.get('[data-testid="realtime-rewrite-status"]').text()).toBe('模型已处理，最终文本有调整')
+    rtZh.wrapper.unmount()
+
+    // 2. 实时（英文）
+    const rtEn = await mountAsrPage('en')
+    rtEn.speechStore.realtimeState = 'completed'
+    ;(rtEn.speechStore as unknown as { activeRequestedMode: string }).activeRequestedMode = 'rewrite'
+    rtEn.speechStore.actualMode = 'rewrite'
+    rtEn.speechStore.rawText = 'hello voxkite'
+    rtEn.speechStore.rewrittenText = 'Hello, voxkite!'
+    rtEn.speechStore.selectedText = 'Hello, Voxkite!'
+    rtEn.speechStore.warnings = []
+    await flushPromises()
+    expect(rtEn.wrapper.get('[data-testid="realtime-rewrite-status"]').text()).toBe('Processed by model; final text adjusted')
+    rtEn.wrapper.unmount()
+
+    // 3. 批量（中文 & 英文）
+    const batchZh = await mountBatchPage('zh-CN')
+    batchZh.batchMock.emitQueue(
+      queueSnap([
+        batchItem({
+          id: 'b-adjusted-zh',
+          mode: 'smart',
+          result: {
+            taskId: 't-adj-zh',
+            filePath: '/tmp/adj.wav',
+            rawText: 'hello voxkite',
+            rewrittenText: 'Hello, voxkite.',
+            selectedText: 'Hello, Voxkite.',
+            mode: 'smart',
+            segments: [],
+            warnings: []
+          }
+        })
+      ])
+    )
+    await flushPromises()
+    expect(batchZh.wrapper.get('[data-testid="batch-rewrite-status-b-adjusted-zh"]').text()).toBe('模型已处理，最终文本有调整')
+    batchZh.wrapper.unmount()
+
+    const batchEn = await mountBatchPage('en')
+    batchEn.batchMock.emitQueue(
+      queueSnap([
+        batchItem({
+          id: 'b-adjusted-en',
+          mode: 'rewrite',
+          result: {
+            taskId: 't-adj-en',
+            filePath: '/tmp/adj-en.wav',
+            rawText: 'hello voxkite',
+            rewrittenText: 'Hello, voxkite!',
+            selectedText: 'Hello, Voxkite!',
+            mode: 'rewrite',
+            segments: [],
+            warnings: []
+          }
+        })
+      ])
+    )
+    await flushPromises()
+    expect(batchEn.wrapper.get('[data-testid="batch-rewrite-status-b-adjusted-en"]').text()).toBe('Processed by model; final text adjusted')
+    batchEn.wrapper.unmount()
+  })
+
+  it('D03 实时与文件模式选择显示模型状态提示（中英），且保护拦截低干扰区分服务故障', async () => {
+    const mock = createMockBridge()
+    setSpeechBridge(mock.bridge)
+    const rtZh = await mountAsrPage('zh-CN')
+    const runtime = useRuntimeStore()
+    runtime.applySnapshot({
+      ...createEmptySnapshot(),
+      connState: 'connected',
+      ownership: 'managed',
+      healthy: true,
+      ready: true,
+      capabilities: {
+        ...createEmptySnapshot().capabilities,
+        text: { task: 'text', status: 'available' }
+      },
+      models: []
+    })
+
+    await rtZh.wrapper.get('[data-testid="tab-settings"]').trigger('click')
+    await rtZh.wrapper.get('[data-testid="mode-smart"]').trigger('click')
+    await flushPromises()
+    const rtHint = rtZh.wrapper.get('[data-testid="rewrite-model-hint"]')
+    expect(rtHint.text()).toContain('自动')
+    expect(rtHint.text()).toContain('首次使用时按需加载')
+    expect(rtHint.text()).not.toContain('未加载')
+    expect(rtHint.text()).not.toContain('已加载')
+
+    // 实时结果：保护拦截低干扰 vs 服务故障告警
+    await rtZh.wrapper.get('[data-testid="tab-realtime"]').trigger('click')
+    rtZh.speechStore.rawText = '我不想去'
+    rtZh.speechStore.selectedText = '我不想去'
+    rtZh.speechStore.warnings = ['rewriter output rejected: the rewrite changed the number of the negation "不" from 1 to 0']
+    await flushPromises()
+    expect(rtZh.wrapper.get('[data-testid="realtime-protection-notice"]').text()).toContain('保留原文')
+    expect(rtZh.wrapper.get('[data-testid="realtime-protection-notice"]').text()).not.toContain('rewriter output rejected')
+    expect(rtZh.wrapper.find('[data-testid="realtime-service-warning"]').exists()).toBe(false)
+
+    rtZh.speechStore.warnings = ['post-processing failed: RESOURCE_EXHAUSTED']
+    await flushPromises()
+    expect(rtZh.wrapper.get('[data-testid="realtime-service-warning"]').text()).toContain('RESOURCE_EXHAUSTED')
+    expect(rtZh.wrapper.find('[data-testid="realtime-protection-notice"]').exists()).toBe(false)
+    rtZh.wrapper.unmount()
+
+    // 文件面板：英文模式提示 + 保护拦截低干扰 vs 服务故障
+    const batchEn = await mountBatchPage('en')
+    const batchRuntime = useRuntimeStore()
+    batchRuntime.applySnapshot({
+      ...createEmptySnapshot(),
+      connState: 'connected',
+      ownership: 'managed',
+      healthy: true,
+      ready: true,
+      capabilities: {
+        ...createEmptySnapshot().capabilities,
+        text: { task: 'text', status: 'missing' }
+      }
+    })
+    await batchEn.wrapper.get('[data-testid="file-settings-toggle"]').trigger('click')
+    await batchEn.wrapper.get('[data-testid="file-mode-rewrite"]').trigger('click')
+    await flushPromises()
+    expect(batchEn.wrapper.get('[data-testid="rewrite-model-hint"]').text()).toContain('keep original')
+
+    batchEn.batchMock.emitQueue(
+      queueSnap([
+        batchItem({
+          id: 'prot-en',
+          mode: 'smart',
+          result: {
+            taskId: 'tp-en',
+            filePath: '/tmp/p.wav',
+            rawText: 'Do not go',
+            selectedText: 'Do not go',
+            mode: 'smart',
+            segments: [],
+            warnings: ['rewriter output rejected: the rewrite changed the number of the negation "not" from 1 to 0']
+          }
+        })
+      ])
+    )
+    await flushPromises()
+    const protWarn = batchEn.wrapper.get('[data-testid="item-warnings-prot-en"]')
+    expect(protWarn.attributes('data-warning-kind')).toBe('protection')
+    expect(protWarn.text()).toContain('Original kept')
+    expect(protWarn.text()).not.toContain('rewriter output rejected')
+    batchEn.wrapper.unmount()
+  })
+
+  it('D03 联调组合：text=available 且 snapshot.models 为 verified+ABSENT 时，以实际模型库或 rewrite llmStatus 区分已装与缺失', async () => {
+    const mock = createMockBridge()
+    setSpeechBridge(mock.bridge)
+    const { wrapper, speechStore } = await mountAsrPage('zh-CN')
+    const runtime = useRuntimeStore()
+    const modelsStore = useModelsStore()
+    const prefStore = usePreferenceStore()
+    const rewriteStore = useRewriteStore()
+
+    // 真实主控场景：capabilities.text.status 始终为 available，snapshot.models 中 Q8 为 verified + ABSENT（仅内存未加载）
+    runtime.applySnapshot({
+      ...createEmptySnapshot(),
+      connState: 'connected',
+      ownership: 'managed',
+      healthy: true,
+      ready: true,
+      capabilities: {
+        ...createEmptySnapshot().capabilities,
+        text: { task: 'text', status: 'available' }
+      },
+      models: [
+        {
+          id: 'qwen3-0.6b-q8_0',
+          version: '1.0.0',
+          provider: 'llamacpp',
+          task: 'llm',
+          verification: 'verified',
+          capabilities: ['text'],
+          state: 'ABSENT',
+          refCount: 0
+        }
+      ]
+    })
+    prefStore.preferences.audio.llmModel = 'qwen3-0.6b-q8_0'
+
+    await wrapper.get('[data-testid="tab-settings"]').trigger('click')
+    await wrapper.get('[data-testid="mode-smart"]').trigger('click')
+
+    // 组合 A：模型库中 Q8 installedOnDisk=true -> 视为已安装但未加载，提示首次按需加载可能等待
+    modelsStore.models = [
+      {
+        id: 'qwen3-0.6b-q8_0',
+        version: '1.0.0',
+        provider: 'llamacpp',
+        task: 'llm',
+        abilityGroup: 'text',
+        verification: 'verified',
+        capabilities: ['text'],
+        license: 'Apache-2.0',
+        commercialUse: 'allowed',
+        redistribution: 'allowed',
+        archiveSizeBytes: 100,
+        state: 'INSTALLED',
+        refCount: 0,
+        recommended: true,
+        requiredForOnboarding: false,
+        requiresLicenseConfirm: false,
+        commercialWarning: false,
+        approvedForBasic: true,
+        defaultForAbility: true,
+        installedOnDisk: true,
+        diskSizeBytes: 100,
+        downloadable: false,
+        canLoad: true,
+        canUnload: false,
+        canDelete: true,
+        leaseProtected: false
+      }
+    ]
+    await flushPromises()
+    expect(wrapper.get('[data-testid="rewrite-model-hint"]').text()).toContain('qwen3-0.6b-q8_0')
+    expect(wrapper.get('[data-testid="rewrite-model-hint"]').text()).toContain('首次使用时按需加载')
+    expect(wrapper.get('[data-testid="rewrite-model-hint"]').text()).not.toContain('未加载')
+    expect(wrapper.get('[data-testid="rewrite-model-hint"]').text()).not.toContain('缺失')
+
+    // 组合 A2：自动模式下 textCap.modelId 解析为缺失的 model-A，即使已安装 model-B (Q8)，也不能提示 model-A 可加载
+    prefStore.preferences.audio.llmModel = ''
+    runtime.applySnapshot({
+      ...runtime.snapshot,
+      capabilities: {
+        ...runtime.snapshot.capabilities,
+        text: { task: 'text', status: 'available', modelId: 'model-A' }
+      }
+    })
+    await flushPromises()
+    expect(wrapper.get('[data-testid="rewrite-model-hint"]').text()).toContain('model-A')
+    expect(wrapper.get('[data-testid="rewrite-model-hint"]').text()).toContain('缺失或不可用')
+    expect(wrapper.get('[data-testid="rewrite-model-hint"]').text()).not.toContain('按需加载')
+    prefStore.preferences.audio.llmModel = 'qwen3-0.6b-q8_0'
+    runtime.applySnapshot({
+      ...runtime.snapshot,
+      capabilities: {
+        ...runtime.snapshot.capabilities,
+        text: { task: 'text', status: 'available' }
+      }
+    })
+
+    // 组合 B：模型库中 Q8 installedOnDisk=false, state=ABSENT -> 即使 snapshot 为 verified+ABSENT 与 text=available，仍提示缺失/不可用
+    modelsStore.models = [
+      {
+        ...modelsStore.models[0],
+        installedOnDisk: false,
+        state: 'ABSENT'
+      }
+    ]
+    await flushPromises()
+    expect(wrapper.get('[data-testid="rewrite-model-hint"]').text()).toContain('缺失或不可用')
+    expect(wrapper.get('[data-testid="rewrite-model-hint"]').text()).toContain('保留原文')
+
+    // 组合 C：目录未加载时，后端准确的 rewriteStore.capabilities.llmStatus='missing' 也能识别缺失
+    modelsStore.models = []
+    rewriteStore.capabilities = {
+      ...rewriteStore.capabilities,
+      serviceConnected: true,
+      llmAvailable: false,
+      llmStatus: 'missing'
+    }
+    await flushPromises()
+    expect(wrapper.get('[data-testid="rewrite-model-hint"]').text()).toContain('缺失或不可用')
+    wrapper.unmount()
+  })
+
+  it('D07 字幕会话保持 mode raw、无新启动请求字段，实时与完成优先显示处理稿并保留原文切换与时间轴', async () => {
+    const mock = createMockBridge()
+    setSpeechBridge(mock.bridge)
+    const { wrapper, speechStore } = await mountAsrPage('zh-CN')
+
+    await wrapper.get('[data-testid="start-captions"]').trigger('click')
+    await flushPromises()
+
+    expect(mock.bridge.startRealtime).toHaveBeenCalledTimes(1)
+    const req = vi.mocked(mock.bridge.startRealtime).mock.calls[0]?.[0]
+    expect(req?.mode).toBe('raw')
+    expect(req?.captions).toBe(true)
+    expect('captionPunctuation' in (req ?? {})).toBe(false)
+
+    // 实时分段事件：text 为标点处理稿，rawText 为原文，带样本起止时间
+    mock.emitFinal({
+      sessionId: 'rt-1-1',
+      generation: 1,
+      kind: 'final',
+      revision: 1,
+      segmentId: 1,
+      text: '你好，世界。',
+      rawText: '你好 世界',
+      startSample: 16000,
+      endSample: 32000
+    })
+    await flushPromises()
+
+    // 优先显示处理稿
+    expect(speechStore.resultViewTab).toBe('selected')
+    expect(wrapper.text()).toContain('你好，世界。')
+    expect(speechStore.rawText).toBe('你好 世界')
+    expect(speechStore.selectedText).toBe('你好，世界。')
+
+    // 切换到原文视图保留原文与时间轴
+    const rawBtn = wrapper.findAll('button').find((b) => b.text().trim() === '原文')
+    expect(rawBtn).toBeDefined()
+    await rawBtn!.trigger('click')
+    await flushPromises()
+    expect(wrapper.text()).toContain('你好 世界')
+    expect(wrapper.text()).toContain('00:01')
+
+    // 切回处理稿后停止完成：保留 selectedText 与 rawText/segments
+    speechStore.resultViewTab = 'selected'
+    vi.mocked(mock.bridge.stopRealtime).mockResolvedValueOnce({
+      sessionId: 'rt-1-1',
+      generation: 1,
+      kind: 'completed',
+      revision: 0,
+      segmentId: 0,
+      text: '你好，世界。',
+      rawText: '你好 世界',
+      selectedText: '你好，世界。',
+      mode: 'raw',
+      segments: [
+        {
+          segmentId: 1,
+          revision: 1,
+          startSample: 16000,
+          endSample: 32000,
+          startMs: 1000,
+          endMs: 2000,
+          text: '你好 世界'
+        }
+      ],
+      warnings: []
+    })
+    await wrapper.get('[data-testid="btn-stop-realtime"]').trigger('click')
+    await flushPromises()
+
+    expect(wrapper.text()).toContain('你好，世界。')
+    speechStore.resultViewTab = 'raw'
+    await flushPromises()
+    expect(wrapper.text()).toContain('你好 世界')
+    expect(wrapper.text()).toContain('00:01')
+    wrapper.unmount()
+  })
+
+  it('D07 录音中显示开始时锁定的标点策略（中英），分段 accurate 不宣称 SenseVoice', async () => {
+    const mock = createMockBridge()
+    setSpeechBridge(mock.bridge)
+    const { wrapper, pinia } = await mountAsrPage('zh-CN')
+    const prefStore = usePreferenceStore(pinia)
+    prefStore.preferences.audio.captionPunctuation = 'auto'
+
+    await wrapper.get('[data-testid="start-captions"]').trigger('click')
+    await flushPromises()
+    await wrapper.get('[data-testid="tab-settings"]').trigger('click')
+    await flushPromises()
+
+    const statusLine = wrapper.get('[data-testid="caption-active-status"]').text()
+    expect(statusLine).toContain('自动补标点')
+    expect(statusLine).not.toContain('保留原文')
+
+    // 录音中修改偏好不影响已锁定策略显示
+    prefStore.preferences.audio.captionPunctuation = 'raw'
+    await flushPromises()
+    expect(wrapper.get('[data-testid="caption-active-status"]').text()).toContain('自动补标点')
+
+    await wrapper.get('[data-testid="btn-cancel-realtime"]').trigger('click')
+    await flushPromises()
+    wrapper.unmount()
+
+    // 英文 + 分段字幕 accurate
+    const mockEn = createMockBridge()
+    setSpeechBridge(mockEn.bridge)
+    const enPage = await mountAsrPage('en')
+    const enPref = usePreferenceStore(enPage.pinia)
+    enPref.preferences.audio.captionPunctuation = 'accurate'
+    enPage.speechStore.captionMode = 'segmented'
+    await enPage.wrapper.get('[data-testid="start-captions"]').trigger('click')
+    await flushPromises()
+    await enPage.wrapper.get('[data-testid="tab-settings"]').trigger('click')
+    await flushPromises()
+
+    const enStatus = enPage.wrapper.get('[data-testid="caption-active-status"]').text()
+    expect(enStatus).toContain('Accurate')
+    expect(enStatus).not.toContain('SenseVoice')
+    expect(enStatus).not.toContain('Verbatim')
+    enPage.wrapper.unmount()
+  })
+
+  it('D07 onASRFinal 异步晚于新段 partial 时保留新预览，乱序 final 按时间轴与 segmentId 有序去重', async () => {
+    const mock = createMockBridge()
+    setSpeechBridge(mock.bridge)
+    const { wrapper, speechStore } = await mountAsrPage('zh-CN')
+
+    await wrapper.get('[data-testid="start-captions"]').trigger('click')
+    await flushPromises()
+
+    // 1) 新段 2 的 partial 先到，随后旧段 1 的 final 晚到 -> 必须保留段 2 的 partial 预览
+    mock.emitPartial({
+      sessionId: 'rt-1-1',
+      generation: 1,
+      kind: 'partial',
+      revision: 1,
+      segmentId: 2,
+      text: '正在说第二句',
+      startSample: 32000,
+      endSample: 40000
+    })
+    await flushPromises()
+
+    mock.emitFinal({
+      sessionId: 'rt-1-1',
+      generation: 1,
+      kind: 'final',
+      revision: 1,
+      segmentId: 1,
+      text: '第一句。',
+      rawText: '第一句',
+      startSample: 16000,
+      endSample: 30000
+    })
+    await flushPromises()
+
+    expect(speechStore.partialSegment?.segmentId).toBe(2)
+    expect(speechStore.partialSegment?.text).toBe('正在说第二句')
+
+    // 2) 乱序 final：先收到段 3，再收到段 2，最后收到段 2 的旧 revision=1（当前已是 revision=2）
+    mock.emitFinal({
+      sessionId: 'rt-1-1',
+      generation: 1,
+      kind: 'final',
+      revision: 1,
+      segmentId: 3,
+      text: '第三句。',
+      rawText: '第三句',
+      startSample: 48000,
+      endSample: 60000
+    })
+    mock.emitFinal({
+      sessionId: 'rt-1-1',
+      generation: 1,
+      kind: 'final',
+      revision: 2,
+      segmentId: 2,
+      text: '第二句，新版。',
+      rawText: '第二句 新版',
+      startSample: 32000,
+      endSample: 45000
+    })
+    // 段 2 的同段 final（revision=2）到达后应清除段 2 的 partial
+    expect(speechStore.partialSegment).toBeNull()
+
+    // 迟到的段 2 旧 revision=1 不得覆盖 revision=2
+    mock.emitFinal({
+      sessionId: 'rt-1-1',
+      generation: 1,
+      kind: 'final',
+      revision: 1,
+      segmentId: 2,
+      text: '第二句旧版。',
+      rawText: '第二句旧版',
+      startSample: 32000,
+      endSample: 45000
+    })
+    await flushPromises()
+
+    expect(speechStore.finalSegments.map((s) => s.segmentId)).toEqual([1, 2, 3])
+    expect(speechStore.rawText).toBe('第一句 第二句 新版 第三句')
+    expect(speechStore.selectedText).toBe('第一句。 第二句，新版。 第三句。')
     wrapper.unmount()
   })
 })

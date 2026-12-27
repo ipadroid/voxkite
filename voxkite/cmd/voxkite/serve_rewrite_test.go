@@ -739,3 +739,57 @@ func portOfURL(t *testing.T, raw string) int {
 	}
 	return port
 }
+
+func TestRewriteEndpointFollowsProtectionConfig(t *testing.T) {
+	input := "这个方案挺好的，就是有点贵，咱们再看看吧。"
+	output := "这个方案不错，但有点贵，咱们再看看。"
+
+	for _, tc := range []struct {
+		name       string
+		protection string
+		input      string
+		output     string
+		wantSelect string
+	}{
+		{"default strict falls back to raw", "", input, output, input},
+		{"explicit strict falls back to raw", "strict", input, output, input},
+		{"balanced accepts equivalent", "balanced", input, output, output},
+		{"off accepts changed content", "off", "端口是 8080，不能用", "端口是 8081，能用了", "端口是 8081，能用了"},
+		{"off still rejects format violation", "off", input, "Sure, " + output, input},
+		{"off still rejects thinking fragment", "off", input, "<think>想</think>" + output, input},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cleanup := config.Default().Text.Cleanup
+			cleanup.Enabled = true
+			cleanup.Protection = tc.protection
+			rt := cleanupTestRuntime(t, cleanup)
+			rt.cleanupFactory = func(config.TextCleanupConfig, cleanupProviderSeams) (cleanupRewriter, error) {
+				return staticRewriteStub{output: tc.output}, nil
+			}
+			proc := rt.rewriteProcessorWithSeams(slog.Default(), cleanupProviderSeams{})
+			if proc == nil {
+				t.Fatal("rewriteProcessorWithSeams returned nil")
+			}
+			res, err := proc.Process(context.Background(), transcript.Input{
+				Text: tc.input,
+				Mode: speech.ModeSmart,
+			})
+			if err != nil {
+				t.Fatalf("Process: %v", err)
+			}
+			if res.Selected != tc.wantSelect {
+				t.Errorf("Selected = %q, want %q (warnings=%v)", res.Selected, tc.wantSelect, res.Warnings)
+			}
+		})
+	}
+}
+
+type staticRewriteStub struct {
+	output string
+}
+
+func (s staticRewriteStub) Rewrite(_ context.Context, _ rewrite.RewriteRequest) (rewrite.RewriteResult, error) {
+	return rewrite.RewriteResult{Text: s.output}, nil
+}
+
+func (s staticRewriteStub) Close() error { return nil }

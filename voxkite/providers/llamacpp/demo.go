@@ -31,6 +31,8 @@ const (
 
 // DemoOptions configures a DemoGenerator.
 type DemoOptions struct {
+	// WorkerPath 选择 macOS 应用包内独立的 lifeline owner 路径。
+	WorkerPath string
 	// RuntimeDir is the directory that holds the llama-server binary.
 	RuntimeDir string
 	// Threads is the number of CPU threads of the managed server.
@@ -172,6 +174,7 @@ func (g *DemoGenerator) switchLocked(ctx context.Context, modelID string) error 
 		Threads:    g.opts.Threads,
 		CtxSize:    g.opts.CtxSize,
 		IdleUnload: g.opts.IdleUnload,
+		WorkerPath: g.opts.WorkerPath,
 	})
 	if err != nil {
 		return speech.NewError(speech.CodeUnavailable, "demo generation server is unavailable")

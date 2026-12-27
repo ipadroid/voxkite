@@ -1,4 +1,4 @@
-import type { PermissionSummary } from './preferences'
+import type { PermissionSummary, VoiceCommandLanguage } from './preferences'
 
 export type DictationState =
   | 'idle'
@@ -91,7 +91,11 @@ export interface HotkeyUpdateResult {
   warning?: string
 }
 
+export type VoiceCommands = 'off' | VoiceCommandLanguage
+
 export interface DictationConfigView {
+  voiceCommands?: VoiceCommands
+  voiceCommandLanguage?: VoiceCommandLanguage
   hudStyle?: string
   hotkey: HotkeyConfig
   textMode: string
@@ -130,3 +134,24 @@ export interface ResolvedProfile {
 }
 
 export const EVENT_DICTATION_STATE = 'dictation.state'
+
+export interface WakeStatus {
+  enabled: boolean
+  installed: boolean
+  phase: 'off' | 'starting' | 'listening' | 'paused' | 'error' | 'installing'
+  reason: '' | 'model' | 'permission' | 'locked' | 'external' | 'busy' | 'playback' | 'device' | 'detector' | 'download' | 'commands' | 'storage' | 'unsupported'
+  zhPhrase: string
+  enPhrase: string
+}
+
+export interface VoicePhrases {
+  zh: { wake: string; finish: string; cancel: string }
+  en: { wake: string; finish: string; cancel: string }
+}
+
+export interface VoicePhraseConfig {
+  current: VoicePhrases
+  defaults: VoicePhrases
+  field?: string
+  error?: 'invalid' | 'duplicate' | 'model' | 'pronunciation' | 'storage'
+}

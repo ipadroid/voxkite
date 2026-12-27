@@ -1,3 +1,4 @@
+import type { WakeStatus } from './dictation'
 import type {
   CatalogModelItem,
   InstallOperationRef,
@@ -23,7 +24,7 @@ export type {
   ServiceError
 }
 
-export type AbilityGroup = 'asr_vad' | 'tts' | 'text' | 'embedding'
+export type AbilityGroup = 'asr_vad' | 'tts' | 'text' | 'embedding' | 'kws'
 export type ModelAbilityFilter = 'all' | AbilityGroup
 
 export interface ModelDirectoryInfo {
@@ -42,6 +43,10 @@ export interface ModelFileEntry {
 }
 
 export interface ModelViewItem extends CatalogModelItem {
+  wakePhase?: WakeStatus['phase']
+  wakeReason?: WakeStatus['reason']
+  wakeEnabled?: boolean
+  integrity?: 'valid' | 'missing' | 'damaged'
   localStartupAllowed?: boolean
   localParakeetEnabled?: boolean
   abilityGroup: AbilityGroup
@@ -64,6 +69,8 @@ export interface ModelViewItem extends CatalogModelItem {
 }
 
 export interface ModelDetail extends ModelViewItem {
+  downloadUrl?: string
+  downloadCompanions?: { relativePath: string; url: string }[]
   files?: ModelFileEntry[]
   totalFileBytes: number
 }

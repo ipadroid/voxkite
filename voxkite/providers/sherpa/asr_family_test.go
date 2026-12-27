@@ -39,10 +39,10 @@ func TestCapabilitiesForModelFamily(t *testing.T) {
 	}
 }
 
-func TestParakeetCapabilities(t *testing.T) {
+func TestParakeetCapabilitiesWordTimestamps(t *testing.T) {
 	p := NewProvider(Options{})
 	c, err := p.CapabilitiesFor(parakeetModelID)
-	if err != nil || c.ID != parakeetModelID || !reflect.DeepEqual(c.Languages, []string{"en"}) || c.ITN || c.ContextPrompt || c.Streaming != speech.StreamingOffline || c.Timestamps != speech.TimestampsNone || c.Translation {
+	if err != nil || c.ID != parakeetModelID || !reflect.DeepEqual(c.Languages, []string{"en"}) || c.ITN || c.ContextPrompt || c.Streaming != speech.StreamingOffline || c.Timestamps != speech.TimestampsToken || c.Translation {
 		t.Fatalf("unexpected capabilities: %+v, %v", c, err)
 	}
 }

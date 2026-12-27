@@ -11,6 +11,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -140,6 +141,34 @@ func storeCheckSegments(entry Entry) error {
 // returns nil; an already installed version that does not verify returns an
 // error and is not overwritten.
 func (s *Store) Import(ctx context.Context, entry Entry, src string) error {
+	return s.importStaged(ctx, entry, func(ctx context.Context, staging string) error {
+		info, err := os.Lstat(src)
+		if err != nil {
+			return speech.WrapError(speech.CodeInvalidArgument, err, "cannot read the import source")
+		}
+		if !info.IsDir() && !info.Mode().IsRegular() {
+			return speech.NewError(speech.CodeInvalidArgument, "import source is not a regular file or directory")
+		}
+		if info.IsDir() {
+			if err := s.storeCopyTree(ctx, src, staging); err != nil {
+				return err
+			}
+		} else {
+			limits := ArchiveLimits{}
+			if entry.Archive != nil {
+				limits.StripPrefix = entry.Archive.StripPrefix
+				limits.ExcludePaths = entry.Archive.ExcludePaths
+			}
+			if err := ExtractArchive(ctx, src, staging, limits, nil); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+}
+
+// importStaged 是下载、CLI 导入和桌面本地导入共用的校验、加锁、标记与原子发布路径。
+func (s *Store) importStaged(ctx context.Context, entry Entry, prepare func(context.Context, string) error) error {
 	if err := entry.CheckImport(); err != nil {
 		return err
 	}
@@ -182,26 +211,8 @@ func (s *Store) Import(ctx context.Context, entry Entry, src string) error {
 		return speech.WrapError(speech.CodeInternal, err, "cannot create the staging directory")
 	}
 
-	info, err := os.Lstat(src)
-	if err != nil {
-		return speech.WrapError(speech.CodeInvalidArgument, err, "cannot read the import source")
-	}
-	if !info.IsDir() && !info.Mode().IsRegular() {
-		return speech.NewError(speech.CodeInvalidArgument, "import source is not a regular file or directory")
-	}
-	if info.IsDir() {
-		if err := s.storeCopyTree(ctx, src, staging); err != nil {
-			return err
-		}
-	} else {
-		limits := ArchiveLimits{}
-		if entry.Archive != nil {
-			limits.StripPrefix = entry.Archive.StripPrefix
-			limits.ExcludePaths = entry.Archive.ExcludePaths
-		}
-		if err := ExtractArchive(ctx, src, staging, limits, nil); err != nil {
-			return err
-		}
+	if err := prepare(ctx, staging); err != nil {
+		return err
 	}
 
 	if err := s.storeVerifyTree(ctx, staging, entry.Files, speech.CodeInvalidArgument); err != nil {
@@ -242,65 +253,82 @@ func (s *Store) Import(ctx context.Context, entry Entry, src string) error {
 // returns a *speech.Error with code MODEL_NOT_READY and names the offending
 // file. Nothing is removed.
 func (s *Store) Verify(ctx context.Context, entry Entry) error {
+	_, err := s.VerifiedFiles(ctx, entry)
+	return err
+}
+
+// manifestSHA256 covers every path, size and checksum in catalog order.
+func manifestSHA256(files []FileEntry) string {
+	data, err := json.Marshal(files)
+	if err != nil {
+		return ""
+	}
+	digest := sha256.Sum256(data)
+	return hex.EncodeToString(digest[:])
+}
+
+// VerifiedFiles verifies the installation and returns its exact manifest for
+// runtime identity. Only a previously pinned complete set may differ from
+// the current download. New imports always require the current files.
+func (s *Store) VerifiedFiles(ctx context.Context, entry Entry) ([]FileEntry, error) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
 	if err := storeCheckSegments(entry); err != nil {
-		return err
+		return nil, err
 	}
 	if err := ctx.Err(); err != nil {
-		return storeContextError(ctx.Err())
+		return nil, storeContextError(ctx.Err())
 	}
 	root, err := storeOpenVersion(s.root, entry)
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
-			return speech.NewError(speech.CodeModelNotFound, "model %q version %q is not installed", entry.ID, entry.Version)
+			return nil, speech.NewError(speech.CodeModelNotFound, "model %q version %q is not installed", entry.ID, entry.Version)
 		}
-		return speech.WrapError(speech.CodeModelNotReady, err, "invalid model directory")
+		return nil, speech.WrapError(speech.CodeModelNotReady, err, "invalid model directory")
 	}
 	defer root.Close()
 	f, err := storeOpenRegular(root, storeMarkerName)
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
-			return speech.NewError(speech.CodeModelNotFound, "model %q version %q is not installed", entry.ID, entry.Version)
+			return nil, speech.NewError(speech.CodeModelNotFound, "model %q version %q is not installed", entry.ID, entry.Version)
 		}
-		return speech.WrapError(speech.CodeModelNotReady, err, "invalid install marker")
+		return nil, speech.WrapError(speech.CodeModelNotReady, err, "invalid install marker")
 	}
 	var data bytes.Buffer
 	_, err = storeCopyContext(ctx, &data, io.LimitReader(f, (16<<20)+1))
 	closeErr := f.Close()
 	if err != nil {
 		if ctx.Err() != nil {
-			return storeContextError(ctx.Err())
+			return nil, storeContextError(ctx.Err())
 		}
-		return speech.WrapError(speech.CodeModelNotReady, err, "cannot read the install marker")
+		return nil, speech.WrapError(speech.CodeModelNotReady, err, "cannot read the install marker")
 	}
 	if closeErr != nil {
-		return speech.WrapError(speech.CodeModelNotReady, closeErr, "cannot close the install marker")
+		return nil, speech.WrapError(speech.CodeModelNotReady, closeErr, "cannot close the install marker")
 	}
 	if data.Len() > 16<<20 {
-		return speech.NewError(speech.CodeModelNotReady, "install marker is too large")
+		return nil, speech.NewError(speech.CodeModelNotReady, "install marker is too large")
 	}
 	var marker installedMarker
 	if err := json.Unmarshal(data.Bytes(), &marker); err != nil {
-		return speech.WrapError(speech.CodeModelNotReady, err, "cannot decode the install marker")
+		return nil, speech.WrapError(speech.CodeModelNotReady, err, "cannot decode the install marker")
 	}
 
 	if marker.ID != entry.ID || marker.Version != entry.Version {
-		return speech.NewError(speech.CodeModelNotReady,
+		return nil, speech.NewError(speech.CodeModelNotReady,
 			"model %q version %q has an unexpected install marker", entry.ID, entry.Version)
 	}
-	if len(marker.Files) != len(entry.Files) {
-		return speech.NewError(speech.CodeModelNotReady,
-			"model %q version %q has an unexpected file manifest", entry.ID, entry.Version)
+	files := entry.Files
+	if entry.PreviousManifestSHA256 != "" && manifestSHA256(marker.Files) == entry.PreviousManifestSHA256 {
+		files = marker.Files
+	} else if !slices.Equal(marker.Files, entry.Files) {
+		return nil, speech.NewError(speech.CodeModelNotReady, "model %q version %q has an unexpected file manifest", entry.ID, entry.Version)
 	}
-	for i, want := range entry.Files {
-		if marker.Files[i].RelativePath != want.RelativePath || marker.Files[i].SHA256 != want.SHA256 {
-			return speech.NewError(speech.CodeModelNotReady,
-				"model %q version %q has an unexpected file manifest", entry.ID, entry.Version)
-		}
+	if err := s.storeVerifyRoot(ctx, root, files, speech.CodeModelNotReady, true); err != nil {
+		return nil, err
 	}
-	return s.storeVerifyRoot(ctx, root, entry.Files, speech.CodeModelNotReady, true)
+	return files, nil
 }
 
 // Exists reports whether the version is installed.

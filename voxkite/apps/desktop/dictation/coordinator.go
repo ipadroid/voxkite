@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/ipadroid/voxkite/apps/desktop/platform"
+	"github.com/ipadroid/voxkite/internal/wake"
 )
 
 type activeSession struct {
@@ -35,6 +36,8 @@ type activeSession struct {
 	recordingStartedAt time.Time
 	stopRequested      bool
 	stopCapture        func()
+	releaseCh          chan struct{}
+	releaseChOnce      sync.Once
 	canceled           bool
 	deliveredStarted   atomic.Bool
 	deliveryReserved   atomic.Bool
@@ -43,6 +46,11 @@ type activeSession struct {
 	cancelCtx          context.CancelFunc
 	ctx                context.Context
 	captureErr         error
+	// 语音指令：会话开始时从 Dependencies.VoiceCommands 与 VoicePhrases 冻结；命中后原子记录控制元数据。
+	voiceCommandMode   string
+	voicePhrases       wake.Phrases
+	lastCommandSegment int
+	voiceCommand       *matchedVoiceCommand
 	// 本会话独立绑定（由可选工厂创建；无工厂时回退共享依赖，mock 兼容）。
 	focus          platform.FocusInspector
 	deliverer      platform.TextDeliverer
@@ -58,6 +66,17 @@ func (s *activeSession) releaseBindingOnce() {
 	s.releaseOnce.Do(func() {
 		if s.releaseBinding != nil {
 			s.releaseBinding()
+		}
+	})
+}
+
+func (s *activeSession) signalRelease() {
+	if s == nil {
+		return
+	}
+	s.releaseChOnce.Do(func() {
+		if s.releaseCh != nil {
+			close(s.releaseCh)
 		}
 	})
 }
@@ -90,28 +109,35 @@ type ProfileResolver interface {
 }
 
 // ResolveFrozenTextMode 是会话冻结与 HUD 预览共用的单一策略逻辑：
-// 未配置解析器时保留全局模式（旧路径兼容）；已配置时仅可信目标的命中策略生效
-// （命中 Raw 覆盖全局 Smart，命中 Smart/Rewrite 保留显式 LLM 策略）；
-// 未命中或不可信（捕获失败/未验证/密码/不可编辑）一律冻结 fast 且绝不调用 LLM。
+// 未配置解析器时保留全局模式（旧路径兼容）；已配置时，可信可编辑且已识别应用（已知 BundleID 或 AppName）：
+// 命中应用规则优先（命中 Raw 覆盖全局 Smart/Rewrite，命中 Smart/Rewrite 保留显式 LLM 策略）；
+// 明确无匹配规则（no_matching_profile）时正常继承全局模式；
+// 异常/未验证/无标识/安全字段/不可编辑/其他解析失败一律冻结 fast 且绝不调用 LLM。
 func ResolveFrozenTextMode(globalMode string, target platform.TargetInfo, captureErr error, resolved SessionProfile, hasResolver bool) (mode string, language string, matched bool, fallback string) {
 	if !hasResolver {
 		return normalizeTextMode(globalMode), "", false, ""
 	}
 	if _, trusted := targetBlockReason(target, captureErr); !trusted {
 		fb := "unverified_target_fallback"
-		if target.IsSecureField || strings.EqualFold(strings.TrimSpace(target.ElementSubrole), "AXSecureTextField") {
+		if isSecureTarget(target) {
 			fb = "secure_field_fallback"
 		}
 		return "fast", "", false, fb
 	}
-	if !resolved.Matched {
-		fb := strings.TrimSpace(resolved.FallbackReason)
-		if fb == "" {
-			fb = "no_matching_profile"
-		}
-		return "fast", "", false, fb
+	if strings.TrimSpace(target.BundleID) == "" && strings.TrimSpace(target.AppName) == "" {
+		return "fast", "", false, "unverified_target_fallback"
 	}
-	return normalizeTextMode(resolved.TextMode), strings.TrimSpace(resolved.Language), true, strings.TrimSpace(resolved.FallbackReason)
+	if resolved.Matched {
+		return normalizeTextMode(resolved.TextMode), strings.TrimSpace(resolved.Language), true, strings.TrimSpace(resolved.FallbackReason)
+	}
+	fb := strings.TrimSpace(resolved.FallbackReason)
+	if fb == "no_matching_profile" {
+		return normalizeTextMode(globalMode), "", false, ""
+	}
+	if fb == "" {
+		fb = "unverified_target_fallback"
+	}
+	return "fast", "", false, fb
 }
 
 // DefaultShortcutCaptureTimeout 是快捷键录入隔离的看门超时：到时自动恢复全局触发。
@@ -204,6 +230,29 @@ func (c *Coordinator) SetProfileResolver(resolver ProfileResolver) {
 	c.mu.Lock()
 	c.profileResolver = resolver
 	c.mu.Unlock()
+}
+
+// SetDefaultTextMode 仅更新默认文本处理模式，供偏好保存成功回调调用；
+// 不重注册热键、不覆盖其他配置项，且不影响已启动的活跃会话。
+func (c *Coordinator) SetDefaultTextMode(mode string) {
+	norm := normalizeTextMode(mode)
+	c.mu.Lock()
+	c.cfg.TextMode = norm
+	if c.state == StateIdle {
+		c.lastSnap.TextMode = norm
+	}
+	c.mu.Unlock()
+}
+
+// DisableVoiceCommandsForCurrentSession 在互斥锁内停用当前尚未命中指令的活跃会话的语音指令解释。
+// 已命中并进入收尾的指令继续完成；关闭不会停麦、清空正文或重置快捷键。
+func (c *Coordinator) DisableVoiceCommandsForCurrentSession() {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.session == nil || c.session.canceled || c.session.voiceCommand != nil {
+		return
+	}
+	c.session.voiceCommandMode = VoiceCommandModeOff
 }
 
 // NewCoordinator 创建并初始化语音输入单 Coordinator。
@@ -430,6 +479,11 @@ func (c *Coordinator) StateSnapshot() SessionSnapshot {
 // Dismiss 在当前处于终态（completed/failed/cancelled）时将状态重置为 idle，避免 HUD 关闭后被旧终态重新唤起。
 func (c *Coordinator) Dismiss() SessionSnapshot {
 	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.dismissLocked()
+}
+
+func (c *Coordinator) dismissLocked() SessionSnapshot {
 	if isTerminalOrIdle(c.state) {
 		c.state = StateIdle
 		c.lastSnap = SessionSnapshot{
@@ -438,9 +492,7 @@ func (c *Coordinator) Dismiss() SessionSnapshot {
 			UpdatedAt: time.Now(),
 		}
 	}
-	snap := c.lastSnap
-	c.mu.Unlock()
-	return snap
+	return c.lastSnap
 }
 
 // HandleHotkeyEvent 在单 Coordinator 内串行处理全局热键事件。
@@ -472,9 +524,20 @@ func (c *Coordinator) HandleHotkeyEvent(ev platform.HotkeyEvent) {
 		}
 		c.lastToggleAt = evTime
 		st := c.state
+		hotkeyCfg := c.cfg.Hotkey
 		var activeTrigger TriggerMode
 		if c.session != nil {
 			activeTrigger = c.session.trigger
+		}
+		if activeTrigger == TriggerPTT && (st == StatePreparing || st == StateRecording) &&
+			c.session != nil && !c.session.stopRequested && !c.session.canceled &&
+			togglePromotesActivePTT(ev.Binding, hotkeyCfg) {
+			// 单修饰键 PTT 是共享修饰键完整 Toggle 的前缀（如 RightOption 与 Option+Space）时，
+			// 在准备/录音中原地接管同一会话为 Toggle：不重启采集、不丢首音，松开 PTT 不再停止。
+			c.session.trigger = TriggerToggle
+			c.lastSnap.TriggerMode = TriggerToggle
+			c.mu.Unlock()
+			return
 		}
 		c.mu.Unlock()
 
@@ -483,13 +546,93 @@ func (c *Coordinator) HandleHotkeyEvent(ev platform.HotkeyEvent) {
 		} else if activeTrigger == TriggerToggle && (st == StatePreparing || st == StateRecording) {
 			_ = c.stopSession(TriggerToggle)
 		}
-		// 若当前是 PTT 或正在 Finalizing/Rewriting/Delivering，严格互斥忽略 Toggle
+		// 若当前是 PTT（未完整匹配共享修饰键）或正在 Finalizing/Rewriting/Delivering，严格互斥忽略 Toggle
 	}
+}
+
+// singleModifierComboName 返回单修饰键 PTT 在组合键 Toggle 中对应的修饰键名；Fn 无组合键修饰名。
+func singleModifierComboName(modifierOnly string) string {
+	switch modifierOnly {
+	case "RightOption", "LeftOption":
+		return "Option"
+	case "RightCommand", "LeftCommand":
+		return "Cmd"
+	case "RightControl", "LeftControl":
+		return "Ctrl"
+	default:
+		return ""
+	}
+}
+
+// hotkeySpecsMatch 判断两个解析后的组合键规格是否完整一致（修饰键顺序无关）。
+func hotkeySpecsMatch(a, b platform.HotkeySpec) bool {
+	if a.IsSingleMod || b.IsSingleMod {
+		return a.IsSingleMod == b.IsSingleMod && a.ModifierOnly == b.ModifierOnly
+	}
+	if a.Key != b.Key || len(a.Modifiers) != len(b.Modifiers) {
+		return false
+	}
+	for _, mod := range a.Modifiers {
+		matched := false
+		for _, other := range b.Modifiers {
+			if mod == other {
+				matched = true
+				break
+			}
+		}
+		if !matched {
+			return false
+		}
+	}
+	return true
+}
+
+// togglePromotesActivePTT 仅当 PTT 为单修饰键、Toggle 为完整组合键且组合键包含该修饰键
+// （PTT 键是 Toggle 组合的前缀，如 RightOption 与 Option+Space），并且事件 Binding 完整匹配
+// 已启用的 Toggle 配置时才允许原地接管。空 Binding、无关组合键、单修饰键 Toggle 与未启用配置一律保留原互斥。
+func togglePromotesActivePTT(binding string, cfg platform.HotkeyConfig) bool {
+	if strings.TrimSpace(binding) == "" || !cfg.PTTEnabled || !cfg.ToggleEnabled {
+		return false
+	}
+	pttSpec, err := platform.ParseHotkeySpec(cfg.PTTHotkey)
+	if err != nil || !pttSpec.IsSingleMod {
+		return false
+	}
+	toggleSpec, err := platform.ParseHotkeySpec(cfg.ToggleHotkey)
+	if err != nil || toggleSpec.IsSingleMod {
+		return false
+	}
+	sharedMod := singleModifierComboName(pttSpec.ModifierOnly)
+	if sharedMod == "" {
+		return false
+	}
+	containsShared := false
+	for _, mod := range toggleSpec.Modifiers {
+		if mod == sharedMod {
+			containsShared = true
+			break
+		}
+	}
+	if !containsShared {
+		return false
+	}
+	eventSpec, err := platform.ParseHotkeySpec(binding)
+	if err != nil {
+		return false
+	}
+	return hotkeySpecsMatch(eventSpec, toggleSpec)
 }
 
 // StartManual 由 UI 手动触发语音输入（与 PTT/Toggle 严格互斥）。
 func (c *Coordinator) StartManual() error {
 	return c.startSession(TriggerManual)
+}
+
+// StartWake 由本地唤醒监听在检测到唤醒词时调用：仅允许从 idle 或终态启动现有 Toggle 会话，
+// 绝不会终止已有听写会话（与 HandleHotkeyEvent 的 Toggle 反转语义区分）。
+// 交接流仅属于本次会话，与快捷键共用同一把锁检查忙碌状态。
+func (c *Coordinator) StartWake(parent context.Context) error {
+	return c.startSessionWithContext(TriggerToggle, parent)
 }
 
 // StopManual 由 UI 手动停止录音并进入收尾与投递。
@@ -498,6 +641,10 @@ func (c *Coordinator) StopManual() error {
 }
 
 func (c *Coordinator) startSession(trigger TriggerMode) error {
+	return c.startSessionWithContext(trigger, nil)
+}
+
+func (c *Coordinator) startSessionWithContext(trigger TriggerMode, parentCtx context.Context) error {
 	c.mu.Lock()
 	if c.closed {
 		c.mu.Unlock()
@@ -518,10 +665,24 @@ func (c *Coordinator) startSession(trigger TriggerMode) error {
 		return ErrBusy
 	}
 
+	// 与关闭当前会话的操作共享锁，避免读完旧值后才注册一段已停用的录音。
+	voiceCommandMode := VoiceCommandModeOff
+	voicePhrases := wake.Defaults()
+	if trigger != TriggerManual {
+		if c.deps.VoiceCommands != nil {
+			voiceCommandMode = NormalizeVoiceCommandMode(c.deps.VoiceCommands())
+		}
+		if c.deps.VoicePhrases != nil {
+			voicePhrases = c.deps.VoicePhrases()
+		}
+	}
 	c.gen++
 	gen := c.gen
 	sid := fmt.Sprintf("dict-%d-%d", gen, c.seq.Add(1))
-	ctx, cancelCtx := context.WithCancel(context.Background())
+	if parentCtx == nil {
+		parentCtx = context.Background()
+	}
+	ctx, cancelCtx := context.WithCancel(parentCtx)
 
 	// 每会话独立绑定：工厂仅做轻量构造（不捕获），并发捕获由后续 CaptureTarget 隔离完成。
 	sessFocus := c.deps.Focus
@@ -543,6 +704,9 @@ func (c *Coordinator) startSession(trigger TriggerMode) error {
 		startedAt:        time.Now(),
 		cancelCtx:        cancelCtx,
 		ctx:              ctx,
+		releaseCh:        make(chan struct{}),
+		voiceCommandMode: voiceCommandMode,
+		voicePhrases:     voicePhrases,
 		focus:            sessFocus,
 		deliverer:        sessDeliverer,
 		releaseBinding:   releaseBinding,
@@ -569,6 +733,14 @@ type earlyCaptureRunner interface {
 	BeginCapture(context.Context, string) (context.Context, func(), error)
 }
 
+type earlyCaptureReleaseRunner interface {
+	BeginCaptureUntilRelease(context.Context, string, <-chan struct{}) (context.Context, func(), error)
+}
+
+type hotkeyBackendStarter interface {
+	PrepareHotkeyBackend(context.Context) context.Context
+}
+
 func (c *Coordinator) runPrepare(
 	ctx context.Context,
 	sid string,
@@ -588,13 +760,41 @@ func (c *Coordinator) runPrepare(
 
 	}
 	if runner, ok := c.deps.Speech.(earlyCaptureRunner); ok {
+		// trigger 可被共享修饰键 Toggle 在准备中原地改写，必须在锁内快照读取。
+		c.mu.Lock()
+		trigger := sessPtr.trigger
+		c.mu.Unlock()
+		if trigger == TriggerPTT || trigger == TriggerToggle {
+			if starter, ok := c.deps.Speech.(hotkeyBackendStarter); ok {
+				ctx = starter.PrepareHotkeyBackend(ctx)
+			}
+		}
 		// Snapshot focus at key-down independently of device startup and model loading.
 		focused := make(chan struct{})
 		go func() { defer close(focused); captureTarget() }()
-		captureCtx, stop, err := runner.BeginCapture(ctx, sessPtr.deviceID)
+		var (
+			captureCtx context.Context
+			stop       func()
+			err        error
+		)
+		if relRunner, ok := c.deps.Speech.(earlyCaptureReleaseRunner); ok {
+			captureCtx, stop, err = relRunner.BeginCaptureUntilRelease(ctx, sessPtr.deviceID, sessPtr.releaseCh)
+		} else {
+			captureCtx, stop, err = runner.BeginCapture(ctx, sessPtr.deviceID)
+		}
 		if err != nil {
 			<-focused
 			c.failSession(sid, gen, "ASR_START_FAILED", err.Error(), true)
+			sessPtr.releaseBindingOnce()
+			return
+		}
+		if stop == nil {
+			<-focused
+			c.mu.Lock()
+			if sess := c.matchSessionLocked(sid, gen); sess != nil {
+				c.transitionCancelLocked(sess, "按键已释放，已取消")
+			}
+			c.mu.Unlock()
 			sessPtr.releaseBindingOnce()
 			return
 		}
@@ -608,14 +808,30 @@ func (c *Coordinator) runPrepare(
 			return
 		}
 		sessPtr.stopCapture = stop
-		sessPtr.recordingStartedAt = time.Now()
-		c.state = StateRecording
-		sessPtr.maxTimer = time.AfterFunc(maxDur, func() { c.handleRecordingTimeout(sid, gen) })
-		snap := c.buildSnapshotLocked(sessPtr, StateRecording, nil, "按 Esc 取消")
-		c.lastSnap = snap
-		c.mu.Unlock()
-		c.emitState(snap)
-		<-focused
+		if sessPtr.stopRequested {
+			var snap SessionSnapshot
+			needEmit := c.state != StateFinalizing
+			if needEmit {
+				c.state = StateFinalizing
+				snap = c.buildSnapshotLocked(sessPtr, StateFinalizing, nil, "正在收尾识别...")
+				c.lastSnap = snap
+			}
+			c.mu.Unlock()
+			stop()
+			if needEmit {
+				c.emitState(snap)
+			}
+			<-focused
+		} else {
+			sessPtr.recordingStartedAt = time.Now()
+			c.state = StateRecording
+			sessPtr.maxTimer = time.AfterFunc(maxDur, func() { c.handleRecordingTimeout(sid, gen) })
+			snap := c.buildSnapshotLocked(sessPtr, StateRecording, nil, "按 Esc 取消")
+			c.lastSnap = snap
+			c.mu.Unlock()
+			c.emitState(snap)
+			<-focused
+		}
 	} else {
 		captureTarget()
 	}
@@ -692,8 +908,18 @@ func (c *Coordinator) runPrepare(
 	if sess == nil {
 		c.mu.Unlock()
 		// 迟到回调：会话已取消或已切换，立即销毁刚创建的后端会话
-		_ = speechRunner.CancelRealtime(backendID)
+		if backendID != "" {
+			_ = speechRunner.CancelRealtime(backendID)
+		}
 		sessPtr.releaseBindingOnce()
+		return
+	}
+	if backendID == "" {
+		// 早停且无有效音频：直接复用空音频完成逻辑，不创建后端会话、不投递。
+		snap := c.completeEmptySessionLocked(sess, sess.textMode)
+		c.mu.Unlock()
+		sess.releaseBindingOnce()
+		c.emitState(snap)
 		return
 	}
 	sess.backendSessionID = backendID
@@ -748,6 +974,15 @@ func (c *Coordinator) stopSession(trigger TriggerMode) error {
 
 	if c.state == StatePreparing {
 		sess.stopRequested = true
+		sess.signalRelease()
+		if _, isEarly := c.deps.Speech.(earlyCaptureRunner); isEarly && sess.stopCapture == nil {
+			c.state = StateFinalizing
+			snap := c.buildSnapshotLocked(sess, StateFinalizing, nil, "正在收尾识别...")
+			c.lastSnap = snap
+			c.mu.Unlock()
+			c.emitState(snap)
+			return nil
+		}
 		if sess.backendSessionID == "" {
 			// 尚未创建后端采集会话，立即取消准备
 			c.transitionCancelLocked(sess, "按键已释放，已取消")
@@ -820,6 +1055,15 @@ func (c *Coordinator) Cancel() error { return c.cancelSession("") }
 
 func (c *Coordinator) cancelSession(id string) error {
 	c.mu.Lock()
+	// 关闭留稿面板只清理匹配的结果，防止迟到回调取消下一次听写。
+	if id != "" && c.lastSnap.TransientResult && c.lastSnap.SessionID == id {
+		snap := c.dismissLocked()
+		c.mu.Unlock()
+		if c.deps.OnState != nil {
+			c.deps.OnState(snap)
+		}
+		return nil
+	}
 	sess := c.session
 	if sess == nil || (id != "" && id != sess.id) || isTerminalOrIdle(c.state) {
 		c.mu.Unlock()
@@ -912,6 +1156,7 @@ func (c *Coordinator) transitionCancelLocked(sess *activeSession, reason string)
 	}
 	backendID := sess.backendSessionID
 	speechRunner := c.deps.Speech
+	stopCapture := sess.stopCapture
 
 	c.state = StateCancelled
 	snap := c.buildSnapshotLocked(sess, StateCancelled, nil, reason)
@@ -919,6 +1164,9 @@ func (c *Coordinator) transitionCancelLocked(sess *activeSession, reason string)
 	c.session = nil
 
 	c.mu.Unlock()
+	if stopCapture != nil {
+		stopCapture()
+	}
 	sess.releaseBindingOnce()
 	if backendID != "" && speechRunner != nil {
 		go func() {
@@ -949,6 +1197,7 @@ func (c *Coordinator) runFinalizeAndDeliver(sid string, gen uint64) {
 	sessFocus := sess.focus
 	profileFallback := sess.profileFallback
 	profileActive := c.profileResolver != nil
+	voiceCmd := sess.voiceCommand
 	c.mu.Unlock()
 
 	if speechRunner == nil || backendID == "" {
@@ -956,23 +1205,62 @@ func (c *Coordinator) runFinalizeAndDeliver(sid string, gen uint64) {
 		return
 	}
 
-	// 优先详细结果通路：同时保留真正原文与模式选中文本；旧通路回退为单文本。
-	trueRawText := ""
-	baseText := ""
+	// 优先详细结果通路：命中语音指令且适配器支持分段返回时走 StopRealtimeWithSegments；
+	// 未命中时保持既有详细/单文本停录通路不变。
 	var stopErr error
-	if detailed, ok := speechRunner.(detailedStopRunner); ok {
-		trueRawText, baseText, stopErr = detailed.StopRealtimeDetailed(backendID)
-		if textMode == "raw" {
-			// Raw 仅取真正原文：即使适配层误报选中文本也不得采用。
-			baseText = trueRawText
-		}
+	var stopRes StopResult
+	if segRunner, ok := speechRunner.(voiceCommandStopRunner); voiceCmd != nil && ok {
+		stopRes, stopErr = segRunner.StopRealtimeWithSegments(backendID)
+	} else if detailed, ok := speechRunner.(detailedStopRunner); ok {
+		stopRes.RawText, stopRes.SelectedText, stopErr = detailed.StopRealtimeDetailed(backendID)
 	} else {
-		baseText, stopErr = speechRunner.StopRealtime(backendID)
-		trueRawText = baseText
+		stopRes.RawText, stopErr = speechRunner.StopRealtime(backendID)
+		stopRes.SelectedText = stopRes.RawText
 	}
 	if stopErr != nil {
 		c.failSession(sid, gen, "ASR_FAILED", stopErr.Error(), true)
 		return
+	}
+	trueRawText, baseText := stopRes.RawText, stopRes.SelectedText
+	if textMode == "raw" {
+		baseText = trueRawText
+	}
+	if voiceCmd != nil {
+		outcome := reconcileVoiceCommandStop(voiceCmd, stopRes)
+		if outcome.conflict || voiceCmd.action == VoiceCommandCancel || strings.TrimSpace(outcome.bodyRaw) == "" {
+			c.mu.Lock()
+			sess = c.matchSessionLocked(sid, gen)
+			if sess == nil {
+				c.mu.Unlock()
+				origSess.releaseBindingOnce()
+				return
+			}
+			// 取消或复核不一致只在当前快照留稿。仅有口令时让 HUD 静默收起。
+			retained, reason := outcome.bodyRaw, "已取消输入，可手动复制正文"
+			if outcome.conflict {
+				retained, reason = outcome.retainText, outcome.reason
+			}
+			sess.rawText, sess.selectedText = retained, retained
+			sess.actualMode = "raw"
+			if strings.TrimSpace(retained) != "" {
+				sess.deliveryResult = platform.DeliveryResult{
+					Status:          platform.DeliveryStatusBlocked,
+					Method:          "none",
+					Reason:          reason,
+					RetainedForCopy: true,
+				}
+			}
+			c.state = StateCompleted
+			snap := c.buildSnapshotLocked(sess, StateCompleted, nil, "")
+			snap.TransientResult = true
+			c.lastSnap = snap
+			c.session = nil
+			c.mu.Unlock()
+			sess.releaseBindingOnce()
+			c.emitState(snap)
+			return
+		}
+		trueRawText, baseText = outcome.bodyRaw, outcome.bodyRaw
 	}
 	rawText := trueRawText
 
@@ -995,17 +1283,7 @@ func (c *Coordinator) runFinalizeAndDeliver(sid string, gen uint64) {
 			c.mu.Unlock()
 			return
 		}
-		sess.selectedText = ""
-		sess.actualMode = textMode
-		sess.deliveryResult = platform.DeliveryResult{
-			Status: platform.DeliveryStatusBlocked,
-			Method: "none",
-			Reason: "未识别到有效语音内容",
-		}
-		c.state = StateCompleted
-		snap := c.buildSnapshotLocked(sess, StateCompleted, nil, "")
-		c.lastSnap = snap
-		c.session = nil
+		snap := c.completeEmptySessionLocked(sess, textMode)
 		c.mu.Unlock()
 		sess.releaseBindingOnce()
 		c.emitState(snap)
@@ -1091,7 +1369,7 @@ func (c *Coordinator) runFinalizeAndDeliver(sid string, gen uint64) {
 		}
 	}
 
-	// Profile 未命中/不可信冻结的回退原因在终态快照中可见（原文始终保留于 RawText）。
+	// Profile 不可信/异常回退原因在终态快照中可见（可信无匹配正常继承时不记回退；原文始终保留于 RawText）。
 	if fallbackReason == "" && profileFallback != "" && textMode == "fast" {
 		fallbackReason = profileFallback
 	}
@@ -1241,6 +1519,21 @@ func (c *Coordinator) runFinalizeAndDeliver(sid string, gen uint64) {
 	c.emitState(finalSnap)
 }
 
+func (c *Coordinator) completeEmptySessionLocked(sess *activeSession, textMode string) SessionSnapshot {
+	sess.selectedText = ""
+	sess.actualMode = textMode
+	sess.deliveryResult = platform.DeliveryResult{
+		Status: platform.DeliveryStatusBlocked,
+		Method: "none",
+		Reason: "未识别到有效语音内容",
+	}
+	c.state = StateCompleted
+	snap := c.buildSnapshotLocked(sess, StateCompleted, nil, "")
+	c.lastSnap = snap
+	c.session = nil
+	return snap
+}
+
 func (c *Coordinator) failSession(sid string, gen uint64, code, message string, retryable bool) {
 	c.mu.Lock()
 	sess := c.matchSessionLocked(sid, gen)
@@ -1258,6 +1551,7 @@ func (c *Coordinator) failSession(sid string, gen uint64, code, message string, 
 	}
 	backendID := sess.backendSessionID
 	speechRunner := c.deps.Speech
+	stopCapture := sess.stopCapture
 	c.state = StateFailed
 	snap := c.buildSnapshotLocked(sess, StateFailed, &SessionError{
 		Code:      code,
@@ -1275,13 +1569,16 @@ func (c *Coordinator) failSession(sid string, gen uint64, code, message string, 
 		}()
 	}
 	c.emitState(snap)
+	if stopCapture != nil {
+		stopCapture()
+	}
 }
 
 // OnASRPartial 接收实时识别增量预览（严格校验 sessionID + generation，取消后丢弃）。
 func (c *Coordinator) OnASRPartial(sessionID string, generation uint64, text string) {
 	c.mu.Lock()
 	sess := c.matchSessionLocked(sessionID, generation)
-	if sess == nil || (c.state != StateRecording && c.state != StateFinalizing) {
+	if sess == nil || sess.voiceCommand != nil || (c.state != StateRecording && c.state != StateFinalizing) {
 		c.mu.Unlock()
 		return
 	}
@@ -1291,6 +1588,65 @@ func (c *Coordinator) OnASRPartial(sessionID string, generation uint64, text str
 	c.mu.Unlock()
 
 	c.emitState(snap)
+}
+
+// OnASRFinal 接收实时识别最终段（严格校验会话、代次与后端会话 ID）。
+// 仅在切换模式录音阶段（含由 PTT 共享前缀升级）且未手动关闭语音指令时匹配指令；
+// 命中后原子占有一次收尾并在独立 goroutine 执行停录与刷尾，绝不阻塞事件回调。
+func (c *Coordinator) OnASRFinal(sessionID string, generation uint64, backendSessionID string, segmentID int, revision int, rawText string) {
+	c.mu.Lock()
+	sess := c.matchSessionLocked(sessionID, generation)
+	if sess == nil || sess.voiceCommand != nil || backendSessionID == "" || sess.backendSessionID != backendSessionID ||
+		(c.state != StateRecording && c.state != StateFinalizing) {
+		c.mu.Unlock()
+		return
+	}
+	action := VoiceCommandNone
+	if sess.voiceCommandMode != VoiceCommandModeOff && c.state == StateRecording && !sess.stopRequested {
+		// Both ASR engines commit positive segment IDs in strictly increasing order.
+		if segmentID <= sess.lastCommandSegment || revision < 1 {
+			c.mu.Unlock()
+			return
+		}
+		sess.lastCommandSegment = segmentID
+		if sess.trigger == TriggerToggle {
+			action = matchVoiceCommand(sess.voiceCommandMode, sess.voicePhrases, rawText)
+		}
+	}
+	if action == VoiceCommandNone {
+		sess.partialText = rawText
+		snap := c.buildSnapshotLocked(sess, c.state, nil, c.lastSnap.CancelHint)
+		c.lastSnap = snap
+		c.mu.Unlock()
+		c.emitState(snap)
+		return
+	}
+
+	sess.partialText = ""
+	sess.voiceCommand = &matchedVoiceCommand{
+		action:    action,
+		segmentID: segmentID,
+		revision:  revision,
+		rawText:   rawText,
+	}
+	if sess.maxTimer != nil {
+		sess.maxTimer.Stop()
+		sess.maxTimer = nil
+	}
+	sid := sess.id
+	gen := sess.generation
+	c.state = StateFinalizing
+	sess.stopRequested = true
+	hint := "检测到结束指令，正在收尾识别..."
+	if action == VoiceCommandCancel {
+		hint = "检测到取消指令，正在收尾..."
+	}
+	finalizingSnap := c.buildSnapshotLocked(sess, StateFinalizing, nil, hint)
+	c.lastSnap = finalizingSnap
+	c.mu.Unlock()
+
+	c.emitState(finalizingSnap)
+	go c.runFinalizeAndDeliver(sid, gen)
 }
 
 // OnAudioLevel 更新当前活跃会话的实时音频电平（严格校验 generation）。
@@ -1421,11 +1777,15 @@ func (c *Coordinator) syncNativeHUD(snap SessionSnapshot, showHUD bool) {
 	if retainedTerminal {
 		preview = snap.SelectedText
 	}
+	hudState := string(snap.State)
+	if snap.TransientResult && dr.RetainedForCopy {
+		hudState = "draft"
+	}
 	c.deps.HUD.Show(platform.HudViewState{
 		DeliveryStatus: dr.Status,
 		Visible:        true,
 		SessionID:      snap.SessionID,
-		State:          string(snap.State),
+		State:          hudState,
 		TextMode:       snap.TextMode,
 		Level:          snap.Level,
 		DurationMs:     snap.DurationMs,
@@ -1449,7 +1809,7 @@ func targetBlockReason(target platform.TargetInfo, captureErr error) (string, bo
 		}
 		return reason, false
 	}
-	if target.IsSecureField {
+	if isSecureTarget(target) {
 		return "开始目标为密码输入框，已保留结果供手动复制", false
 	}
 	if !target.IsEditable {

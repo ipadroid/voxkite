@@ -22,7 +22,7 @@ CACHE="${VOXKITE_MODEL_CACHE:-$HOME/Library/Caches/voxkite/models}"
 KOKORO_DIR="kokoro-int8-multi-lang-v1_1"
 KOKORO_ARCHIVE="kokoro-int8-multi-lang-v1_1.tar.bz2"
 KOKORO_URL="https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/${KOKORO_ARCHIVE}"
-KOKORO_SHA256="259c9c8bc906d6078e4e0570421885dabb68b539c2f970fcbb890a58eeaf3e9c"
+KOKORO_SHA256="6ea79a9e7384721688b715d0fd4075a057559ca98e82b17760ead993918c777c"
 
 MANIFEST="CHECKSUMS-tts.txt"
 

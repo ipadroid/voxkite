@@ -116,7 +116,8 @@ type HelloAckPayload struct {
 	ServerVersion string   `json:"server_version,omitempty"`
 }
 
-// SessionCreatePayload is the payload of CmdSessionCreate.
+// SessionCreatePayload is the payload of CmdSessionCreate. CmdTranscribeBegin
+// reuses it and also accepts the optional word_timestamps selector.
 type SessionCreatePayload struct {
 	Model        string              `json:"model"`
 	Language     string              `json:"language,omitempty"`
@@ -125,6 +126,8 @@ type SessionCreatePayload struct {
 	Audio        *speech.AudioFormat `json:"audio,omitempty"`
 	Segmentation speech.Segmentation `json:"segmentation,omitempty"`
 	Preview      bool                `json:"preview,omitempty"`
+	// WordTimestamps is accepted only on transcribe.begin.
+	WordTimestamps bool `json:"word_timestamps,omitempty"`
 }
 
 // ModelRef identifies a model in the trusted catalog. It is the payload of

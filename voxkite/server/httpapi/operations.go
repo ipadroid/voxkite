@@ -1,6 +1,7 @@
 package httpapi
 
 import (
+	"context"
 	"crypto/rand"
 	"encoding/hex"
 	"io"
@@ -28,8 +29,29 @@ type operation struct {
 }
 
 type operationEntry struct {
+	download   *downloadControl
 	operation  operation
 	terminalAt time.Time
+}
+
+// A cancellation is acknowledged only after the download releases its slot.
+type downloadControl struct {
+	cancel context.CancelFunc
+	done   chan struct{}
+}
+
+func (r *operationRegistry) bindDownload(id string, ctl *downloadControl) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	entry := r.entries[id]
+	entry.download = ctl
+	r.entries[id] = entry
+}
+
+func (r *operationRegistry) downloadControl(id string) *downloadControl {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.entries[id].download
 }
 
 type operationRegistry struct {

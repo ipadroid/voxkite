@@ -6,17 +6,35 @@
     --base-font-size: 17px;
   }
 
-  html {
+  html,
+  body {
+    width: 100%;
     height: 100%;
     margin: 0;
+    overflow: hidden;
+    overscroll-behavior: none;
+  }
+
+  html {
     /* 默认 17px 舒适大字号（可通过设置页实时调整 16/17/18/20px） */
     font-size: var(--base-font-size);
   }
 
+  /* 固定文档根节点：窗口内容不参与整页滚动，也避免 macOS 触控板弹性越界牵连侧栏与拖拽条。 */
+  body {
+    position: fixed;
+    inset: 0;
+  }
+
+  #app {
+    width: 100%;
+    height: 100%;
+    overflow: hidden;
+    overscroll-behavior: none;
+  }
+
   body,
   #app {
-    height: 100%;
-    margin: 0;
     background-color: var(--bg);
     color: var(--ink);
     font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
@@ -137,7 +155,11 @@
 }
 
 /* Page edges follow the window. Only prose and individual form controls are width-limited. */
-.workspace-scroll { padding-inline: clamp(24px, 2.9vw, 42px); }
+.workspace-scroll {
+  padding-inline: clamp(24px, 2.9vw, 42px);
+  overflow-y: auto;
+  overscroll-behavior: none;
+}
 @media (max-width: 1100px) { .workspace-scroll { padding-inline: 22px; } }
 @media (min-width: 1500px) { .workspace-scroll { padding-inline: 42px; } }
 .workspace-canvas {

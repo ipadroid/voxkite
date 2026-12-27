@@ -5,8 +5,11 @@ import (
 	"errors"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
+	"time"
 
+	"github.com/ipadroid/voxkite/apps/desktop/audio"
 	"github.com/ipadroid/voxkite/apps/desktop/dictation"
 	"github.com/ipadroid/voxkite/apps/desktop/platform"
 	"github.com/ipadroid/voxkite/apps/desktop/preferences"
@@ -256,5 +259,301 @@ func TestHUDStylePersists(t *testing.T) {
 	}
 	if s.SetHUDStyle("invalid") == nil || s.GetConfig().HUDStyle != "capsule" {
 		t.Fatal("invalid style")
+	}
+}
+
+type d06HotkeyStub struct {
+	events chan platform.HotkeyEvent
+}
+
+func (h *d06HotkeyStub) Register(platform.HotkeyConfig) error { return nil }
+func (h *d06HotkeyStub) Events() <-chan platform.HotkeyEvent  { return h.events }
+func (h *d06HotkeyStub) Unregister() error                    { return nil }
+func (h *d06HotkeyStub) Close() error                         { return nil }
+
+type d06DelivererStub struct {
+	calls atomic.Int32
+	mu    sync.Mutex
+	texts []string
+}
+
+func (d *d06DelivererStub) Deliver(_ platform.TargetInfo, text string, _ platform.DeliveryStrategy) platform.DeliveryResult {
+	d.calls.Add(1)
+	d.mu.Lock()
+	d.texts = append(d.texts, text)
+	d.mu.Unlock()
+	return platform.DeliveryResult{Status: platform.DeliveryStatusDelivered, Method: "ax"}
+}
+
+func TestD06_HotkeyColdBackend_EndToEndWithSimulatedMicAndBackend(t *testing.T) {
+	baseCap := &fakeCaptureProvider{devices: []audio.Device{{ID: "default", IsDefault: true}}}
+	openGate := make(chan struct{})
+	openEntered := make(chan struct{})
+	var openOnce sync.Once
+	cap := &hookedCaptureProvider{
+		fakeCaptureProvider: baseCap,
+		onOpen: func(st *fakeCaptureStream) {
+			st.emit(make([]byte, 640))
+			st.emit(make([]byte, 320))
+			openOnce.Do(func() { close(openEntered) })
+			<-openGate
+		},
+	}
+
+	rtSvc := NewRuntimeService(RuntimeConfig{})
+	speechSvc := NewSpeechService(rtSvc, NewAudioService(cap))
+	speechClient := &fakeSpeechClient{}
+	speechSvc.clientFactory = func() (SpeechClient, error) { return speechClient, nil }
+
+	hk := &d06HotkeyStub{events: make(chan platform.HotkeyEvent, 4)}
+	del := &d06DelivererStub{}
+	svc := NewDictationService(speechSvc, nil, nil, platform.Adapter{
+		Hotkey:    hk,
+		Focus:     &stubServiceFocus{},
+		Deliverer: del,
+	})
+	defer svc.Close()
+
+	backendGate := make(chan struct{})
+	backendEntered := make(chan struct{})
+	var backendOnce sync.Once
+	var backendReady atomic.Bool
+	svc.startup = &dictationStartupCoordinator{
+		isReady: func() bool { return backendReady.Load() },
+		connect: func(external bool) (RuntimeSnapshot, error) {
+			if external {
+				t.Error("expected ConnectOrStart(false)")
+			}
+			backendOnce.Do(func() { close(backendEntered) })
+			<-backendGate
+			rtSvc.mu.Lock()
+			rtSvc.snapshot.Capabilities.ASR.Status = CapabilityAvailable
+			rtSvc.snapshot.Capabilities.ASR.ModelID = "sensevoice-int8"
+			rtSvc.mu.Unlock()
+			backendReady.Store(true)
+			return RuntimeSnapshot{Healthy: true}, nil
+		},
+		timeout: 2 * time.Second,
+	}
+
+	var mu sync.Mutex
+	var states []dictation.State
+	done := make(chan dictation.SessionSnapshot, 1)
+	svc.SetEmitFunc(func(eventName string, payload any) {
+		if eventName != EventDictationState {
+			return
+		}
+		if snap, ok := payload.(dictation.SessionSnapshot); ok {
+			mu.Lock()
+			states = append(states, snap.State)
+			mu.Unlock()
+			if snap.State == dictation.StateCompleted || snap.State == dictation.StateFailed || snap.State == dictation.StateCancelled {
+				select {
+				case done <- snap:
+				default:
+				}
+			}
+		}
+	})
+
+	if err := svc.StartHotkeyListener(); err != nil {
+		t.Fatal(err)
+	}
+
+	hk.events <- platform.HotkeyEvent{Kind: platform.HotkeyEventPTTDown}
+	<-openEntered
+	<-backendEntered
+
+	// 在 OpenCapture 与 ConnectOrStart(false) 均未返回时松开 PTT
+	hk.events <- platform.HotkeyEvent{Kind: platform.HotkeyEventPTTUp}
+	close(openGate)
+	close(backendGate)
+
+	select {
+	case snap := <-done:
+		if snap.State != dictation.StateCompleted {
+			t.Fatalf("expected Completed, got %+v", snap)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("timed out waiting for dictation completion")
+	}
+
+	if del.calls.Load() != 1 {
+		t.Fatalf("expected 1 delivery, got %d", del.calls.Load())
+	}
+	if len(speechClient.sessions) != 1 {
+		t.Fatalf("expected 1 speech session, got %d", len(speechClient.sessions))
+	}
+	sess := speechClient.sessions[0]
+	sess.mu.Lock()
+	fed := sess.fedBytes
+	finished := sess.finished
+	sess.mu.Unlock()
+	if fed != 640+320 || !finished {
+		t.Fatalf("expected 960 bytes and finished=true, got fed=%d finished=%v", fed, finished)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	for _, st := range states {
+		if st == dictation.StatePreparing {
+			t.Fatalf("cold start must not emit StatePreparing: %v", states)
+		}
+	}
+}
+
+func TestD06_HotkeyColdBackend_EscDuringColdStartCleansUp(t *testing.T) {
+	cap := &fakeCaptureProvider{devices: []audio.Device{{ID: "default", IsDefault: true}}}
+	rtSvc := NewRuntimeService(RuntimeConfig{})
+	speechSvc := NewSpeechService(rtSvc, NewAudioService(cap))
+	speechClient := &fakeSpeechClient{}
+	speechSvc.clientFactory = func() (SpeechClient, error) { return speechClient, nil }
+
+	hk := &d06HotkeyStub{events: make(chan platform.HotkeyEvent, 4)}
+	del := &d06DelivererStub{}
+	svc := NewDictationService(speechSvc, nil, nil, platform.Adapter{
+		Hotkey:    hk,
+		Focus:     &stubServiceFocus{},
+		Deliverer: del,
+	})
+	defer svc.Close()
+
+	backendGate := make(chan struct{})
+	defer close(backendGate)
+	svc.startup = &dictationStartupCoordinator{
+		isReady: func() bool { return false },
+		connect: func(bool) (RuntimeSnapshot, error) {
+			<-backendGate
+			return RuntimeSnapshot{}, nil
+		},
+		timeout: 5 * time.Second,
+	}
+
+	done := make(chan dictation.SessionSnapshot, 1)
+	svc.SetEmitFunc(func(eventName string, payload any) {
+		if eventName != EventDictationState {
+			return
+		}
+		if snap, ok := payload.(dictation.SessionSnapshot); ok && snap.State == dictation.StateCancelled {
+			select {
+			case done <- snap:
+			default:
+			}
+		}
+	})
+
+	if err := svc.StartHotkeyListener(); err != nil {
+		t.Fatal(err)
+	}
+
+	hk.events <- platform.HotkeyEvent{Kind: platform.HotkeyEventPTTDown}
+	deadline := time.Now().Add(time.Second)
+	for svc.GetState().State != dictation.StateRecording {
+		if time.Now().After(deadline) {
+			t.Fatalf("never entered Recording: %+v", svc.GetState())
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+
+	hk.events <- platform.HotkeyEvent{Kind: platform.HotkeyEventPTTUp}
+	hk.events <- platform.HotkeyEvent{Kind: platform.HotkeyEventEscape}
+
+	select {
+	case <-done:
+	case <-time.After(time.Second):
+		t.Fatal("Esc did not cancel immediately while backend startup blocked")
+	}
+	if !cap.streams[0].stopped.Load() {
+		t.Fatal("expected capture stream stopped on Esc")
+	}
+	if del.calls.Load() != 0 {
+		t.Fatalf("expected 0 deliveries on Esc, got %d", del.calls.Load())
+	}
+}
+
+func TestD06_HotkeyColdBackend_ReleaseEmptyDuringBackendWaitDoesNotCreateSession(t *testing.T) {
+	cap := &fakeCaptureProvider{devices: []audio.Device{{ID: "default", IsDefault: true}}}
+	rtSvc := NewRuntimeService(RuntimeConfig{})
+	speechSvc := NewSpeechService(rtSvc, NewAudioService(cap))
+	speechClient := &fakeSpeechClient{}
+	speechSvc.clientFactory = func() (SpeechClient, error) { return speechClient, nil }
+
+	hk := &d06HotkeyStub{events: make(chan platform.HotkeyEvent, 4)}
+	del := &d06DelivererStub{}
+	svc := NewDictationService(speechSvc, nil, nil, platform.Adapter{
+		Hotkey:    hk,
+		Focus:     &stubServiceFocus{},
+		Deliverer: del,
+	})
+	defer svc.Close()
+
+	backendGate := make(chan struct{})
+	backendEntered := make(chan struct{})
+	var backendOnce sync.Once
+	svc.startup = &dictationStartupCoordinator{
+		isReady: func() bool { return false },
+		connect: func(bool) (RuntimeSnapshot, error) {
+			backendOnce.Do(func() { close(backendEntered) })
+			<-backendGate
+			rtSvc.mu.Lock()
+			rtSvc.snapshot.Capabilities.ASR.Status = CapabilityAvailable
+			rtSvc.snapshot.Capabilities.ASR.ModelID = "sensevoice-int8"
+			rtSvc.mu.Unlock()
+			return RuntimeSnapshot{Healthy: true}, nil
+		},
+		timeout: 2 * time.Second,
+	}
+
+	done := make(chan dictation.SessionSnapshot, 1)
+	svc.SetEmitFunc(func(eventName string, payload any) {
+		if eventName != EventDictationState {
+			return
+		}
+		if snap, ok := payload.(dictation.SessionSnapshot); ok && snap.State == dictation.StateCompleted {
+			select {
+			case done <- snap:
+			default:
+			}
+		}
+	})
+
+	if err := svc.StartHotkeyListener(); err != nil {
+		t.Fatal(err)
+	}
+
+	hk.events <- platform.HotkeyEvent{Kind: platform.HotkeyEventPTTDown}
+	<-backendEntered
+	deadline := time.Now().Add(time.Second)
+	for svc.GetState().State != dictation.StateRecording {
+		if time.Now().After(deadline) {
+			t.Fatalf("never entered Recording: %+v", svc.GetState())
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+
+	// 等待后台启动期间松手且无音频帧
+	hk.events <- platform.HotkeyEvent{Kind: platform.HotkeyEventPTTUp}
+	deadline = time.Now().Add(time.Second)
+	for !cap.streams[0].stopped.Load() {
+		if time.Now().After(deadline) {
+			t.Fatal("stream did not stop on release")
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	close(backendGate)
+
+	select {
+	case snap := <-done:
+		if snap.State != dictation.StateCompleted || snap.DeliveryResult.Status != platform.DeliveryStatusBlocked {
+			t.Fatalf("expected Completed+Blocked for empty audio, got %+v", snap)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for empty completion")
+	}
+
+	if len(speechClient.sessions) != 0 {
+		t.Fatalf("expected 0 speech sessions when released empty during backend wait, got %d", len(speechClient.sessions))
+	}
+	if del.calls.Load() != 0 {
+		t.Fatalf("expected 0 deliveries, got %d", del.calls.Load())
 	}
 }

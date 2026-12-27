@@ -9,7 +9,7 @@ import (
 // or published. Repeated strings are charged for each occurrence.
 func transcriptSize(t speech.Transcript) (int, bool) {
 	const maxBytes = 8 << 20
-	if len(t.Segments) > 8192 || len(t.Warnings) > 512 {
+	if len(t.Segments) > 8192 || len(t.Warnings) > 512 || len(t.Words) > speech.MaxTimedWords {
 		return 0, false
 	}
 	remaining := maxBytes
@@ -31,6 +31,16 @@ func transcriptSize(t speech.Transcript) (int, bool) {
 	}
 	for _, warning := range t.Warnings {
 		if !charge(warning) {
+			return 0, false
+		}
+	}
+	const wordOverhead = 16
+	for _, word := range t.Words {
+		if wordOverhead > remaining {
+			return 0, false
+		}
+		remaining -= wordOverhead
+		if !charge(word.Word) {
 			return 0, false
 		}
 	}

@@ -113,6 +113,9 @@ func (s *fakeSpeechSession) Cancel() error {
 }
 
 func (s *fakeSpeechSession) Close() error {
+	s.mu.Lock()
+	s.canceled = true
+	s.mu.Unlock()
 	s.closeOnce.Do(func() { close(s.events) })
 	return nil
 }

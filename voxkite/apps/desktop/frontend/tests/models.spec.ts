@@ -289,7 +289,7 @@ function createMockModelsBridge() {
     }
   }
 
-  return { bridge, emit }
+  return { bridge, emit, baseModels, overview }
 }
 
 describe('ModelsPage (UI06 / UI15)', () => {
@@ -814,5 +814,643 @@ describe('ModelsPage (UI06 / UI15)', () => {
     expect(confirmBox.text()).toContain('sensevoice-int8')
     expect(confirmBox.text()).toContain('Unknown')
     expect(confirmBox.text()).toContain('deleting local files')
+  })
+
+  it('D07 标点模型 ct-transformer-zh-en-int8 在模型管理列表、text 分类筛选、详情和安装加载卸载中正常集成', async () => {
+    const { bridge, emit } = createMockModelsBridge()
+    const punctItem: ModelViewItem = {
+      id: 'ct-transformer-zh-en-int8',
+      version: '2024-04-12',
+      provider: 'sherpa-onnx',
+      task: 'punctuation',
+      format: 'onnx',
+      quantization: 'int8',
+      verification: 'unverified',
+      capabilities: ['punctuation', 'languages:zh,en'],
+      license: 'unknown',
+      commercialUse: 'unknown',
+      redistribution: 'unknown',
+      archiveSizeBytes: 64717756,
+      state: 'ABSENT',
+      refCount: 0,
+      recommended: false,
+      requiredForOnboarding: false,
+      requiresLicenseConfirm: true,
+      commercialWarning: false,
+      abilityGroup: 'text',
+      approvedForBasic: false,
+      defaultForAbility: false,
+      installedOnDisk: false,
+      diskSizeBytes: 0,
+      downloadable: true,
+      canLoad: false,
+      canUnload: false,
+      canDelete: false,
+      leaseProtected: false
+    }
+    let punctState: 'ABSENT' | 'INSTALLED' | 'READY' = 'ABSENT'
+    const origList = bridge.listCatalog
+    bridge.listCatalog = vi.fn(async (advanced: boolean) => {
+      const base = await origList(advanced)
+      return [
+        ...base,
+        {
+          ...punctItem,
+          state: punctState,
+          installedOnDisk: punctState !== 'ABSENT',
+          diskSizeBytes: punctState === 'ABSENT' ? 0 : 79727975,
+          canLoad: punctState === 'INSTALLED',
+          canUnload: punctState === 'READY',
+          canDelete: punctState !== 'ABSENT'
+        }
+      ]
+    })
+    const origDetail = bridge.getModelDetail
+    bridge.getModelDetail = vi.fn(async (id: string) => {
+      if (id === 'ct-transformer-zh-en-int8') {
+        return {
+          ...punctItem,
+          state: punctState,
+          installedOnDisk: punctState !== 'ABSENT',
+          diskSizeBytes: punctState === 'ABSENT' ? 0 : 79727975,
+          canLoad: punctState === 'INSTALLED',
+          canUnload: punctState === 'READY',
+          canDelete: punctState !== 'ABSENT',
+          files: [
+            { relativePath: 'model.int8.onnx', size: 75519198, sha256: '65a3fb9f5ad7bfb96bf69e0dc4481df97f6ee60513c1d94ce981ba6effd524b1' }
+          ],
+          totalFileBytes: 79727975
+        }
+      }
+      return origDetail(id)
+    })
+    bridge.installModel = vi.fn(async (id: string) => {
+      if (id === 'ct-transformer-zh-en-int8') punctState = 'INSTALLED'
+      return { operationId: 'op-punct', modelId: id }
+    })
+    bridge.loadModel = vi.fn(async (id: string) => {
+      if (id === 'ct-transformer-zh-en-int8') punctState = 'READY'
+      return { modelId: id, action: 'load', state: 'READY' }
+    })
+    bridge.unloadModel = vi.fn(async (id: string) => {
+      if (id === 'ct-transformer-zh-en-int8') punctState = 'INSTALLED'
+      return { modelId: id, action: 'unload', state: 'INSTALLED' }
+    })
+    setModelsBridge(bridge)
+
+    const wrapper = mount(ModelsPage, {
+      global: { plugins: [createDesktopI18n('zh-CN')] }
+    })
+    await flushPromises()
+
+    // 分类筛选：切换到 text 分类可见，切到 asr_vad 或 tts 不可见
+    await wrapper.find('[data-testid="ability-tab-text"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.find('[data-testid="model-row-ct-transformer-zh-en-int8"]').exists()).toBe(true)
+
+    await wrapper.find('[data-testid="ability-tab-asr_vad"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.find('[data-testid="model-row-ct-transformer-zh-en-int8"]').exists()).toBe(false)
+
+    await wrapper.find('[data-testid="ability-tab-tts"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.find('[data-testid="model-row-ct-transformer-zh-en-int8"]').exists()).toBe(false)
+
+    await wrapper.find('[data-testid="ability-tab-text"]').trigger('click')
+    await flushPromises()
+    const row = wrapper.find('[data-testid="model-row-ct-transformer-zh-en-int8"]')
+    expect(row.exists()).toBe(true)
+    expect(row.text()).toContain('字幕标点')
+    // 顶部「润色」能力卡片不得把已加载的 punctuation 当成润色模型
+    expect(wrapper.find('[data-testid="capability-guide"]').text()).not.toContain('ct-transformer-zh-en-int8')
+
+    // 若已就绪，去使用入口指向语音转写字幕（#/asr）而非 #/text
+    const useLink = row.find('a[href="#/asr"]')
+    if (punctState === 'READY') {
+      expect(useLink.exists()).toBe(true)
+      expect(row.find('a[href="#/text"]').exists()).toBe(false)
+    }
+
+    await wrapper.find('[data-testid="detail-btn-ct-transformer-zh-en-int8"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.find('[data-testid="model-detail-dialog"]').text()).toContain('ct-transformer-zh-en-int8')
+    expect(wrapper.find('[data-testid="model-detail-dialog"]').text().toLowerCase()).toContain('punctuation')
+
+    // 详情弹窗内直接完成许可勾选与安装，关闭后在列表内加载与卸载
+    await wrapper.find('[data-testid="accept-license-checkbox"]').setValue(true)
+    await wrapper.find('[data-testid="dialog-install-btn"]').trigger('click')
+    await flushPromises()
+    expect(bridge.installModel).toHaveBeenCalledWith('ct-transformer-zh-en-int8', true)
+    emit('model.progress', {
+      operationId: 'op-punct',
+      modelId: 'ct-transformer-zh-en-int8',
+      stage: 'completed',
+      progress: 100,
+      terminal: true
+    })
+    await flushPromises()
+
+    await wrapper.find('[data-testid="dialog-load-btn"]').trigger('click')
+    await flushPromises()
+    expect(bridge.loadModel).toHaveBeenCalledWith('ct-transformer-zh-en-int8')
+
+    // 加载就绪后：去使用入口指向 #/asr 而非 #/text，且顶部润色卡仍排除 punctuation
+    await wrapper.find('[data-testid="dialog-unload-btn"]').trigger('click')
+    await flushPromises()
+    expect(bridge.unloadModel).toHaveBeenCalledWith('ct-transformer-zh-en-int8')
+    expect(wrapper.find('[data-testid="capability-guide"]').text()).not.toContain('ct-transformer-zh-en-int8')
+  })
+
+  function wakeItem(options: Pick<ModelViewItem, 'state' | 'installedOnDisk' | 'diskSizeBytes' | 'canDelete' | 'wakePhase' | 'wakeReason' | 'wakeEnabled' | 'integrity'> & Partial<ModelViewItem>): ModelViewItem {
+    return {
+      id: 'kws-zipformer-zh-en-int8',
+      version: '2025-12-20',
+      provider: 'sherpa-onnx',
+      task: 'kws',
+      format: 'onnx',
+      quantization: 'int8',
+      verification: 'unverified',
+      capabilities: ['kws:zh-en'],
+      license: 'unknown',
+      commercialUse: 'unknown',
+      redistribution: 'unknown',
+      archiveSizeBytes: 32885699,
+      refCount: 0,
+      recommended: false,
+      requiredForOnboarding: false,
+      requiresLicenseConfirm: true,
+      commercialWarning: false,
+      abilityGroup: 'kws',
+      approvedForBasic: true,
+      defaultForAbility: false,
+      downloadable: true,
+      canLoad: false,
+      canUnload: false,
+      leaseProtected: false,
+      ...options
+    }
+  }
+
+  it('D07 KWS 语音唤醒模型进入全量/分类/列表/详情，支持中英文状态、独立无加载卸载自启与语音控制入口', async () => {
+    const { bridge, baseModels } = createMockModelsBridge()
+    const kwsItem = wakeItem({
+      state: 'READY',
+      installedOnDisk: true,
+      localPath: '/tmp/models/kws-zipformer-zh-en-int8/2025-12-20',
+      diskSizeBytes: 8500000,
+      canDelete: false,
+      wakePhase: 'listening',
+      wakeReason: '',
+      wakeEnabled: true,
+      integrity: 'valid'
+    })
+    baseModels.push(kwsItem)
+    setModelsBridge(bridge)
+
+    const i18n = createDesktopI18n('zh-CN')
+    const wrapper = mount(ModelsPage, { global: { plugins: [i18n] } })
+    await flushPromises()
+
+    // 全量列表可见，且切换到 kws 分类仅显示唤醒模型
+    expect(wrapper.find('[data-testid="model-row-kws-zipformer-zh-en-int8"]').exists()).toBe(true)
+    await wrapper.find('[data-testid="ability-tab-kws"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.find('[data-testid="model-row-kws-zipformer-zh-en-int8"]').exists()).toBe(true)
+    expect(wrapper.find('[data-testid="model-row-sensevoice-int8"]').exists()).toBe(false)
+
+    // 中文状态、完整性、语音控制入口，无加载/卸载/自启按钮
+    const row = wrapper.find('[data-testid="model-row-kws-zipformer-zh-en-int8"]')
+    expect(row.text()).toContain('监听中')
+    expect(row.find('[data-testid="model-integrity-kws-zipformer-zh-en-int8"]').text()).toContain('已校验')
+    expect(row.find('a[href="#/dictation?focus=voice"]').exists()).toBe(true)
+    expect(row.find('[data-testid="load-btn-kws-zipformer-zh-en-int8"]').exists()).toBe(false)
+    expect(row.find('[data-testid="unload-btn-kws-zipformer-zh-en-int8"]').exists()).toBe(false)
+    expect(row.find('[data-testid="autoload-btn-kws-zipformer-zh-en-int8"]').exists()).toBe(false)
+
+    // 即使后端误标 canLoad: true，也绝不展示会开麦的加载按钮
+    kwsItem.canLoad = true
+    await wrapper.find('[data-testid="refresh-models-btn"]').trigger('click')
+    await flushPromises()
+    expect(row.find('[data-testid="load-btn-kws-zipformer-zh-en-int8"]').exists()).toBe(false)
+
+    // 打开详情：展示独立说明、voice 入口、启用中防误删、无 load/unload 按钮
+    await wrapper.find('[data-testid="detail-btn-kws-zipformer-zh-en-int8"]').trigger('click')
+    await flushPromises()
+    const dialog = wrapper.find('[data-testid="model-detail-dialog"]')
+    expect(dialog.text()).toContain('监听中')
+    expect(dialog.find('[data-testid="detail-integrity"]').text()).toContain('校验通过')
+    expect(dialog.find('a[href="#/dictation?focus=voice"]').exists()).toBe(true)
+    expect(dialog.find('[data-testid="dialog-load-btn"]').exists()).toBe(false)
+    expect(dialog.find('[data-testid="dialog-unload-btn"]').exists()).toBe(false)
+    expect(dialog.find('[data-testid="dialog-delete-btn"]').attributes('disabled')).toBeDefined()
+    expect(dialog.text()).toContain('请先前往语音控制关闭后再删除')
+
+    // 切换英文校验文案：paused / starting / off / error
+    i18n.global.locale.value = 'en'
+    kwsItem.wakePhase = 'paused'
+    kwsItem.wakeReason = 'locked'
+    kwsItem.wakeEnabled = false
+    await wrapper.find('[data-testid="refresh-models-btn"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.find('[data-testid="model-row-kws-zipformer-zh-en-int8"]').text()).toContain('Paused')
+
+    kwsItem.wakePhase = 'starting'
+    await wrapper.find('[data-testid="refresh-models-btn"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.find('[data-testid="model-row-kws-zipformer-zh-en-int8"]').text()).toContain('Starting')
+
+    kwsItem.wakePhase = 'off'
+    await wrapper.find('[data-testid="refresh-models-btn"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.find('[data-testid="model-row-kws-zipformer-zh-en-int8"]').text()).toContain('Off')
+
+    kwsItem.wakePhase = 'error'
+    kwsItem.wakeReason = 'detector'
+    await wrapper.find('[data-testid="refresh-models-btn"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.find('[data-testid="model-row-kws-zipformer-zh-en-int8"]').text()).toContain('Error')
+  })
+
+  it('D07 KWS 详情重新校验调用 getModelDetail 并同步列表，处理校验错误态', async () => {
+    const { bridge, baseModels } = createMockModelsBridge()
+    const kwsItem = wakeItem({
+      state: 'INSTALLED',
+      installedOnDisk: true,
+      diskSizeBytes: 8500000,
+      canDelete: true,
+      wakePhase: 'off',
+      wakeReason: '',
+      wakeEnabled: false,
+      integrity: 'valid'
+    })
+    baseModels.push(kwsItem)
+
+    let verifyStep = 0
+    bridge.getModelDetail = vi.fn(async (id: string): Promise<ModelDetail> => {
+      if (id === 'kws-zipformer-zh-en-int8') {
+        verifyStep++
+        if (verifyStep === 2) {
+          // 模拟重新校验时发现文件损坏
+          return {
+            ...kwsItem,
+            state: 'FAILED',
+            integrity: 'damaged',
+            files: [],
+            totalFileBytes: 0
+          }
+        }
+        if (verifyStep === 3) {
+          throw { code: 'IO_ERROR', message: 'disk read failed', retryable: true }
+        }
+      }
+      return {
+        ...kwsItem,
+        files: [{ relativePath: 'tokens.txt', size: 1024, sha256: 'abc' }],
+        totalFileBytes: 1024
+      }
+    })
+    setModelsBridge(bridge)
+
+    const wrapper = mount(ModelsPage, { global: { plugins: [createDesktopI18n('zh-CN')] } })
+    await flushPromises()
+
+    await wrapper.find('[data-testid="detail-btn-kws-zipformer-zh-en-int8"]').trigger('click')
+    await flushPromises()
+    expect(verifyStep).toBe(1)
+    expect(wrapper.find('[data-testid="detail-integrity"]').text()).toContain('校验通过')
+
+    // 点击「重新校验」，后端返回 damaged，详情和列表同步更新
+    await wrapper.find('[data-testid="detail-verify-btn"]').trigger('click')
+    await flushPromises()
+    expect(verifyStep).toBe(2)
+    expect(wrapper.find('[data-testid="detail-integrity"]').text()).toContain('文件损坏')
+    expect(wrapper.find('[data-testid="model-integrity-kws-zipformer-zh-en-int8"]').text()).toContain('文件损坏')
+
+    // 再次点击「重新校验」，后端抛错，错误态可见
+    await wrapper.find('[data-testid="detail-verify-btn"]').trigger('click')
+    await flushPromises()
+    expect(verifyStep).toBe(3)
+    expect(wrapper.find('[data-testid="detail-error-box"]').text()).toContain('disk read failed')
+  })
+
+  it('D07 KWS 损坏显示修复下载、有 canDelete 时走确认删除，且安装中/外部防误删并兼容 activeOperation 取消', async () => {
+    const { bridge, baseModels, overview } = createMockModelsBridge()
+    const kwsItem = wakeItem({
+      state: 'FAILED',
+      installedOnDisk: true,
+      diskSizeBytes: 120000,
+      canDelete: true,
+      wakePhase: 'error',
+      wakeReason: 'model',
+      wakeEnabled: false,
+      integrity: 'damaged'
+    })
+    baseModels.push(kwsItem)
+    setModelsBridge(bridge)
+
+    const wrapper = mount(ModelsPage, { global: { plugins: [createDesktopI18n('zh-CN')] } })
+    await flushPromises()
+
+    // 列表显示修复下载入口
+    const row = wrapper.find('[data-testid="model-row-kws-zipformer-zh-en-int8"]')
+    expect(row.text()).toContain('修复下载')
+    await row.find('[data-testid="install-btn-kws-zipformer-zh-en-int8"]').trigger('click')
+    await flushPromises()
+
+    // 有 canDelete 且未开始下载时，删除走原有二次确认框
+    await wrapper.find('[data-testid="dialog-delete-btn"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.find('[data-testid="delete-confirm-box"]').exists()).toBe(true)
+    await wrapper.find('[data-testid="cancel-delete-btn"]').trigger('click')
+    await flushPromises()
+
+    // 详情内可修复下载（受许可门禁约束）；触发下载后删除按钮被禁用
+    const repairBtn = wrapper.find('[data-testid="dialog-repair-btn"]')
+    expect(repairBtn.exists()).toBe(true)
+    await wrapper.find('[data-testid="accept-license-checkbox"]').setValue(true)
+    await repairBtn.trigger('click')
+    await flushPromises()
+    expect(bridge.installModel).toHaveBeenCalledWith('kws-zipformer-zh-en-int8', true)
+    expect(wrapper.find('[data-testid="dialog-delete-btn"]').attributes('disabled')).toBeDefined()
+
+    // 安装中（仅通过后端 activeOperation 表达）支持取消并禁止删除
+    kwsItem.activeOperation = {
+      operationId: 'op-kws-backend-1',
+      modelId: 'kws-zipformer-zh-en-int8',
+      stage: 'downloading',
+      bytesDone: 16442850,
+      bytesTotal: 32885699,
+      updatedAt: '2026-12-27T07:00:00Z'
+    }
+    kwsItem.wakePhase = 'installing'
+    kwsItem.canDelete = false
+    // 关闭详情并重新挂载/刷新以验证无本地 progressByModel 也能取消 activeOperation
+    await wrapper.find('[aria-label="关闭模型详情"]').trigger('click')
+    await wrapper.unmount()
+
+    const w2 = mount(ModelsPage, { global: { plugins: [createDesktopI18n('zh-CN')] } })
+    await flushPromises()
+    const cancelBtn = w2.find('[data-testid="model-row-kws-zipformer-zh-en-int8"] button[aria-label*="取消下载"]')
+    expect(cancelBtn.exists()).toBe(true)
+    await cancelBtn.trigger('click')
+    await flushPromises()
+    expect(bridge.cancelInstall).toHaveBeenCalledWith('op-kws-backend-1')
+
+    await w2.find('[data-testid="detail-btn-kws-zipformer-zh-en-int8"]').trigger('click')
+    await flushPromises()
+    expect(w2.find('[data-testid="dialog-delete-btn"]').attributes('disabled')).toBeDefined()
+
+    expect(w2.get('[data-testid="download-progress-box"]').text()).toContain('50%')
+    expect(w2.get('[data-testid="download-progress-box"]').text()).not.toContain('自动激活')
+
+    // 外部托管服务防误删
+    delete kwsItem.activeOperation
+    kwsItem.wakePhase = 'off'
+    kwsItem.canDelete = true
+    overview.ownership = 'external'
+    await w2.find('[data-testid="refresh-models-btn"]').trigger('click')
+    await flushPromises()
+    expect(w2.find('[data-testid="dialog-delete-btn"]').attributes('disabled')).toBeDefined()
+  })
+
+  it('D07 dictation.wake 事件刷新列表与详情并清除陈旧进度避免遮盖后端状态', async () => {
+    const { bridge, baseModels, emit } = createMockModelsBridge()
+    const kwsItem = wakeItem({
+      state: 'ABSENT',
+      installedOnDisk: false,
+      diskSizeBytes: 0,
+      canDelete: false,
+      wakePhase: 'installing',
+      wakeReason: '',
+      wakeEnabled: false,
+      integrity: 'missing'
+    })
+    baseModels.push(kwsItem)
+    setModelsBridge(bridge)
+
+    const wrapper = mount(ModelsPage, { global: { plugins: [createDesktopI18n('zh-CN')] } })
+    await flushPromises()
+
+    // 先收到陈旧的 failed 进度
+    emit('model.progress', {
+      operationId: 'op-stale',
+      modelId: 'kws-zipformer-zh-en-int8',
+      stage: 'failed',
+      bytesDone: 0,
+      bytesTotal: -1,
+      error: { code: 'NETWORK', message: 'old error', retryable: true },
+      updatedAt: '2026-12-27T06:00:00Z'
+    })
+    await flushPromises()
+
+    // 后端随后已安装并开始监听，推送 dictation.wake 事件
+    kwsItem.state = 'READY'
+    kwsItem.installedOnDisk = true
+    kwsItem.diskSizeBytes = 8500000
+    kwsItem.wakePhase = 'listening'
+    kwsItem.wakeReason = ''
+    kwsItem.wakeEnabled = true
+    kwsItem.integrity = 'valid'
+    const before = vi.mocked(bridge.listCatalog).mock.calls.length
+    emit('dictation.wake', {
+      enabled: true,
+      installed: true,
+      phase: 'listening',
+      reason: '',
+      zhPhrase: '你好小风',
+      enPhrase: 'Hey Voxkite'
+    })
+    await flushPromises()
+
+    expect(bridge.listCatalog).toHaveBeenCalledTimes(before)
+    expect(bridge.getModelDetail).toHaveBeenCalledWith(kwsItem.id)
+    // 列表应显示后端最新「监听中」而不是被陈旧 failed 进度遮盖
+    const row = wrapper.find('[data-testid="model-row-kws-zipformer-zh-en-int8"]')
+    expect(row.text()).toContain('监听中')
+    expect(row.text()).not.toContain('不可用')
+    expect(row.find('[data-testid="model-integrity-kws-zipformer-zh-en-int8"]').text()).toContain('已校验')
+  })
+
+  it('D07 模型详情区分实际下载地址、附属文件地址与上游来源，不新增直接下载链接，支持复制、折行、中英文及大小与校验展示', async () => {
+    const { bridge } = createMockModelsBridge()
+    const longDownloadUrl =
+      'https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-sense-voice-zh-en-ja-ko-yue-2024-07-17.tar.bz2'
+    const companionUrl1 =
+      'https://huggingface.co/example/org/resolve/main/tokens-very-long-filename-for-wrapping-check.txt'
+    const companionUrl2 =
+      'https://huggingface.co/example/org/resolve/main/config.yaml'
+    const sourceUrl = 'https://github.com/FunAudioLLM/SenseVoice'
+    const sha256 = '0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef'
+
+    const origDetail = bridge.getModelDetail
+    bridge.getModelDetail = vi.fn(async (id: string): Promise<ModelDetail> => {
+      const base = await origDetail(id)
+      if (id === 'sensevoice-int8') {
+        return {
+          ...base,
+          downloadUrl: longDownloadUrl,
+          downloadCompanions: [
+            { relativePath: 'tokens.txt', url: companionUrl1 },
+            { relativePath: 'config.yaml', url: companionUrl2 }
+          ],
+          sourceUrl,
+          sha256,
+          archiveSizeBytes: 163002883
+        }
+      }
+      return base
+    })
+
+    const writeText = vi.fn(async () => {})
+    Object.defineProperty(navigator, 'clipboard', {
+      value: { writeText },
+      configurable: true
+    })
+
+    setModelsBridge(bridge)
+    const i18n = createDesktopI18n('zh-CN')
+    const wrapper = mount(ModelsPage, { global: { plugins: [i18n] } })
+    await flushPromises()
+
+    await wrapper.find('[data-testid="detail-btn-sensevoice-int8"]').trigger('click')
+    await flushPromises()
+
+    const section = wrapper.get('[data-testid="detail-source-download-section"]')
+    // 不新增直接触发下载的链接
+    expect(section.findAll('a')).toHaveLength(0)
+
+    const downloadBlock = section.get('[data-testid="detail-download-url"]')
+    expect(downloadBlock.text()).toContain('实际下载地址')
+    expect(downloadBlock.text()).toContain(longDownloadUrl)
+    expect(downloadBlock.html()).toContain('break-all')
+    expect(downloadBlock.html()).toContain('select-all')
+
+    const companionsBlock = section.get('[data-testid="detail-download-companions"]')
+    expect(companionsBlock.text()).toContain('附属文件地址')
+    expect(companionsBlock.text()).toContain('tokens.txt')
+    expect(companionsBlock.text()).toContain(companionUrl1)
+    expect(companionsBlock.text()).toContain('config.yaml')
+    expect(companionsBlock.text()).toContain(companionUrl2)
+
+    const sourceBlock = section.get('[data-testid="detail-source-url"]')
+    expect(sourceBlock.text()).toContain('上游来源')
+    expect(sourceBlock.text()).toContain(sourceUrl)
+    expect(sourceBlock.html()).toContain('break-all')
+    expect(sourceBlock.html()).toContain('select-all')
+
+    // 复制按钮可复制对应地址
+    await section.get('[data-testid="copy-download-url-btn"]').trigger('click')
+    await section.get('[data-testid="copy-companion-url-btn-0"]').trigger('click')
+    await section.get('[data-testid="copy-source-url-btn"]').trigger('click')
+    await flushPromises()
+    expect(writeText).toHaveBeenNthCalledWith(1, longDownloadUrl)
+    expect(writeText).toHaveBeenNthCalledWith(2, companionUrl1)
+    expect(writeText).toHaveBeenNthCalledWith(3, sourceUrl)
+    writeText.mockRejectedValueOnce(new Error('denied'))
+    await section.get('[data-testid="copy-source-url-btn"]').trigger('click')
+    await flushPromises()
+    expect(section.text()).toContain('请手动复制')
+
+    // 展示下载大小和校验信息
+    expect(wrapper.get('[data-testid="detail-archive-size"]').text()).toContain('下载大小')
+    expect(wrapper.get('[data-testid="detail-archive-size"]').text()).toContain('155.5 MB')
+    expect(wrapper.get('[data-testid="detail-sha256"]').text()).toContain('归档 SHA-256')
+    expect(wrapper.get('[data-testid="detail-sha256"]').text()).toContain(sha256)
+
+    // 切换英文文案
+    i18n.global.locale.value = 'en'
+    await flushPromises()
+    expect(downloadBlock.text()).toContain('Download URL')
+    expect(companionsBlock.text()).toContain('Companion File URLs')
+    expect(sourceBlock.text()).toContain('Upstream Source')
+    expect(wrapper.get('[data-testid="detail-archive-size"]').text()).toContain('Download Size')
+    expect(wrapper.get('[data-testid="detail-sha256"]').text()).toContain('Archive SHA-256')
+  })
+
+  it('D07 模型详情相同地址仅显示一次且优先标为下载地址，无下载地址不误用上游来源', async () => {
+    const { bridge } = createMockModelsBridge()
+    const sharedUrl = 'https://example.com/models/shared-artifact.tar.bz2'
+    const companionOnlyUrl = 'https://example.com/models/companion-only.txt'
+    const homepageUrl = 'https://github.com/example/model-homepage'
+
+    const origDetail = bridge.getModelDetail
+    bridge.getModelDetail = vi.fn(async (id: string): Promise<ModelDetail> => {
+      const base = await origDetail(id)
+      if (id === 'sensevoice-int8') {
+        return {
+          ...base,
+          downloadUrl: ` ${sharedUrl} `,
+          downloadCompanions: [
+            { relativePath: 'dup-main.bin', url: sharedUrl },
+            { relativePath: 'first-companion.txt', url: companionOnlyUrl },
+            { relativePath: 'dup-companion.txt', url: ` ${companionOnlyUrl} ` }
+          ],
+          sourceUrl: sharedUrl
+        }
+      }
+      if (id === 'qwen3-0.6b-q4-k-m') {
+        return {
+          ...base,
+          downloadUrl: undefined,
+          downloadCompanions: [{ relativePath: 'tokens.txt', url: companionOnlyUrl }],
+          sourceUrl: companionOnlyUrl,
+          archiveSizeBytes: 0,
+          sha256: undefined
+        }
+      }
+      if (id === 'parakeet-tdt-0.6b-v3-int8') {
+        return {
+          ...base,
+          downloadUrl: '',
+          downloadCompanions: [],
+          sourceUrl: homepageUrl,
+          archiveSizeBytes: 0,
+          sha256: ''
+        }
+      }
+      return base
+    })
+
+    setModelsBridge(bridge)
+    const wrapper = mount(ModelsPage, { global: { plugins: [createDesktopI18n('zh-CN')] } })
+    await flushPromises()
+
+    // 1. 主下载地址与附属/来源相同：只保留主下载地址一次，附属内去重
+    await wrapper.find('[data-testid="detail-btn-sensevoice-int8"]').trigger('click')
+    await flushPromises()
+    let section = wrapper.get('[data-testid="detail-source-download-section"]')
+    expect(section.find('[data-testid="detail-download-url"]').exists()).toBe(true)
+    expect(section.find('[data-testid="detail-source-url"]').exists()).toBe(false)
+    expect(section.text().split(sharedUrl).length - 1).toBe(1)
+    expect(section.text().split(companionOnlyUrl).length - 1).toBe(1)
+    expect(section.text()).toContain('first-companion.txt')
+    expect(section.text()).not.toContain('dup-main.bin')
+    expect(section.text()).not.toContain('dup-companion.txt')
+
+    await wrapper.find('[aria-label="关闭模型详情"]').trigger('click')
+    await flushPromises()
+
+    // 2. 来源与附属地址相同：优先显示为附属文件地址，不重复显示上游来源
+    await wrapper.find('[data-testid="detail-btn-qwen3-0.6b-q4-k-m"]').trigger('click')
+    await flushPromises()
+    section = wrapper.get('[data-testid="detail-source-download-section"]')
+    expect(section.find('[data-testid="detail-download-companions"]').exists()).toBe(true)
+    expect(section.find('[data-testid="detail-source-url"]').exists()).toBe(false)
+    expect(section.text().split(companionOnlyUrl).length - 1).toBe(1)
+
+    await wrapper.find('[aria-label="关闭模型详情"]').trigger('click')
+    await flushPromises()
+
+    // 3. 无下载地址仅上游来源：不误用主页为下载地址，大小/校验缺失显示未知
+    await wrapper.find('[data-testid="detail-btn-parakeet-tdt-0.6b-v3-int8"]').trigger('click')
+    await flushPromises()
+    section = wrapper.get('[data-testid="detail-source-download-section"]')
+    expect(section.find('[data-testid="detail-download-url"]').exists()).toBe(false)
+    expect(section.get('[data-testid="detail-download-url-empty"]').text()).toContain('未提供下载地址')
+    expect(section.get('[data-testid="detail-download-url-empty"]').text()).not.toContain(homepageUrl)
+    expect(section.get('[data-testid="detail-source-url"]').text()).toContain('上游来源')
+    expect(section.get('[data-testid="detail-source-url"]').text()).toContain(homepageUrl)
+    expect(wrapper.get('[data-testid="detail-archive-size"]').text()).toContain('未知')
+    expect(wrapper.get('[data-testid="detail-sha256"]').text()).toContain('未知')
   })
 })

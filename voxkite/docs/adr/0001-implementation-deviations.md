@@ -1563,3 +1563,84 @@ MP3 编码尚未接入，兼容端省略格式或显式要求 MP3 时返回 422�
 ### 2026-12-13 · 桌面模型与字幕
 
 按维护者确认加入默认模型与分段字幕。现有润色服务按进程构建一个处理器，文本页切换同步更改受管默认并走受保护重启，外部服务只读。实时字幕采用 Zipformer，分段字幕复用离线会话与 VAD，均保留原文。听写在热键触发后并行准备输入与目标校验，允许在识别连接就绪前收音，松键立即停采并排空缓存。设备预热只初始化句柄，不在按键前采集。
+
+### 2026-12-27 · 已识别应用与默认文字模式
+
+旧策略把可信应用没有专属规则与未能识别应用合并处理，导致用户保存的模式在普通听写中被强制覆盖为 Fast。仅可信、可编辑且应用身份已知并明确无匹配规则时继承默认模式，命中规则优先。敏感字段与验证失败保留原有拦截。新转写使用同一默认值，录音及已入队任务不跟随之后的切换。Smart 与未指定风格的 Rewrite 原先通常发送相同请求，现仅后者增加自然润色任务说明，继续共用内容保护与原文回退。
+
+### 2026-12-27 · 可选的中文改写保护策略
+
+桌面偏好 `textProcessing.rewriteProtection` 映射到受管服务的 `text.cleanup.protection`。旧配置默认使用 `strict`，按原有规则比较否定标记。选择 `balanced` 时，仅在比较否定词的步骤对“能不能／能否”“是不是／是否”“挺好的／不错”三组对应表达作成对处理。无法确认配对时仍检查否定词，数字、格式、地址、术语等检查始终生效。此策略只覆盖有限表达，无法判定任意改写是否语义等价。
+
+保护策略属于服务实例配置，与模型切换共用已有的受管服务重启事务。只修改默认文字模式不触发重启。运行中的任务阻止重启时保留原配置，切换失败时尝试恢复原服务。外部服务由其管理者配置。模型目录中的 verified 仅代表目录校验状态，ABSENT 可能仅代表未驻留。只有在明确获得加载证据时才展示已加载，已安装的本地模型提示首次按需加载可能需要等待。
+
+### 2026-12-27 · S13-08 与 S13-09 可选流式转写子集
+
+依据 v3.1 §11.13.7 和 [转写事件定义](https://developers.openai.com/api/reference/resources/audio/subresources/transcriptions/streaming-events)，以已有 Python 1.109.1、Node 5.23.2、Go v3.16.0 为兼容目标。Python 锁定版本在本机注入 HTTP 响应可解析下面两种事件，拦截 WebSocket 客户端发送得到下面的路径和三个请求。示例中的单样本只用于验证序列化。Zipformer 自动识别中英文，成功请求省略 language，显式指定 zh 会返回 unsupported_parameter。
+
+```text
+POST /openai/v1/audio/transcriptions
+data: {"type":"transcript.text.delta","delta":"Hi"}
+
+data: {"type":"transcript.text.done","text":"Hi"}
+
+GET /openai/v1/realtime?model=zipformer-streaming-zh-en&intent=transcription
+{"type":"session.update","session":{"type":"transcription","audio":{"input":{"format":{"type":"audio/pcm","rate":24000},"transcription":{"model":"zipformer-streaming-zh-en"},"turn_detection":null}}}}
+{"type":"input_audio_buffer.append","audio":"AAA="}
+{"type":"input_audio_buffer.commit"}
+```
+
+- 两个入口沿用 Host、Origin、Bearer inference 校验。仅真流式识别，raw/general，不推送临时假设。按 Core 的原文拼接规则发送已确认分段，所有增量拼接等于完成稿。客户端取消释放会话，不静默切换离线识别。
+- WAV 维持现有上传限制与非流式契约。仅在 stream=true 且格式为默认或 json 时请求流式会话。无真流式能力返回 400 unsupported_parameter 并提示 use stream=false。成功为 text/event-stream，每条 data 后空行，唯一成功终态 transcript.text.done。开流前沿用 HTTP 错误，开流后失败只发送一次脱敏 error 对象并结束。
+- 兼容 WebSocket 独立路径，只允许手动提交的 transcription 会话，每连接一轮。查询参数 model 必填，intent 省略或为 transcription。服务器依次发送 session.created、session.updated、input_audio_buffer.committed、conversation.item.input_audio_transcription.delta 与 .completed。提交前可以有多个 append。仅接受 24 kHz 单声道 PCM16，小端，严格 base64，输入格式与模型必须一致，turn_detection 显式 null。提交才建立 item，已确认的文本可暂存至此，音频分块入现有会话，时长与帧大小受限。成功事件包含 item_id、content_index、transcript 与按实际输入计算的 duration 用量。异常返回脱敏 error 并关闭。原生 /v1/realtime 的二进制、票据、确认和事件保持原样。
+
+### 2026-12-27 · 流式转写上线后的兼容模型发现
+
+S13-08 和 S13-09 增加真流式转写后，原来仅供离线调用的模型发现范围遗漏了实际可调用的在线模型。兼容模型列表与详情沿用原数据结构，收录当前运行时可用于离线或真流式转写的已安装模型。在线识别独立于离线 VAD，受运行模式、语言、安装策略、模型布局和能力约束。列出模型不表示支持所有请求方式，实际加载仍须通过完整性检查。Worker 继续仅提供离线模型。
+
+E11 的 quality-preflight 只在显式调用时要求评测规模与分区隔离。沿用现有数据文件与哈希格式，普通开发夹具和 BM25 基线不提高门槛。此检查不替代人工审核或许可确认。
+
+### 2026-12-27 · 可选字幕标点与流式尾部解码
+
+- 新增目录 task=punctuation，id=ct-transformer-zh-en-int8，版本 2024-04-12，sherpa-onnx，model.int8.onnx。沿用现有下载、导入、校验、启用和驻留策略。未确认的许可或发布资格保留 unknown/unverified。不在桌面主进程链接推理库。
+- 新增 POST /v1/text/punctuate，仅 inference，JSON 请求 text 必填，purpose 可选，默认 general，assessment 拒绝。限制请求 64 KiB、有效非空文字最多 2048 个 Unicode 码点。返回 text 为按原文对齐后只补标点的文本。沿用既有鉴权、错误与请求体限制，不允许回退到云或 LLM。仅 Embedded 本地受管服务使用。
+- AudioPreferences.CaptionPunctuation string，JSON audio.captionPunctuation 与 TS 可选联合值 raw、auto、accurate，缺省 auto，保存时拒绝其他非空值。只影响悬浮字幕，新会话生效。raw 直接显示，auto 对已确认段调用本地标点服务，accurate 对流式的确认段用 sensevoice-int8 复识别。分段模式本身离线，不重复识别。不可用、超时、过载回退原文并提示。无静默下载，无音频落盘。预览和原始时间轴不改，原文照常保留，完成时显示稿用原有 SelectedText，原始 RawText 和 Segments 不变。非字幕和评测不进入该流程。
+- 结束采集立即停麦，流式识别器只在正常 Finish 时一次性补有限的零样本刷新解码，不计入用户输入样本或时间轴。取消不补，端点不重复输出。
+
+### 2026-12-27 · 文件转写可选时间戳与英文文章对齐
+
+- 原生 POST /v1/audio/transcriptions 和兼容 POST /openai/v1/audio/transcriptions 支持非流式 response_format=verbose_json。multipart 同名 timestamp_granularities[] 可分别传 word、segment 各一次，缺省 segment。返回 text（原文）、duration（实际音频秒数，流式 WAV 长度未知时允许省略）、language（已知时）、按需 segments [{id,start,end,text}] 和 words [{word,start,end}]。均以音频起点为 0，单位秒，右开区间。无语音时所选数组为空。原生 voxkite_verbose 也可显式请求 word，在原有返回上追加 words，旧 segments 保留采样位置。普通 json、text、SSE、WS 行为不变。非法组合、重复粒度返回 400。新增格式/词级请求默认 raw，仅接受 raw、general，禁止整理后套用原始时间。
+- WordTimestamps 为 TranscribeRequest、SessionConfig、DecodeOptions 中的显式内部选择，默认 false，Worker IPC transcribe.begin 可选 word_timestamps，旧消息不变。仅 parakeet-tdt-0.6b-v3-int8 英文离线可选 word。单次原生识别，按词元空白边界合词，使用首词元起点、最后词元起点加时长，剥离外围标点、保留词内撇号等。加输入缓冲实际起点，限制在原段内。缺失、错位或不可用时间不得按字数均摊，返回 UNSUPPORTED（422，兼容端点按原错误映射）。speech.Transcript.Words 仅在显式选择时设置，最多 4096 词，受现有结果及 IPC 字节上限约束。离线分段仍由现有 VAD 管理。
+- POST /v1/audio/alignments 与原生文件转写共享 inference、限流、WAV 校验及 file-last。multipart 依次传 model、text（英语原文）、可选 language（en 或 auto）、file，强制 raw/general。仅在本地将原文与一次识别的词序对齐，原文不传给模型，不记入日志；返回 speech.Alignment。words 和 sentences 保持原文与 Unicode 码点范围 [start_char,end_char)，未匹配的起止时间均为 null，部分匹配的句子只覆盖已有锚点，记录 matched_words 和 word_count，包含 coverage 与原始识别稿。限制原文 65536 字节、4096 词。使用顺序匹配，不承诺音素级强制对齐。没有可靠匹配时不制造时间。无自动下载、云端或 LLM。恢复旧行为只需省略新选项。
+- 首轮真实双运行时验收发现，词元起点与时长分别由 float32 给出，直接相加会与下一词起点产生微小重叠。输出前按输入采样率对齐到最近采样点，原始段界限仍然有效。时间区间须有正长度且互不重叠，客户端和原文对齐均不放松校验。
+
+### 2026-12-27 · 可关闭智能改写内容保护
+
+用户可在原有严格和平衡策略之外显式选择“关闭”。桌面偏好 `textProcessing.rewriteProtection` 与服务配置 `text.cleanup.protection` 使用字符串 `off`。缺省仍为 `strict`，不迁移既有选择。受管服务沿用空闲时重启、失败回滚机制，外部服务由其管理者设置。
+
+关闭时仍按选定的智能纠错或润色模式调用模型。停止比较改写前后的否定、数字、端口、网址、路径、代码标记与自动词典术语，模型可能改变事实或原意。个人词典正常应用，文本处理页单独输入的保护词继续生效。保留空输出、格式、长度和思考标签校验，以及超时和失败回退。评估用途仍强制原文，原文与快速模式不调用模型。恢复检查时选回严格或平衡。
+
+### 2026-12-27 · 可单独关闭的中英文听写指令
+
+桌面语音输入新增独立的指令开关。默认关闭。仅在当前切换录音中复用已提交的识别段，不改变待机麦克风、模型加载、普通热键和历史开关。用户可以保留原有按键操作。首版没有后台监听或自动唤醒。
+
+Wails 的 DictationService.GetConfig 追加 voiceCommands（off、zh、en、zh-en）和 voiceCommandLanguage（上次语言，缺省 zh-en）。SetVoiceCommands 单点保存有效模式和语言。保存失败时两者维持原值。旧偏好、缺字段、未知模式一律禁用。关闭成功后当前尚未命中的会话停用指令，已经进入收尾的会话正常完成。重新开启或切换语言在新会话生效。
+
+结束指令剔除后仅处理正文。取消指令使正文可在本次结果中找回，不执行自动投递和历史写入。普通 ASR 原始记录与外部协议保持不变。详见[中英文语音控制方案与验收](../desktop-v2/voice-control.md)。
+
+连续合成语音复验中，英文 Stop dictation 有时丢失首词。设置页首推 Finish dictation，仍接受完整的 Stop dictation。继续使用现有切段参数，只识别到 Dictation 时不结束录音，避免把正文当成指令。
+
+### 2026-12-27 · 可选待机唤醒、短语自定义与首页精简
+
+维护者要求免按键启动，允许中英文分别修改唤醒、结束、取消口令。语音指令总开关之外增加 `dictation.wakeEnabled`，默认关闭，关闭总开关联动关闭，普通设置和旧草稿无权开启。按语言保存在 `dictation.voicePhrases`。本地 KWS 和听写由单一采集源分阶段消费；只有待机显式开启时运行额外的原生检测进程。私有管道不修改 HTTP、WebSocket 或现有公开语音 API。唤醒模型由语音控制页单独安装，详见[技术方案](../desktop-v2/voice-control.md)。
+
+按维护者要求移除首页资源监控和专属文案。共享的资源快照仍供服务管理、模型管理与开发者中心使用。保留首页服务状态、管理入口及原有快捷操作。
+
+### 2026-12-27 桌面模型管理接入本地唤醒
+
+维护者要求统一管理唤醒模型。桌面 ModelService 复用语音控制持有的本地检测器和安装流程，合并目录与运行状态。此前的语音控制独立入口仍可用。下载、删除和校验统一，唤醒授权仍独立。避免将麦克风控制暴露给通用模型加载、后台自启、空闲释放和远程 API。回退时移除本地目录接线即可，目录布局及口令偏好沿用原版本。见[桌面契约](../desktop-v2/baseline-and-contract.md)。
+
+### 2026-12-27 D07 同名制品兼容与下载取消
+
+- 上游同一 URL 下的三份发布包发生变化。为避免已有离线安装被迫重装，保留逻辑版本和目录，清单增加可选 previous_manifest_sha256。只接受完整旧安装标记按 Go 的 json.Marshal([]FileEntry) 原序编码后得到的固定摘要，并按相应清单核验每个文件、大小、摘要和额外文件。拒绝新旧混装。运行时按实际核验的文件集计算身份。新下载和归档导入只用当前固定值。
+- 模型详情区分下载制品、附属文件和项目主页。桌面受管服务按现有策略限制实验模型下载。外部服务不展示本机推断的制品信息。新增仅供管理员调用的下载取消接口，返回实际终态，旧服务不确认时保留轮询。默认下载操作超时与下载器一致，显式配置优先。见 [D07](../../evidence/D07.md)。

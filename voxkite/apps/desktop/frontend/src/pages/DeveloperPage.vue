@@ -67,6 +67,12 @@ const apiEndpoints = computed<{ key: EndpointKey; method: string; path: string; 
       title: isEn.value ? 'Transcription' : '语音转写'
     },
     {
+      key: 'alignments',
+      method: 'POST',
+      path: '/v1/audio/alignments',
+      title: isEn.value ? 'Article alignment' : '英文文章对齐'
+    },
+    {
       key: 'speech',
       method: 'POST',
       path: '/v1/audio/speech',
@@ -136,6 +142,34 @@ const connectExample = computed(
     `curl -sS -X POST "${displayEndpoint.value}/v1/text/normalize" \\\n  -H "Authorization: Bearer $VOXKITE_INFERENCE_TOKEN" \\\n  -H "Content-Type: application/json" \\\n  -d '{"text":"嗯 我们今天先把 redis 连接池修一下"}'`
 )
 
+// 英文文章对齐响应示例在中英文契约中共用，避免两处副本漂移。
+const alignmentResponseExample = `{
+  "text": "The sun was rising over the lake.",
+  "raw_text": "The sun was rising the lake.",
+  "words": [
+    { "start_char": 0, "end_char": 3, "start": 0.12, "end": 0.24, "word": "The" },
+    { "start_char": 4, "end_char": 7, "start": 0.32, "end": 0.68, "word": "sun" },
+    { "start_char": 8, "end_char": 11, "start": 0.8, "end": 1.04, "word": "was" },
+    { "start_char": 12, "end_char": 18, "start": 1.16, "end": 1.64, "word": "rising" },
+    { "start_char": 19, "end_char": 23, "start": null, "end": null, "word": "over" },
+    { "start_char": 24, "end_char": 27, "start": 1.76, "end": 1.88, "word": "the" },
+    { "start_char": 28, "end_char": 32, "start": 2.0, "end": 2.52, "word": "lake" }
+  ],
+  "sentences": [
+    {
+      "start_char": 0,
+      "end_char": 33,
+      "start": 0.12,
+      "end": 2.52,
+      "text": "The sun was rising over the lake.",
+      "matched_words": 6,
+      "word_count": 7
+    }
+  ],
+  "matched_words": 6,
+  "coverage": 0.8571428571428571
+}`
+
 interface EndpointParamDoc {
   name: string
   type: string
@@ -156,7 +190,7 @@ interface EndpointDoc {
   responseExample: string
 }
 
-// 全部 8 个本地 API 端点的结构化双语契约文档，严格对齐后端真实实现
+// 全部 9 个本地 API 端点的结构化双语契约文档，严格对齐后端真实实现
 const endpointDocs = computed<Record<EndpointKey, EndpointDoc>>(() => {
   const embeddingModel = devStore.resolvedEmbeddingModel || 'qwen3-embedding-0.6b-q8_0'
 
@@ -187,6 +221,33 @@ const endpointDocs = computed<Record<EndpointKey, EndpointDoc>>(() => {
         responseExample: `{
   "text": "Let's fix the Redis connection pool today."
 }`
+      },
+      alignments: {
+        method: 'POST',
+        path: '/v1/audio/alignments',
+        authScope: 'inference',
+        requiredModel: 'parakeet-tdt-0.6b-v3-int8',
+        summary:
+          'Aligns a fixed English article to the word timeline of one raw transcription in order (sequence matching, not phoneme-level forced alignment), entirely locally.',
+        useCases: [
+          'English article read-along highlighting',
+          'Article & recording timeline sync',
+          'Word/sentence reference span lookup'
+        ],
+        howToUse: [
+          'Send multipart/form-data with model, text (the English article), optional language ("en" or "auto", default "auto") and a PCM16 WAV file (16 kHz mono recommended); file must be the last part and model must come before file. Unknown or duplicate fields, or fields after file, return 400 INVALID_ARGUMENT.',
+          'text must contain Latin letters, is validated before decoding, and is never sent to the model or logs. Request body and audio duration limits follow configurable native transcription defaults. Word timestamps require parakeet-tdt-0.6b-v3-int8 and non-streaming recognition (422 UNSUPPORTED otherwise). Other errors: 400 invalid request, 415 UNSUPPORTED media type, 401/403 auth, 503 UNAVAILABLE runtime. Native endpoint, not under /openai/v1/.',
+          'Times are seconds in half-open [start, end); start_char/end_char are Unicode code point ranges [start_char,end_char). During playback skip null start/end items, select a word or sentence when start <= currentTime < end, and highlight [start_char,end_char) code points with Array.from(text).slice(start_char, end_char).join(""). coverage is matched_words / total words; low coverage keeps nulls without extrapolating.'
+        ],
+        params: [
+          { name: 'model', type: 'string', required: true, desc: 'ASR model ID; must come before file. Word timestamps require parakeet-tdt-0.6b-v3-int8.' },
+          { name: 'text', type: 'string', required: true, desc: 'Fixed English article (field name text) containing Latin letters; fixed hard caps: 65536 UTF-8 bytes and 4096 words, independent of request body size; never sent to the model or logs.' },
+          { name: 'language', type: 'string', required: false, desc: '"en" or "auto" (default "auto").' },
+          { name: 'file', type: 'file (PCM16 WAV)', required: true, desc: 'PCM16 WAV audio (16 kHz mono recommended); must be the last form part; body limit is configurable.' }
+        ],
+        responseDesc:
+          'Returns text, raw_text, words, sentences, matched_words and coverage (matched_words / total words). Times are seconds in [start, end); start_char/end_char are Unicode code point ranges; unmatched items keep the text with null start/end; low coverage keeps nulls.',
+        responseExample: alignmentResponseExample
       },
       realtime: {
         method: 'WS',
@@ -428,6 +489,27 @@ Content-Type: audio/wav
   "text": "今天先把 Redis 连接池修一下。"
 }`
     },
+    alignments: {
+      method: 'POST',
+      path: '/v1/audio/alignments',
+      authScope: 'inference',
+      requiredModel: 'parakeet-tdt-0.6b-v3-int8',
+      summary: '将固定英文原文按顺序对齐到一次原始转写的词级时间轴（顺序匹配，不是音素级强制对齐），全程本地完成。',
+      useCases: ['英文文章跟读高亮', '文章与录音时间轴同步', '按词/句定位原文片段'],
+      howToUse: [
+        '使用 multipart/form-data 提交：model、text（英语原文）、可选 language（仅 "en" 或 "auto"，默认 "auto"）以及 PCM16 WAV 音频（推荐 16 kHz 单声道）；file 必须是最后一个部分且 model 在 file 之前，未知或重复字段、file 之后的字段返回 400 INVALID_ARGUMENT。',
+        'text 需含拉丁字母，在音频解码前校验，不传给模型也不写入日志；请求体与音频时长限制沿用原生转写可配置默认值。词级时间仅 parakeet-tdt-0.6b-v3-int8 且非流式识别提供，否则返回 422 UNSUPPORTED；其他错误：400 参数无效、415 UNSUPPORTED 媒体类型不支持、401/403 鉴权失败、503 UNAVAILABLE 运行时不可用。本接口为原生端点，不在 /openai/v1/ 下。',
+        '时间为秒、右开区间 [start, end)，start_char/end_char 是原文 Unicode 码点范围 [start_char,end_char)。播放时跳过 null（start/end 为 null 的词或句），按 start <= currentTime < end 选中 words 或 sentences，并用 Array.from(text).slice(start_char, end_char).join("") 高亮 [start_char,end_char) 码点范围。coverage 为 matched_words / 总词数；coverage 低时保留 null 时间，不编造或均摊。'
+      ],
+      params: [
+        { name: 'model', type: 'string', required: true, desc: 'ASR 模型 ID，须在 file 之前；词级时间依赖 parakeet-tdt-0.6b-v3-int8。' },
+        { name: 'text', type: 'string', required: true, desc: '固定英语原文（字段名为 text），须含拉丁字母；固定硬上限 65536 UTF-8 字节、4096 词，与请求体大小配置无关；不传给模型也不写入日志。' },
+        { name: 'language', type: 'string', required: false, desc: '仅 "en" 或 "auto"（默认 "auto"）。' },
+        { name: 'file', type: 'file (PCM16 WAV)', required: true, desc: 'PCM16 WAV 音频（推荐 16 kHz 单声道），必须是表单最后一个部分；请求体限制可配置。' }
+      ],
+      responseDesc: '返回 text、raw_text、words、sentences、matched_words 与 coverage（matched_words / 总词数）。时间为秒、右开区间 [start, end)；start_char/end_char 为原文 Unicode 码点范围；未匹配项保留原文且 start/end 为 null；coverage 低时保留 null 时间。',
+      responseExample: alignmentResponseExample
+    },
     realtime: {
       method: 'WS',
       path: '/v1/realtime',
@@ -648,6 +730,13 @@ const activeSnippet = computed(() => {
 
   if (selectedLang.value === 'curl') {
     switch (selectedEndpoint.value) {
+      case 'alignments':
+        return `curl -sS -X POST "${base}/v1/audio/alignments" \\
+  -H "Authorization: Bearer ${tokenPlaceholder}" \\
+  -F "model=parakeet-tdt-0.6b-v3-int8" \\
+  -F "language=en" \\
+  -F "text=The sun was rising over the lake." \\
+  -F "file=@sample.wav"`
       case 'transcriptions':
         return `curl -X POST "${base}/v1/audio/transcriptions" \\\n  -H "Authorization: Bearer ${tokenPlaceholder}" \\\n  -F "model=sensevoice-int8" \\\n  -F "response_format=json" \\\n  -F "file=@sample.wav"`
       case 'speech':
@@ -669,6 +758,25 @@ const activeSnippet = computed(() => {
 
   if (selectedLang.value === 'python') {
     switch (selectedEndpoint.value) {
+      case 'alignments':
+        return `import requests
+
+token = '<YOUR_INFERENCE_TOKEN>'
+with open('sample.wav', 'rb') as f:
+    resp = requests.post(
+        '${base}/v1/audio/alignments',
+        headers={'Authorization': 'Bearer ' + token},
+        data={
+            'model': 'parakeet-tdt-0.6b-v3-int8',
+            'language': 'en',
+            'text': 'The sun was rising over the lake.',
+        },
+        # file must be last
+        files={'file': ('sample.wav', f, 'audio/wav')},
+        timeout=60,
+    )
+resp.raise_for_status()
+print(resp.json())`
       case 'transcriptions':
         return `import requests\n\nwith open("sample.wav", "rb") as f:\n    resp = requests.post(\n        "${base}/v1/audio/transcriptions",\n        headers={"Authorization": "Bearer ${tokenPlaceholder}"},\n        data={"model": "sensevoice-int8", "response_format": "json"},\n        files={"file": ("sample.wav", f, "audio/wav")},\n        timeout=30,\n    )\nprint(resp.json())`
       case 'speech':
@@ -690,6 +798,40 @@ const activeSnippet = computed(() => {
 
   if (selectedLang.value === 'javascript') {
     switch (selectedEndpoint.value) {
+      case 'alignments':
+        return `// Node.js 18+ (run as an ES module); uses only built-in fs, FormData, Blob and fetch.
+import { readFile } from 'node:fs/promises'
+
+const token = '<YOUR_INFERENCE_TOKEN>'
+const form = new FormData()
+form.append('model', 'parakeet-tdt-0.6b-v3-int8')
+form.append('language', 'en')
+form.append('text', 'The sun was rising over the lake.')
+// file must be last
+form.append('file', new Blob([await readFile('sample.wav')], { type: 'audio/wav' }), 'sample.wav')
+
+const res = await fetch('${base}/v1/audio/alignments', {
+  method: 'POST',
+  headers: { Authorization: 'Bearer ' + token },
+  body: form
+})
+if (!res.ok) {
+  throw new Error(res.status + ' ' + (await res.text()))
+}
+const data = await res.json()
+console.log(JSON.stringify(data, null, 2))
+
+// During playback skip null start/end items; select from the passed items with start <= currentTime < end.
+const chars = Array.from(data.text)
+function highlightAt(items, currentTime) {
+  const item = items.find(
+    (x) => x.start !== null && x.end !== null && x.start <= currentTime && currentTime < x.end
+  )
+  if (!item) return null
+  return chars.slice(item.start_char, item.end_char).join('')
+}
+console.log(highlightAt(data.words, 1.2))   // word-level highlight
+console.log(highlightAt(data.sentences, 1.2)) // sentence-level highlight`
       case 'transcriptions':
         return `const form = new FormData()\nform.append('model', 'sensevoice-int8')\nform.append('response_format', 'json')\nform.append('file', wavBlob, 'sample.wav')\n\nconst res = await fetch('${base}/v1/audio/transcriptions', {\n  method: 'POST',\n  headers: { Authorization: 'Bearer ${tokenPlaceholder}' },\n  body: form\n})\nconsole.log(await res.json())`
       case 'speech':
@@ -711,6 +853,78 @@ const activeSnippet = computed(() => {
 
   // Go
   switch (selectedEndpoint.value) {
+    case 'alignments':
+      return `// Standard library only.
+package main
+
+import (
+	"bytes"
+	"encoding/json"
+	"fmt"
+	"io"
+	"log"
+	"mime/multipart"
+	"net/http"
+	"os"
+)
+
+func main() {
+	var body bytes.Buffer
+	form := multipart.NewWriter(&body)
+	if err := form.WriteField("model", "parakeet-tdt-0.6b-v3-int8"); err != nil {
+		log.Fatal(err)
+	}
+	if err := form.WriteField("language", "en"); err != nil {
+		log.Fatal(err)
+	}
+	if err := form.WriteField("text", "The sun was rising over the lake."); err != nil {
+		log.Fatal(err)
+	}
+	wav, err := os.Open("sample.wav")
+	if err != nil {
+		log.Fatal(err)
+	}
+	defer wav.Close()
+	part, err := form.CreateFormFile("file", "sample.wav")
+	if err != nil {
+		log.Fatal(err)
+	}
+	if _, err := io.Copy(part, wav); err != nil {
+		log.Fatal(err)
+	}
+	if err := form.Close(); err != nil {
+		log.Fatal(err)
+	}
+
+	req, err := http.NewRequest(http.MethodPost, "${base}/v1/audio/alignments", &body)
+	if err != nil {
+		log.Fatal(err)
+	}
+	req.Header.Set("Authorization", "Bearer ${tokenPlaceholder}")
+	req.Header.Set("Content-Type", form.FormDataContentType())
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		log.Fatal(err)
+	}
+	defer resp.Body.Close()
+	raw, err := io.ReadAll(resp.Body)
+	if err != nil {
+		log.Fatal(err)
+	}
+	if resp.StatusCode != http.StatusOK {
+		log.Fatalf("%d %s", resp.StatusCode, raw)
+	}
+	var data map[string]any
+	if err := json.Unmarshal(raw, &data); err != nil {
+		log.Fatal(err)
+	}
+	pretty, err := json.MarshalIndent(data, "", "  ")
+	if err != nil {
+		log.Fatal(err)
+	}
+	fmt.Println(string(pretty))
+}
+`
     case 'transcriptions':
       return `// 使用 multipart/form-data 向 ${base}/v1/audio/transcriptions 发送请求\n// 注意控制字段 (model, response_format) 必须位于 file 字段之前\n// Header: Authorization: Bearer ${tokenPlaceholder}`
     case 'speech':

@@ -30,6 +30,9 @@ const (
 	// onlineSampleRate is the sample rate the online transducer consumes. The
 	// native binding of online_native.go is configured with the same rate.
 	onlineSampleRate = 16000
+	// onlineFinishTailSilenceSamples 是在正常 Finish 且尚有未完段时一次性补送的
+	// 1200ms 16kHz 零样本长度，用于刷新 Zipformer 尾部解码而不延长样本时间轴。
+	onlineFinishTailSilenceSamples = 1200 * onlineSampleRate / 1000
 	// onlineDecoderThreads is the default number of ONNX Runtime worker
 	// threads of the online model.
 	onlineDecoderThreads = 1
@@ -524,6 +527,17 @@ func (s *onlineASRStream) Finish(ctx context.Context) (asr.SegmentResult, error)
 	}
 	if s.finished {
 		return s.final, nil
+	}
+	if s.inner == nil {
+		return asr.SegmentResult{}, speech.NewError(speech.CodeModelNotReady, "sherpa: the online ASR stream is closed")
+	}
+	// 仅在尚有未完段时一次性补送 1200ms 静音尾样本，再调用 InputFinished，
+	// 复用现有解码循环，不计入 totalSamples 以保持原始时间轴不变。
+	if s.totalSamples > s.segmentStart {
+		tail := make([]float32, onlineFinishTailSilenceSamples)
+		if err := s.inner.accept(tail); err != nil {
+			return asr.SegmentResult{}, err
+		}
 	}
 	if err := s.inner.finish(); err != nil {
 		return asr.SegmentResult{}, err

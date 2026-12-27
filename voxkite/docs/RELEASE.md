@@ -258,7 +258,7 @@ store 按版本分目录存放并加版本级文件锁，因此**旧版本可与
 |---|---|---|---|---|---|---|
 | `sensevoice-int8` | `2024-07-17` | asr | FunASR Model Open Source License Agreement v1.1 | 允许（须署名） | `unknown`（需法务确认） | `7d1efa2138a65b0b488df37f8b89e3d91a60676e416f515b952358d83dfd347e` |
 | `silero-vad` | `v4` | vad | MIT | 允许 | 允许 | `9e2449e1087496d8d4caba907f23e0bd3f78d91fa552479bb9c23ac09cbb1fd6` |
-| `kokoro-int8-multi-lang-v1_1` | `v1_1` | tts | Apache-2.0（权重） | 允许 | 允许 | `259c9c8bc906d6078e4e0570421885dabb68b539c2f970fcbb890a58eeaf3e9c` |
+| `kokoro-int8-multi-lang-v1_1` | `v1_1` | tts | Apache-2.0（权重） | 允许 | 允许 | `6ea79a9e7384721688b715d0fd4075a057559ca98e82b17760ead993918c777c` |
 
 清单中每个条目的每个文件都带 `relative_path` + `size` + `sha256`，由
 `internal/model` 的 store 在加载时逐文件校验。
@@ -367,7 +367,7 @@ CACHE="${VOXKITE_MODEL_CACHE:-$HOME/Library/Caches/voxkite/models}"
 两个归档的 SHA-256 本机重算结果与 `docs/upstream-lock.md` 登记值一致：
 
 ```
-259c9c8bc906d6078e4e0570421885dabb68b539c2f970fcbb890a58eeaf3e9c  kokoro-int8-multi-lang-v1_1.tar.bz2
+6ea79a9e7384721688b715d0fd4075a057559ca98e82b17760ead993918c777c  kokoro-int8-multi-lang-v1_1.tar.bz2
 7d1efa2138a65b0b488df37f8b89e3d91a60676e416f515b952358d83dfd347e  sherpa-onnx-sense-voice-zh-en-ja-ko-yue-int8-2024-07-17.tar.bz2
 ```
 

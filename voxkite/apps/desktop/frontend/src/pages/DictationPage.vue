@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
-import { useRoute } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import {
   AlertTriangle,
@@ -23,9 +23,11 @@ import LearningContextPanel from '@/components/LearningContextPanel.vue'
 import FeatureModelSelect from '@/components/FeatureModelSelect.vue'
 import ModeSelector from '@/components/ModeSelector.vue'
 import PageHeader from '@/components/PageHeader.vue'
+import RewriteModelHint from '@/components/RewriteModelHint.vue'
 import SectionTabs from '@/components/SectionTabs.vue'
 import { needsPermission, useDictationPermissions } from '@/composables/useDictationPermissions'
 import ShortcutRecorder from '@/components/ShortcutRecorder.vue'
+import VoiceCommandsPanel from '@/components/VoiceCommandsPanel.vue'
 import { dictationMessages } from '@/locales/dictation'
 import { useDictationStore } from '@/stores/dictation'
 import { usePreferenceStore } from '@/stores/preferences'
@@ -43,12 +45,20 @@ const rewriteStore = useRewriteStore()
 const preferenceStore = usePreferenceStore()
 
 const activeTab = ref<DictationTab>('general')
-type DictationOption = 'hotkeys' | 'permissions' | 'mode' | 'hud'
+type DictationOption = 'hotkeys' | 'permissions' | 'mode' | 'hud' | 'voice'
 const option = ref<DictationOption>('hotkeys')
 const permissions = useDictationPermissions()
 const pageRoot = ref<HTMLElement | null>(null)
 
 const route = useRoute()
+const router = useRouter()
+
+function openDictionaryTab() {
+  activeTab.value = 'dictionary'
+  if (router && route?.query.tab !== 'dictionary') {
+    void router.replace('/dictation?tab=dictionary')
+  }
+}
 
 async function focusFromRoute(focus: unknown) {
   if (focus !== 'try' && focus !== 'shortcut') return
@@ -74,6 +84,7 @@ watch(
       if (focus === 'shortcut') option.value = 'hotkeys'
       if (focus === 'permissions') option.value = 'permissions'
       if (focus === 'mode') option.value = 'mode'
+      if (focus === 'voice') option.value = 'voice'
       void focusFromRoute(focus)
     }
   },
@@ -148,7 +159,8 @@ const options = computed(() => [
   { id: 'hotkeys', label: msg.value.hotkeySection.title },
   { id: 'permissions', label: msg.value.permissionSection.title, notice: missingPermissions.value.length ? String(missingPermissions.value.length) : '' },
   { id: 'mode', label: msg.value.options.mode },
-  { id: 'hud', label: msg.value.options.hud }
+  { id: 'hud', label: msg.value.options.hud },
+  { id: 'voice', label: msg.value.voiceCommands.title }
 ] as const)
 
 const hasBlockingConflict = computed(() =>
@@ -365,18 +377,24 @@ const permissionHelp = computed(() => ({
         <section v-else-if="option === 'mode'" class="space-y-3 pt-3">
           <h2 class="v-text-body font-semibold text-[var(--ink)]">{{ msg.modeSection.title }}</h2>
           <div>
-            <p class="mt-1 text-xs text-[var(--muted)]">{{ msg.modeSection.desc }}</p>
+            <p class="mt-1 text-xs text-[var(--muted)]" data-testid="dictation-mode-desc">{{ msg.modeSection.desc }}</p>
           </div>
           <ModeSelector
             :model-value="(dictationStore.textMode as TextMode)"
             :llm-available="rewriteStore.capabilities.llmAvailable"
             :llm-status="rewriteStore.capabilities.llmStatus"
             :llm-model-id="rewriteStore.capabilities.llmModelId"
+            :disabled="dictationStore.modeSaving"
             compact
             @update:model-value="handleModeChange"
           />
+          <RewriteModelHint
+            v-if="dictationStore.textMode === 'smart' || dictationStore.textMode === 'rewrite'"
+          />
           <p v-if="dictationStore.error" role="alert" class="text-xs text-[var(--danger)]">{{ dictationStore.error }}</p>
         </section>
+
+        <VoiceCommandsPanel v-else-if="option === 'voice'" @open-hotkeys="option = 'hotkeys'" />
 
         <section v-else class="flex flex-wrap items-center justify-between gap-4 pt-3" :aria-label="msg.hudPreview.title">
           <div>
@@ -427,7 +445,7 @@ const permissionHelp = computed(() => ({
     <DictionaryTable v-else-if="activeTab === 'dictionary'" />
     <HistoryPanel v-else-if="activeTab === 'history'" />
     <AppProfilePanel v-else-if="activeTab === 'profiles'" />
-    <LearningContextPanel v-else-if="activeTab === 'learning'" />
+    <LearningContextPanel v-else-if="activeTab === 'learning'" @open-dictionary="openDictionaryTab" />
     </div>
   </div>
 </template>

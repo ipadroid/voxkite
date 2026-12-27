@@ -269,11 +269,28 @@ func nativeConfig(t *testing.T) string {
 	return path
 }
 
-// nativeBinary builds a command of the module and returns the path of the
-// binary.
-//
-// The tag is empty for the commands that hold no native code.
-func nativeBinary(t *testing.T, pkg, name, tag string) string {
+func nativeRunCommandContext(ctx context.Context, dir, name string, args ...string) ([]byte, error) {
+	if ctx.Err() != nil {
+		return nil, errNativeBudgetExhausted
+	}
+	cmd := exec.CommandContext(ctx, name, args...)
+	cmd.Dir = dir
+	configureNativeCleanup(cmd)
+	cmd.Cancel = func() error {
+		return killNativeProcessGroup(cmd)
+	}
+	cmd.WaitDelay = 2 * time.Second
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		if ctx.Err() != nil {
+			return out, errNativeBudgetExhausted
+		}
+		return out, err
+	}
+	return out, nil
+}
+
+func nativeBinaryWithContext(t *testing.T, ctx context.Context, pkg, name, tag string) (string, error) {
 	t.Helper()
 	binary := filepath.Join(t.TempDir(), name)
 	args := []string{"build", "-o", binary}
@@ -281,10 +298,25 @@ func nativeBinary(t *testing.T, pkg, name, tag string) string {
 		args = append(args, "-tags", tag)
 	}
 	args = append(args, pkg)
-	build := exec.Command("go", args...)
-	build.Dir = moduleRoot()
-	if out, err := build.CombinedOutput(); err != nil {
-		t.Fatalf("the command %q cannot be built: %v\n%s", pkg, err, out)
+	out, err := nativeRunCommandContext(ctx, moduleRoot(), "go", args...)
+	if err != nil {
+		if errors.Is(err, errNativeBudgetExhausted) {
+			return "", errNativeBudgetExhausted
+		}
+		return "", fmt.Errorf("the command %q cannot be built: %w\n%s", pkg, err, out)
+	}
+	return binary, nil
+}
+
+// nativeBinary builds a command of the module and returns the path of the
+// binary.
+//
+// The tag is empty for the commands that hold no native code.
+func nativeBinary(t *testing.T, pkg, name, tag string) string {
+	t.Helper()
+	binary, err := nativeBinaryWithContext(t, context.Background(), pkg, name, tag)
+	if err != nil {
+		t.Fatal(err)
 	}
 	return binary
 }
@@ -552,22 +584,110 @@ type nativeRealtime struct {
 	diagnostic      nativeSessionDiagnostic
 }
 
-// nativeDial opens a realtime connection to the product.
-func nativeDial(t *testing.T, addr, token string) *nativeRealtime {
+var (
+	errNativeBudgetExhausted = errors.New("test budget exhausted")
+	errNativeRequestTimeout  = errors.New("request deadline exceeded")
+)
+
+type nativeBudget struct {
+	ctx      context.Context
+	cancel   context.CancelFunc
+	deadline time.Time
+	hasLimit bool
+	reserve  time.Duration
+}
+
+// computeNativeBudget reserves teardown time before testDeadline so cleanup can run.
+func computeNativeBudget(now, testDeadline time.Time, hasDeadline bool) nativeBudget {
+	if !hasDeadline {
+		return nativeBudget{}
+	}
+	remaining := testDeadline.Sub(now)
+	if remaining <= 0 {
+		return nativeBudget{deadline: now, hasLimit: true}
+	}
+	const (
+		maxReserve = 10 * time.Second
+		minReserve = 2 * time.Second
+	)
+	reserve := remaining / 5
+	if reserve > maxReserve {
+		reserve = maxReserve
+	} else if remaining > minReserve && reserve < minReserve {
+		reserve = minReserve
+	}
+	return nativeBudget{
+		deadline: testDeadline.Add(-reserve),
+		hasLimit: true,
+		reserve:  reserve,
+	}
+}
+
+func newNativeTestBudget(t *testing.T) nativeBudget {
 	t.Helper()
-	ctx, cancel := context.WithTimeout(context.Background(), 300*time.Second)
+	testDeadline, ok := t.Deadline()
+	b := computeNativeBudget(time.Now(), testDeadline, ok)
+	if b.hasLimit {
+		b.ctx, b.cancel = context.WithDeadline(context.Background(), b.deadline)
+	} else {
+		b.ctx, b.cancel = context.WithCancel(context.Background())
+	}
+	t.Cleanup(b.cancel)
+	return b
+}
+
+func nativeClampDuration(now, budgetDeadline time.Time, hasLimit bool, requested time.Duration) time.Duration {
+	if !hasLimit {
+		return requested
+	}
+	rem := budgetDeadline.Sub(now)
+	if rem <= 0 {
+		return 0
+	}
+	if rem < requested {
+		return rem
+	}
+	return requested
+}
+
+func (b nativeBudget) clamp(requested time.Duration) time.Duration {
+	return nativeClampDuration(time.Now(), b.deadline, b.hasLimit, requested)
+}
+
+func (b nativeBudget) logExhausted(t *testing.T, phase string, probe int, load []*nativeRealtime) {
+	t.Helper()
+	var remainingMS int64 = -1
+	if b.hasLimit {
+		remainingMS = time.Until(b.deadline).Milliseconds()
+	}
+	t.Logf("stage=budget_exhausted phase=%s probe=%d remaining_ms=%d", phase, probe, remainingMS)
+	if len(load) > 0 {
+		created, failed, closed := nativeLoadCounts(load)
+		t.Logf("stage=budget_exhausted_load phase=%s probe=%d load_created=%d load_error=%d load_closed=%d load_active=%d", phase, probe, created, failed, closed, created-closed)
+		for i, client := range load {
+			logNativeLoadDiagnostic(t, client, phase, probe, i)
+		}
+	}
+}
+
+func nativeDialWithContext(t *testing.T, budgetCtx context.Context, addr, token string) (*nativeRealtime, error) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(budgetCtx, 300*time.Second)
 	t.Cleanup(cancel)
 	conn, _, err := websocket.Dial(ctx, "ws://"+addr+"/v1/realtime", &websocket.DialOptions{
 		Subprotocols: []string{ws.Subprotocol},
 		HTTPHeader:   http.Header{"Authorization": []string{"Bearer " + token}},
 	})
 	if err != nil {
-		t.Fatalf("the realtime endpoint cannot be reached: %v", err)
+		if budgetCtx.Err() != nil {
+			return nil, errNativeBudgetExhausted
+		}
+		return nil, err
 	}
 	t.Cleanup(func() { _ = conn.CloseNow() })
 	client := &nativeRealtime{t: t, conn: conn, ctx: ctx, diagnosticStart: time.Now()}
 	go client.read()
-	return client
+	return client, nil
 }
 
 // read collects the messages of the session.
@@ -751,52 +871,124 @@ func (c *nativeRealtime) closeStatus(timeout time.Duration) websocket.StatusCode
 	return -1
 }
 
-// nativeTranscribe sends a transcription request to the product and returns
-// the status, the delay of the answer and the body.
-func nativeTranscribe(t *testing.T, addr, token string, audio []byte) (int, string, []byte) {
-	t.Helper()
+type nativeTranscribeResult struct {
+	status     int
+	retryAfter string
+	body       []byte
+}
+
+func nativeWaitReady(ctx context.Context, addr string, timeout time.Duration) error {
+	return nativeWaitReadyWithClient(ctx, http.DefaultClient, addr, timeout)
+}
+
+func nativeWaitReadyWithClient(ctx context.Context, client *http.Client, addr string, timeout time.Duration) error {
+	stageCtx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	for stageCtx.Err() == nil {
+		req, err := http.NewRequestWithContext(stageCtx, http.MethodGet, "http://"+addr+"/readyz", nil)
+		if err != nil {
+			if ctx.Err() != nil {
+				return errNativeBudgetExhausted
+			}
+			return errors.New("readiness request build failed: REQUEST_BUILD_FAILED")
+		}
+		resp, err := client.Do(req)
+		if err == nil {
+			status := resp.StatusCode
+			closeErr := resp.Body.Close()
+			if closeErr != nil {
+				if ctx.Err() != nil {
+					return errNativeBudgetExhausted
+				}
+				return fmt.Errorf("readiness response body: CLOSE_FAILED status=%d", status)
+			}
+			if status == http.StatusOK {
+				return nil
+			}
+		}
+		select {
+		case <-stageCtx.Done():
+		case <-time.After(200 * time.Millisecond):
+		}
+	}
+	if ctx.Err() != nil {
+		return errNativeBudgetExhausted
+	}
+	return errors.New("NOT_READY")
+}
+
+func nativeTranscribeRequest(ctx context.Context, addr, token string, audio []byte, reqTimeout time.Duration) (nativeTranscribeResult, error) {
+	if ctx.Err() != nil {
+		return nativeTranscribeResult{}, errNativeBudgetExhausted
+	}
 	var body bytes.Buffer
 	form := multipart.NewWriter(&body)
 	if err := form.WriteField("model", nativeASRModelID); err != nil {
-		t.Fatal(err)
+		return nativeTranscribeResult{}, err
 	}
 	part, err := form.CreateFormFile("file", "audio.wav")
 	if err != nil {
-		t.Fatal(err)
+		return nativeTranscribeResult{}, err
 	}
 	if _, err = part.Write(audio); err != nil {
-		t.Fatal(err)
+		return nativeTranscribeResult{}, err
 	}
 	if err = form.Close(); err != nil {
-		t.Fatal(err)
+		return nativeTranscribeResult{}, err
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	reqCtx, cancel := context.WithTimeout(ctx, reqTimeout)
 	defer cancel()
-	request, err := http.NewRequestWithContext(ctx, http.MethodPost, "http://"+addr+"/v1/audio/transcriptions", &body)
+	request, err := http.NewRequestWithContext(reqCtx, http.MethodPost, "http://"+addr+"/v1/audio/transcriptions", &body)
 	if err != nil {
-		t.Fatal(err)
+		return nativeTranscribeResult{}, err
 	}
 	request.Header.Set("Authorization", "Bearer "+token)
 	request.Header.Set("Content-Type", form.FormDataContentType())
 	response, err := http.DefaultClient.Do(request)
 	if err != nil {
-		if errors.Is(err, context.DeadlineExceeded) {
-			t.Fatal("transcription response headers: DEADLINE_EXCEEDED")
+		if ctx.Err() != nil {
+			return nativeTranscribeResult{}, fmt.Errorf("%w: headers", errNativeBudgetExhausted)
 		}
-		t.Fatal("transcription request failed: REQUEST_FAILED")
+		if errors.Is(err, context.DeadlineExceeded) {
+			return nativeTranscribeResult{}, fmt.Errorf("%w: headers", errNativeRequestTimeout)
+		}
+		return nativeTranscribeResult{}, errors.New("transcription request failed: REQUEST_FAILED")
 	}
 	answer, err := io.ReadAll(response.Body)
 	closeErr := response.Body.Close()
 	if err != nil {
-		if errors.Is(err, context.DeadlineExceeded) {
-			t.Fatalf("transcription response body: DEADLINE_EXCEEDED status=%d", response.StatusCode)
+		if ctx.Err() != nil {
+			return nativeTranscribeResult{}, fmt.Errorf("%w: body status=%d", errNativeBudgetExhausted, response.StatusCode)
 		}
-		t.Fatalf("transcription response body: READ_FAILED status=%d", response.StatusCode)
+		if errors.Is(err, context.DeadlineExceeded) {
+			return nativeTranscribeResult{}, fmt.Errorf("%w: body status=%d", errNativeRequestTimeout, response.StatusCode)
+		}
+		return nativeTranscribeResult{}, fmt.Errorf("transcription response body: READ_FAILED status=%d", response.StatusCode)
 	}
 	if closeErr != nil {
-		t.Fatalf("transcription response body: CLOSE_FAILED status=%d", response.StatusCode)
+		return nativeTranscribeResult{}, fmt.Errorf("transcription response body: CLOSE_FAILED status=%d", response.StatusCode)
 	}
-	return response.StatusCode, response.Header.Get("Retry-After"), answer
+	return nativeTranscribeResult{
+		status:     response.StatusCode,
+		retryAfter: response.Header.Get("Retry-After"),
+		body:       answer,
+	}, nil
+}
+
+func nativeTranscribeWithBudget(t *testing.T, budget nativeBudget, phase string, probe int, load []*nativeRealtime, addr, token string, audio []byte) (int, string, []byte) {
+	t.Helper()
+	res, err := nativeTranscribeRequest(budget.ctx, addr, token, audio, 20*time.Second)
+	if err != nil {
+		if errors.Is(err, errNativeBudgetExhausted) {
+			budget.logExhausted(t, phase, probe, load)
+			t.Fatalf("stage=%s reason=BUDGET_EXHAUSTED: %v", phase, err)
+		}
+		if errors.Is(err, errNativeRequestTimeout) {
+			t.Fatalf("transcription response: DEADLINE_EXCEEDED (%v)", err)
+		}
+		t.Fatal(err)
+	}
+	return res.status, res.retryAfter, res.body
 }
 
 // nativeCredentials writes the credentials of the product into a temporary
@@ -856,26 +1048,34 @@ func hasAdaptiveStateSample(metrics string) bool {
 	return false
 }
 
-// nativeMetrics returns the metrics of the product.
-func nativeMetrics(t *testing.T, addr, token string) string {
-	t.Helper()
-	request, err := http.NewRequest(http.MethodGet, "http://"+addr+"/metrics", nil)
+func nativeMetricsRequest(ctx context.Context, addr, token string) (string, error) {
+	if ctx.Err() != nil {
+		return "", errNativeBudgetExhausted
+	}
+	request, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://"+addr+"/metrics", nil)
 	if err != nil {
-		t.Fatal(err)
+		return "", err
 	}
 	request.Header.Set("Authorization", "Bearer "+token)
 	response, err := http.DefaultClient.Do(request)
 	if err != nil {
-		t.Fatalf("the metrics cannot be read: %v", err)
+		if ctx.Err() != nil {
+			return "", errNativeBudgetExhausted
+		}
+		return "", fmt.Errorf("the metrics cannot be read: %w", err)
 	}
 	body, err := io.ReadAll(response.Body)
+	closeErr := response.Body.Close()
 	if err != nil {
-		t.Fatal(err)
+		if ctx.Err() != nil {
+			return "", errNativeBudgetExhausted
+		}
+		return "", err
 	}
-	if err := response.Body.Close(); err != nil {
-		t.Fatal(err)
+	if closeErr != nil {
+		return "", closeErr
 	}
-	return string(body)
+	return string(body), nil
 }
 
 // TestTheWorkerSubprocessLogsTheAdaptiveTransitions is the native acceptance
@@ -1014,14 +1214,31 @@ func TestTheWorkerSubprocessLogsTheAdaptiveTransitions(t *testing.T) {
 // with a normal closure. When the load is gone, the product recognises the
 // audio again.
 func TestTheWorkerModeRefusesTheOverloadAndRecovers(t *testing.T) {
+	budget := newNativeTestBudget(t)
+	t.Logf("stage=budget_init has_limit=%t reserve_ms=%d", budget.hasLimit, budget.reserve.Milliseconds())
+
 	store := nativeStore(t)
 	catalog := nativeCatalogPath(t)
 	entry := nativeEntry(t)
 	audio := nativeFixture(t, entry)
 	pcm := audio[44:]
 	configPath := nativeConfig(t)
-	workerPath := nativeBinary(t, "./cmd/voxkite-worker", "voxkite-worker", "native")
-	parentPath := nativeBinary(t, "./cmd/voxkite", "voxkite", "")
+	workerPath, err := nativeBinaryWithContext(t, budget.ctx, "./cmd/voxkite-worker", "voxkite-worker", "native")
+	if err != nil {
+		if errors.Is(err, errNativeBudgetExhausted) {
+			budget.logExhausted(t, "build_worker", 0, nil)
+			t.Fatalf("stage=build_worker reason=BUDGET_EXHAUSTED")
+		}
+		t.Fatal(err)
+	}
+	parentPath, err := nativeBinaryWithContext(t, budget.ctx, "./cmd/voxkite", "voxkite", "")
+	if err != nil {
+		if errors.Is(err, errNativeBudgetExhausted) {
+			budget.logExhausted(t, "build_product", 0, nil)
+			t.Fatalf("stage=build_product reason=BUDGET_EXHAUSTED")
+		}
+		t.Fatal(err)
+	}
 	tokenFile, token, adminToken := nativeCredentials(t)
 	port := nativeFreePort(t)
 	addr := net.JoinHostPort("127.0.0.1", strconv.Itoa(port))
@@ -1047,45 +1264,19 @@ func TestTheWorkerModeRefusesTheOverloadAndRecovers(t *testing.T) {
 	})
 
 	// The product is ready when the worker of the supervisor is ready.
-	ready := false
-	deadline := time.Now().Add(120 * time.Second)
-	for time.Now().Before(deadline) {
-		response, err := http.Get("http://" + addr + "/readyz")
-		if err == nil {
-			status := response.StatusCode
-			_ = response.Body.Close()
-			if status == http.StatusOK {
-				ready = true
-				break
-			}
+	if err := nativeWaitReady(budget.ctx, addr, budget.clamp(120*time.Second)); err != nil {
+		if errors.Is(err, errNativeBudgetExhausted) {
+			budget.logExhausted(t, "readiness", 0, nil)
+			t.Fatalf("stage=readiness reason=BUDGET_EXHAUSTED")
 		}
-		time.Sleep(200 * time.Millisecond)
-	}
-	if !ready {
 		t.Fatal("product readiness failed: NOT_READY")
 	}
 	t.Log("product ready; starting realtime load")
 
 	// The load: the realtime sessions feed the real audio at the same time.
 	load := make([]*nativeRealtime, 0, nativeLoadSessions)
-	for i := 0; i < nativeLoadSessions; i++ {
-		client := nativeDial(t, addr, token)
-		client.create(t, nativeASRModelID)
-		if category, code := client.waitForCreated(120 * time.Second); category != "created" {
-			logNativeLoadDiagnostic(t, client, "create_failed", 0, i)
-			t.Fatalf("realtime load session creation failed: SESSION_NOT_CREATED index=%d category=%s code=%s", i, category, code)
-		}
-		load = append(load, client)
-	}
 	stop := make(chan struct{})
 	var wg sync.WaitGroup
-	for _, client := range load {
-		wg.Add(1)
-		go func(c *nativeRealtime) {
-			defer wg.Done()
-			c.feedLoop(pcm, stop)
-		}(client)
-	}
 	stopped := false
 	defer func() {
 		if !stopped {
@@ -1096,6 +1287,33 @@ func TestTheWorkerModeRefusesTheOverloadAndRecovers(t *testing.T) {
 			wg.Wait()
 		}
 	}()
+	for i := 0; i < nativeLoadSessions; i++ {
+		client, err := nativeDialWithContext(t, budget.ctx, addr, token)
+		if err != nil {
+			if errors.Is(err, errNativeBudgetExhausted) {
+				budget.logExhausted(t, "load_dial", 0, load)
+				t.Fatalf("stage=load_dial reason=BUDGET_EXHAUSTED index=%d", i)
+			}
+			t.Fatalf("the realtime endpoint cannot be reached: %v", err)
+		}
+		load = append(load, client)
+		client.create(t, nativeASRModelID)
+		if category, code := client.waitForCreated(budget.clamp(120 * time.Second)); category != "created" {
+			logNativeLoadDiagnostic(t, client, "create_failed", 0, i)
+			if budget.ctx.Err() != nil {
+				budget.logExhausted(t, "load_create", 0, load)
+				t.Fatalf("stage=load_create reason=BUDGET_EXHAUSTED index=%d category=%s code=%s", i, category, code)
+			}
+			t.Fatalf("realtime load session creation failed: SESSION_NOT_CREATED index=%d category=%s code=%s", i, category, code)
+		}
+	}
+	for _, client := range load {
+		wg.Add(1)
+		go func(c *nativeRealtime) {
+			defer wg.Done()
+			c.feedLoop(pcm, stop)
+		}(client)
+	}
 
 	// The REST endpoint refuses the request while the capacity is overloaded.
 	status := 0
@@ -1103,8 +1321,8 @@ func TestTheWorkerModeRefusesTheOverloadAndRecovers(t *testing.T) {
 	body := []byte(nil)
 	t.Log("realtime load started; probing REST overload")
 	attempts := 0
-	deadline = time.Now().Add(240 * time.Second)
-	for time.Now().Before(deadline) {
+	deadline := time.Now().Add(budget.clamp(240 * time.Second))
+	for time.Now().Before(deadline) && budget.ctx.Err() == nil {
 		attempts++
 		if attempts <= 256 || attempts%100 == 0 {
 			created, failed, closed := nativeLoadCounts(load)
@@ -1113,7 +1331,7 @@ func TestTheWorkerModeRefusesTheOverloadAndRecovers(t *testing.T) {
 				logNativeLoadDiagnostic(t, client, "rest_probe", attempts, i)
 			}
 		}
-		status, retry, body = nativeTranscribe(t, addr, token, audio)
+		status, retry, body = nativeTranscribeWithBudget(t, budget, "rest_probe", attempts, load, addr, token, audio)
 		if attempts <= 3 || attempts%10 == 0 || status != http.StatusOK {
 			t.Logf("REST overload probe %d: status %d", attempts, status)
 		}
@@ -1126,6 +1344,10 @@ func TestTheWorkerModeRefusesTheOverloadAndRecovers(t *testing.T) {
 	}
 	t.Logf("stage=rest_probe_end probes=%d status=%d retry_after_present=%t", attempts, status, retry != "")
 	if status != http.StatusTooManyRequests {
+		if budget.ctx.Err() != nil {
+			budget.logExhausted(t, "rest_probe", attempts, load)
+			t.Fatalf("stage=rest_probe reason=BUDGET_EXHAUSTED probes=%d", attempts)
+		}
 		t.Fatal("REST overload not observed: NO_BACKPRESSURE")
 	}
 	if retry == "" {
@@ -1146,10 +1368,21 @@ func TestTheWorkerModeRefusesTheOverloadAndRecovers(t *testing.T) {
 
 	// The realtime endpoint refuses a new session while the capacity is
 	// overloaded and ends the session with a normal closure.
-	refused := nativeDial(t, addr, token)
+	refused, err := nativeDialWithContext(t, budget.ctx, addr, token)
+	if err != nil {
+		if errors.Is(err, errNativeBudgetExhausted) {
+			budget.logExhausted(t, "ws_refusal_dial", attempts, load)
+			t.Fatalf("stage=ws_refusal_dial reason=BUDGET_EXHAUSTED")
+		}
+		t.Fatalf("the realtime endpoint cannot be reached: %v", err)
+	}
 	refused.create(t, nativeASRModelID)
-	frame := refused.waitForError(120 * time.Second)
+	frame := refused.waitForError(budget.clamp(120 * time.Second))
 	if frame == nil {
+		if budget.ctx.Err() != nil {
+			budget.logExhausted(t, "ws_refusal_error", attempts, load)
+			t.Fatalf("stage=ws_refusal_error reason=BUDGET_EXHAUSTED")
+		}
 		t.Fatal("realtime overload not observed: NO_BACKPRESSURE")
 	}
 	t.Log("stage=ws_refusal received=true")
@@ -1163,14 +1396,25 @@ func TestTheWorkerModeRefusesTheOverloadAndRecovers(t *testing.T) {
 	if detail["retryable"] != true {
 		t.Fatal("realtime refusal is not retryable")
 	}
-	if status := refused.closeStatus(60 * time.Second); status != websocket.StatusNormalClosure {
+	if status := refused.closeStatus(budget.clamp(60 * time.Second)); status != websocket.StatusNormalClosure {
+		if budget.ctx.Err() != nil {
+			budget.logExhausted(t, "ws_refusal_close", attempts, load)
+			t.Fatalf("stage=ws_refusal_close reason=BUDGET_EXHAUSTED status=%d", status)
+		}
 		t.Fatalf("the close status of the realtime endpoint is %d, want %d", status, websocket.StatusNormalClosure)
 	}
 
 	// The metrics of the parent process hold the state of the state
 	// machine of the worker: the parent process pulls it over the IPC
 	// connection and mirrors it on its own metrics endpoint (ADR 0001-BW).
-	metrics := nativeMetrics(t, addr, adminToken)
+	metrics, err := nativeMetricsRequest(budget.ctx, addr, adminToken)
+	if err != nil {
+		if errors.Is(err, errNativeBudgetExhausted) {
+			budget.logExhausted(t, "metrics", attempts, load)
+			t.Fatalf("stage=metrics reason=BUDGET_EXHAUSTED")
+		}
+		t.Fatal(err)
+	}
 	t.Logf("stage=metrics adaptive_state_present=%t", hasAdaptiveStateSample(metrics))
 	if !hasAdaptiveStateSample(metrics) {
 		t.Fatal("adaptive state metric missing: METRIC_MISSING")
@@ -1185,9 +1429,9 @@ func TestTheWorkerModeRefusesTheOverloadAndRecovers(t *testing.T) {
 	}
 	t.Log("stage=recovery_start")
 	transcript := ""
-	deadline = time.Now().Add(240 * time.Second)
-	for time.Now().Before(deadline) {
-		status, _, body = nativeTranscribe(t, addr, token, audio)
+	deadline = time.Now().Add(budget.clamp(240 * time.Second))
+	for time.Now().Before(deadline) && budget.ctx.Err() == nil {
+		status, _, body = nativeTranscribeWithBudget(t, budget, "recovery", 0, nil, addr, token, audio)
 		if status == http.StatusOK {
 			var answer struct {
 				Text string
@@ -1201,9 +1445,16 @@ func TestTheWorkerModeRefusesTheOverloadAndRecovers(t *testing.T) {
 		if status != http.StatusTooManyRequests {
 			t.Fatalf("unexpected REST status: %d", status)
 		}
-		time.Sleep(time.Second)
+		select {
+		case <-budget.ctx.Done():
+		case <-time.After(time.Second):
+		}
 	}
 	if strings.TrimSpace(transcript) == "" {
+		if budget.ctx.Err() != nil {
+			budget.logExhausted(t, "recovery", 0, nil)
+			t.Fatalf("stage=recovery reason=BUDGET_EXHAUSTED")
+		}
 		t.Fatal("recovery transcript empty: EMPTY_TRANSCRIPT")
 	}
 	t.Log("stage=recovery transcript_nonempty=true")

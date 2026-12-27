@@ -2,6 +2,7 @@ package llamacpp
 
 import (
 	"context"
+	"time"
 
 	"github.com/ipadroid/voxkite/internal/llmruntime"
 )
@@ -85,4 +86,28 @@ func (m *managedServer) Release() error {
 // another owner is never affected.
 func (m *managedServer) Close() error {
 	return m.supervisor.Close()
+}
+
+// ownedResidency 是包内私有接口，不扩展公开 Server 契约。
+// 仅本地自有且独立托管的进程（managedServer 与 ownerServer）实现该接口。
+type ownedResidency interface {
+	residency() (running bool, inflight int, loadedAt, lastActivity time.Time)
+	unloadIdle(ctx context.Context) error
+}
+
+// residency reports whether the owned supervisor currently holds a live
+// process. It never starts the process.
+func (m *managedServer) residency() (running bool, inflight int, loadedAt, lastActivity time.Time) {
+	if m == nil || m.supervisor == nil {
+		return false, 0, time.Time{}, time.Time{}
+	}
+	snap := m.supervisor.Residency()
+	return snap.Running, snap.Inflight, snap.LoadedAt, snap.LastActivity
+}
+
+func (m *managedServer) unloadIdle(context.Context) error {
+	if m == nil || m.supervisor == nil {
+		return nil
+	}
+	return m.supervisor.UnloadIdle()
 }

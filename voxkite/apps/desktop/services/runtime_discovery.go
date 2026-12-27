@@ -14,7 +14,9 @@ import (
 
 // ManagedRuntimeState 记录由 Desktop 启动的受管 Daemon 元数据，用于重启恢复与防双启动。
 type ManagedRuntimeState struct {
+	CatalogPath          string    `json:"catalogPath,omitempty"`
 	CleanupModel         string    `json:"cleanupModel,omitempty"`
+	RewriteProtection    string    `json:"rewriteProtection,omitempty"`
 	AllowLocalUnverified bool      `json:"allowLocalUnverified,omitempty"`
 	LocalParakeetActive  bool      `json:"localParakeetActive,omitempty"`
 	PID                  int       `json:"pid"`
@@ -141,8 +143,10 @@ func allocatePreferredLoopbackPort(preferred int) (int, error) {
 }
 
 type discoveredDaemon struct {
+	catalogPath          string
 	allowLocalUnverified bool
 	localParakeetActive  bool
+	rewriteProtection    string
 	client               *RuntimeClient
 	ownership            Ownership
 	pid                  int
@@ -181,10 +185,12 @@ func discoverExistingDaemon(ctx context.Context, cfg RuntimeConfig) (*discovered
 				return &discoveredDaemon{
 					client:               client,
 					ownership:            OwnershipManaged,
+					catalogPath:          st.CatalogPath,
 					allowLocalUnverified: st.AllowLocalUnverified, localParakeetActive: st.LocalParakeetActive,
-					pid:            st.PID,
-					externalAccess: st.ExternalAccess,
-					tokenFile:      st.TokenFile,
+					rewriteProtection: normalizeRewriteProtection(st.RewriteProtection),
+					pid:               st.PID,
+					externalAccess:    st.ExternalAccess,
+					tokenFile:         st.TokenFile,
 				}, true
 			}
 		}

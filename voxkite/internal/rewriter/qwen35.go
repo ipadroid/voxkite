@@ -28,6 +28,43 @@ func (r *installedRewriter) Close() error {
 	return nil
 }
 
+// ManagedStatus forwards the residency of the owned managed server when the
+// wrapped rewriter exposes it.
+func (r *installedRewriter) ManagedStatus(modelID string) (state string, refCount int, loadedAt, lastUsed time.Time) {
+	if control, ok := r.Rewriter.(interface {
+		ManagedStatus(string) (string, int, time.Time, time.Time)
+	}); ok {
+		return control.ManagedStatus(modelID)
+	}
+	return "ABSENT", 0, time.Time{}, time.Time{}
+}
+
+// UnloadManaged forwards the idle unload of the owned managed server when the
+// wrapped rewriter exposes it.
+func (r *installedRewriter) UnloadManaged(ctx context.Context, modelID string) error {
+	if control, ok := r.Rewriter.(interface {
+		UnloadManaged(context.Context, string) error
+	}); ok {
+		return control.UnloadManaged(ctx, modelID)
+	}
+	return nil
+}
+
+// ManagedCapable reports whether the wrapped rewriter owns a managed server
+// for modelID.
+func (r *installedRewriter) ManagedCapable(modelID string) bool {
+	if capable, ok := r.Rewriter.(interface{ ManagedCapable(string) bool }); ok {
+		return capable.ManagedCapable(modelID)
+	}
+	_, hasStatus := r.Rewriter.(interface {
+		ManagedStatus(string) (string, int, time.Time, time.Time)
+	})
+	_, hasUnload := r.Rewriter.(interface {
+		UnloadManaged(context.Context, string) error
+	})
+	return hasStatus && hasUnload
+}
+
 func pinnedQwen35Rewriter(cfg config.TextCleanupConfig, catalog *model.Catalog, cacheDir, workerPath string) (Rewriter, error) {
 	missing := speech.NewError(speech.CodeModelNotReady, "managed Qwen3.5 requires the verified local installation")
 	if catalog == nil {

@@ -42,7 +42,7 @@ export const asrMessages = {
     emptyHint: '拖入文件，或点击添加。可以一次转写多个文件。',
     detailTitle: '转写结果',
     hasTimestamps: '含时间戳',
-    noTimestamps: '无时间戳',
+    noTimestamps: '时间戳不完整',
     selectCompletedHint: '选择已转写的文件，查看或导出文字。',
     subtitleNote: '字幕沿用原文的时间戳，不包含编辑稿的改动。',
     exportSrt: '导出 SRT',
@@ -57,10 +57,16 @@ export const asrMessages = {
     actualMode: '实际模式',
     modeNotApplied: '（未生效，保留原文）',
     fallbackToFast: '智能纠错未完成，已改用快速纠错',
+    rewriteCorrected: '已纠错',
+    rewriteRewritten: '已润色',
+    rewriteUnchanged: '已检查，模型未修改文字',
+    rewriteAdjusted: '模型已处理，最终文本有调整',
     warningPostFailed: '整理未完成，已保留原文。',
     warningRewriteSkipped: '整理未完成，已保留原文。',
     warningNoProcessor: '整理未完成，已保留原文。',
     warningRewriterFallback: '整理未完成，已保留原文。',
+    warningRewriterNegationChanged: '纠错稿改变了“{token}”的出现次数，可能影响原意，已保留原文。',
+    warningRewriterRejected: '纠错稿未通过原意与格式校验，已保留原文。',
     copyRaw: '复制原文',
     copySelected: '复制整理稿',
     copyEdited: '复制编辑稿',
@@ -75,13 +81,13 @@ export const asrMessages = {
     exportSuffixEdited: '编辑稿',
     exported: '已导出{variant}到 {path}',
     emptyText: '没有可导出的文字。',
-    timestampsUnavailable: '本次没有时间戳，无法导出字幕。可导出 TXT。',
+    timestampsUnavailable: '时间戳缺失或不完整，无法导出字幕。仍可导出 TXT。',
     manualCopyHint: '剪贴板不可用，请手动选中下方文本后复制（Ctrl/Cmd+C）：',
     manualCopyLabel: '手动复制文本',
     clearConfirmTitle: '清除已结束任务？',
     clearConfirmBody: '以下任务有未确认的编辑稿，清除后将无法恢复。请先复制或导出编辑稿，或取消清除。',
     clearConfirmOk: '仍然清除',
-    noTimestampsHint: '本次没有时间戳，无法导出字幕。可导出 TXT。',
+    noTimestampsHint: '时间戳缺失或不完整，无法导出字幕。仍可导出 TXT。',
     realtimeCopyFailed: '复制失败，剪贴板不可用。请手动选中下方文本后复制：',
     realtimeManualCopyLabel: '手动复制实时结果',
     tabRealtime: '实时录音',
@@ -103,7 +109,7 @@ export const asrMessages = {
     captionMode: '字幕模式',
     captionModeStreaming: '实时',
     captionModeSegmented: '分段',
-    captionModeStreamingHint: '边说边显示，固定使用中英实时模型 zipformer-streaming-zh-en。',
+    captionModeStreamingHint: '边说边显示，使用「设置 → 音频」中的默认流式字幕模型（或自动默认）。',
     captionModeSegmentedHint: '每段识别完成后显示，使用上方所选模型或自动选择。',
     captionStyle: '样式',
     captionStyleCapsule: '胶囊',
@@ -116,9 +122,9 @@ export const asrMessages = {
     captionPreview: '预览',
     captionPreviewText: '实时字幕预览 · 中英自动识别',
     captionLockedHint: '录音中，停止后可修改转写设置。',
-    captionStreamingModelHint: '悬浮字幕（实时）需要中英 Zipformer 模型及内嵌运行时。',
+    captionStreamingModelHint: '悬浮字幕（实时）需要可用的流式识别模型及内嵌运行时。',
     captionSegmentedModelHint: '悬浮字幕（分段）需要上方所选模型（或自动默认模型）及本地运行时。',
-    captionStreamingDenied: '服务拒绝加载 Zipformer，请检查「设置 → 服务与性能 → 模型启动限制」。',
+    captionStreamingDenied: '服务拒绝加载所选流式模型，请检查「设置 → 服务与性能 → 模型启动限制」。',
     captionSegmentedDenied: '服务拒绝加载所选模型，请检查「设置 → 服务与性能 → 模型启动限制」。'
   },
   en: {
@@ -164,7 +170,7 @@ export const asrMessages = {
     emptyHint: 'Drag files here or click Add to transcribe them together.',
     detailTitle: 'Transcript',
     hasTimestamps: 'Timestamps',
-    noTimestamps: 'No timestamps',
+    noTimestamps: 'Incomplete timestamps',
     selectCompletedHint: 'Choose a completed file to read or export its text.',
     subtitleNote: 'Subtitles use the original timing and do not include edits.',
     exportSrt: 'Export SRT',
@@ -179,10 +185,16 @@ export const asrMessages = {
     actualMode: 'Actual mode',
     modeNotApplied: ' (not applied — original kept)',
     fallbackToFast: 'Smart correction failed. Quick correction was used.',
+    rewriteCorrected: 'Corrected',
+    rewriteRewritten: 'Rewritten',
+    rewriteUnchanged: 'Checked, no text changed',
+    rewriteAdjusted: 'Processed by model; final text adjusted',
     warningPostFailed: 'Original kept. Processing did not finish. ',
     warningRewriteSkipped: 'Original kept. Processing was skipped. ',
     warningNoProcessor: 'Original kept. No text processor is available. ',
     warningRewriterFallback: 'Original kept. Rewrite did not finish. ',
+    warningRewriterNegationChanged: 'The rewritten text changed how often "{token}" appears, which may alter the meaning. Original kept.',
+    warningRewriterRejected: 'The rewritten text did not pass meaning and format checks. Original kept.',
     copyRaw: 'Copy original',
     copySelected: 'Copy processed',
     copyEdited: 'Copy edited',
@@ -197,13 +209,13 @@ export const asrMessages = {
     exportSuffixEdited: 'edited',
     exported: 'Exported {variant} to {path}',
     emptyText: 'This variant is empty and cannot be exported.',
-    timestampsUnavailable: 'No timestamps for subtitles. Export TXT instead.',
+    timestampsUnavailable: 'Missing or incomplete timestamps for subtitles. Export TXT instead.',
     manualCopyHint: 'Clipboard unavailable — select the text below and copy it manually (Ctrl/Cmd+C):',
     manualCopyLabel: 'Text to copy manually',
     clearConfirmTitle: 'Clear finished tasks?',
     clearConfirmBody: 'These tasks have unconfirmed edited copies. Clearing will discard them permanently. Copy or export the edited copy first, or cancel.',
     clearConfirmOk: 'Clear anyway',
-    noTimestampsHint: 'No timestamps for subtitles. Export TXT instead.',
+    noTimestampsHint: 'Missing or incomplete timestamps for subtitles. Export TXT instead.',
     realtimeCopyFailed: 'Copy failed: clipboard unavailable. Select the text below to copy it manually:',
     realtimeManualCopyLabel: 'Live result to copy manually',
     tabRealtime: 'Live recording',
@@ -235,14 +247,44 @@ export const asrMessages = {
     captionLines: 'Max lines',
     captionPreview: 'Preview',
     captionPreviewText: 'Live caption preview · Chinese and English',
-    captionModeStreamingHint: 'Always uses the real-time Chinese/English model zipformer-streaming-zh-en.',
+    captionModeStreamingHint: 'Live: uses the default streaming caption model from Settings (or auto default).',
     captionModeSegmentedHint: 'Segmented: uses the model selected above (empty = auto default) and shows text after each segment.',
     captionLockedHint: 'Stop recording before changing transcription settings.',
-    captionStreamingModelHint: 'Live captions require the Chinese/English Zipformer model and the embedded runtime.',
+    captionStreamingModelHint: 'Live captions require an available streaming recognition model and the embedded runtime.',
     captionSegmentedModelHint: 'Segmented captions require the model selected above (or the auto default) and the local runtime.',
-    captionStreamingDenied: 'Zipformer was denied. Check Settings → Service & performance → Restrict model loading.',
+    captionStreamingDenied: 'The selected streaming model was denied. Check Settings → Service & performance → Restrict model loading.',
     captionSegmentedDenied: 'The selected model was denied. Check Settings → Service & performance → Restrict model loading.'
   }
 } as const
 
 export type AsrLocaleMessages = (typeof asrMessages)['zh-CN']
+
+const NEGATION_COUNT_RE = /^the rewrite changed the number of the negation\s+"([^"]+)"\s+from\s+\d+\s+to\s+\d+/i
+
+export function isProtectionWarning(raw: string): boolean {
+  return raw.startsWith('rewriter output rejected:')
+}
+
+// 共享识别告警格式化：对校验拒绝（如否定词次数变化）给出本地化友好解释，不直接拼接长英文诊断或原文。
+export function formatAsrWarning(raw: string, locale: string): string {
+  const m = locale === 'en' ? asrMessages.en : asrMessages['zh-CN']
+  if (isProtectionWarning(raw)) {
+    const reason = raw.slice('rewriter output rejected:'.length).trim()
+    const negationMatch = reason.match(NEGATION_COUNT_RE)
+    if (negationMatch?.[1]) {
+      return m.warningRewriterNegationChanged.replace('{token}', negationMatch[1])
+    }
+    return m.warningRewriterRejected
+  }
+  if (raw.startsWith('post-processing failed:')) return `${m.warningPostFailed}${raw}`
+  if (raw.startsWith('rewrite skipped:')) return `${m.warningRewriteSkipped}${raw}`
+  if (raw.startsWith('no text processor is configured')) return `${m.warningNoProcessor}${raw}`
+  if (
+    raw.startsWith('rewriter failed:') ||
+    raw.startsWith('rewriter returned empty text') ||
+    raw.startsWith('normalizer produced empty text')
+  ) {
+    return `${m.warningRewriterFallback}${raw}`
+  }
+  return raw
+}

@@ -709,3 +709,176 @@ func TestHistoryPeriodicPrunerWithFakeClockAndStop(t *testing.T) {
 	mgr.StopHistoryPruner()
 	mgr.StopHistoryPruner()
 }
+
+func TestRewriteProtectionDefaultsValidationAndLegacySave(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "VoxkiteDesktop")
+	mgr, err := NewManager(dir)
+	if err != nil {
+		t.Fatalf("NewManager failed: %v", err)
+	}
+
+	// 1. 默认值必须为 strict
+	def := mgr.GetPreferences()
+	if def.TextProcessing.RewriteProtection != "strict" {
+		t.Fatalf("default RewriteProtection = %q, want strict", def.TextProcessing.RewriteProtection)
+	}
+
+	// 2. 老配置 JSON 缺 rewriteProtection 字段，加载后视为 strict
+	legacyJSON := `{"version":1,"textProcessing":{"defaultMode":"smart"}}`
+	if err := os.WriteFile(filepath.Join(dir, preferencesFileName), []byte(legacyJSON), FilePermission); err != nil {
+		t.Fatalf("write legacy json: %v", err)
+	}
+	mgrLegacy, err := NewManager(dir)
+	if err != nil {
+		t.Fatalf("NewManager legacy reload failed: %v", err)
+	}
+	if got := mgrLegacy.GetPreferences().TextProcessing.RewriteProtection; got != "strict" {
+		t.Fatalf("legacy RewriteProtection = %q, want strict", got)
+	}
+
+	// 3. 保存 balanced 并重启恢复
+	p := mgrLegacy.GetPreferences()
+	p.TextProcessing.RewriteProtection = "balanced"
+	saved, err := mgrLegacy.SavePreferences(p)
+	if err != nil {
+		t.Fatalf("SavePreferences(balanced) failed: %v", err)
+	}
+	if saved.TextProcessing.RewriteProtection != "balanced" {
+		t.Fatalf("saved RewriteProtection = %q, want balanced", saved.TextProcessing.RewriteProtection)
+	}
+	mgrReloaded, err := NewManager(dir)
+	if err != nil {
+		t.Fatalf("NewManager reload balanced failed: %v", err)
+	}
+	if got := mgrReloaded.GetPreferences().TextProcessing.RewriteProtection; got != "balanced" {
+		t.Fatalf("reloaded RewriteProtection = %q, want balanced", got)
+	}
+
+	// 4. 旧偏好保存（缺 rewriteProtection 字段，即空值）不可误重置已选 balanced
+	legacySave := mgrReloaded.GetPreferences()
+	legacySave.General.Language = "en"
+	legacySave.TextProcessing.RewriteProtection = ""
+	savedLegacy, err := mgrReloaded.SavePreferences(legacySave)
+	if err != nil {
+		t.Fatalf("SavePreferences(missing rewriteProtection) failed: %v", err)
+	}
+	if savedLegacy.TextProcessing.RewriteProtection != "balanced" {
+		t.Fatalf("legacy save overwrote balanced to %q", savedLegacy.TextProcessing.RewriteProtection)
+	}
+	if got := mgrReloaded.GetPreferences().TextProcessing.RewriteProtection; got != "balanced" {
+		t.Fatalf("mgr RewriteProtection after legacy save = %q, want balanced", got)
+	}
+
+	// 5. 显式切回 strict 可正常生效
+	backStrict := mgrReloaded.GetPreferences()
+	backStrict.TextProcessing.RewriteProtection = "strict"
+	savedStrict, err := mgrReloaded.SavePreferences(backStrict)
+	if err != nil {
+		t.Fatalf("SavePreferences(strict) failed: %v", err)
+	}
+	if savedStrict.TextProcessing.RewriteProtection != "strict" {
+		t.Fatalf("saved strict = %q, want strict", savedStrict.TextProcessing.RewriteProtection)
+	}
+
+	// 5b. 显式保存 off 并重启重读；旧偏好缺字段不覆盖 off
+	offPrefs := mgrReloaded.GetPreferences()
+	offPrefs.TextProcessing.RewriteProtection = RewriteProtectionOff
+	savedOff, err := mgrReloaded.SavePreferences(offPrefs)
+	if err != nil {
+		t.Fatalf("SavePreferences(off) failed: %v", err)
+	}
+	if savedOff.TextProcessing.RewriteProtection != RewriteProtectionOff {
+		t.Fatalf("saved RewriteProtection = %q, want off", savedOff.TextProcessing.RewriteProtection)
+	}
+	mgrOffReloaded, err := NewManager(dir)
+	if err != nil {
+		t.Fatalf("NewManager reload off failed: %v", err)
+	}
+	if got := mgrOffReloaded.GetPreferences().TextProcessing.RewriteProtection; got != RewriteProtectionOff {
+		t.Fatalf("reloaded RewriteProtection = %q, want off", got)
+	}
+	legacyOff := mgrOffReloaded.GetPreferences()
+	legacyOff.General.Language = "zh-CN"
+	legacyOff.TextProcessing.RewriteProtection = ""
+	savedLegacyOff, err := mgrOffReloaded.SavePreferences(legacyOff)
+	if err != nil {
+		t.Fatalf("SavePreferences(missing rewriteProtection) from off failed: %v", err)
+	}
+	if savedLegacyOff.TextProcessing.RewriteProtection != RewriteProtectionOff {
+		t.Fatalf("legacy save overwrote off to %q", savedLegacyOff.TextProcessing.RewriteProtection)
+	}
+
+	// 6. 未知值拒绝（SavePreferences 与磁盘加载均拒绝）
+	bad := mgrReloaded.GetPreferences()
+	bad.TextProcessing.RewriteProtection = "loose"
+	if _, err := mgrReloaded.SavePreferences(bad); !errors.Is(err, ErrInvalidArgument) {
+		t.Fatalf("SavePreferences(unknown) err = %v, want ErrInvalidArgument", err)
+	}
+	badJSON := `{"version":1,"textProcessing":{"defaultMode":"fast","rewriteProtection":"relaxed"}}`
+	if err := os.WriteFile(filepath.Join(dir, preferencesFileName), []byte(badJSON), FilePermission); err != nil {
+		t.Fatalf("write bad json: %v", err)
+	}
+	if _, err := NewManager(dir); !errors.Is(err, ErrInvalidArgument) {
+		t.Fatalf("NewManager(unknown rewriteProtection) err = %v, want ErrInvalidArgument", err)
+	}
+}
+
+func TestD03_CaptionPunctuationPreferences(t *testing.T) {
+	dir := t.TempDir()
+	mgr, err := NewManager(dir)
+	if err != nil {
+		t.Fatalf("NewManager failed: %v", err)
+	}
+	if got := mgr.GetPreferences().Audio.CaptionPunctuation; got != "auto" {
+		t.Fatalf("default CaptionPunctuation = %q, want auto", got)
+	}
+
+	// 兼容旧配置 JSON（缺失 captionPunctuation 字段），加载时缺省为 auto
+	legacyJSON := `{"version":1,"audio":{"inputDeviceId":"","outputDeviceId":"","autoGain":false}}`
+	if err := os.WriteFile(filepath.Join(dir, preferencesFileName), []byte(legacyJSON), FilePermission); err != nil {
+		t.Fatalf("write legacy json: %v", err)
+	}
+	mgrLegacy, err := NewManager(dir)
+	if err != nil {
+		t.Fatalf("NewManager legacy reload failed: %v", err)
+	}
+	if got := mgrLegacy.GetPreferences().Audio.CaptionPunctuation; got != "auto" {
+		t.Fatalf("legacy CaptionPunctuation = %q, want auto", got)
+	}
+
+	// 合法值 raw / accurate / auto 均可保存并持久化恢复
+	for _, val := range []string{"raw", "accurate", "auto"} {
+		p := mgrLegacy.GetPreferences()
+		p.Audio.CaptionPunctuation = val
+		saved, err := mgrLegacy.SavePreferences(p)
+		if err != nil {
+			t.Fatalf("SavePreferences(%q) failed: %v", val, err)
+		}
+		if saved.Audio.CaptionPunctuation != val {
+			t.Fatalf("saved CaptionPunctuation = %q, want %q", saved.Audio.CaptionPunctuation, val)
+		}
+		reloaded, err := NewManager(dir)
+		if err != nil {
+			t.Fatalf("NewManager reload(%q) failed: %v", val, err)
+		}
+		if got := reloaded.GetPreferences().Audio.CaptionPunctuation; got != val {
+			t.Fatalf("reloaded CaptionPunctuation = %q, want %q", got, val)
+		}
+	}
+
+	// 非法非空值拒绝（保存与加载均拒绝）
+	for _, badVal := range []string{"smart", "AUTO", "none", "invalid"} {
+		bad := mgrLegacy.GetPreferences()
+		bad.Audio.CaptionPunctuation = badVal
+		if _, err := mgrLegacy.SavePreferences(bad); !errors.Is(err, ErrInvalidArgument) {
+			t.Fatalf("SavePreferences(%q) err = %v, want ErrInvalidArgument", badVal, err)
+		}
+	}
+	badJSON := `{"version":1,"audio":{"captionPunctuation":"smart"}}`
+	if err := os.WriteFile(filepath.Join(dir, preferencesFileName), []byte(badJSON), FilePermission); err != nil {
+		t.Fatalf("write bad json: %v", err)
+	}
+	if _, err := NewManager(dir); !errors.Is(err, ErrInvalidArgument) {
+		t.Fatalf("NewManager(unknown captionPunctuation) err = %v, want ErrInvalidArgument", err)
+	}
+}

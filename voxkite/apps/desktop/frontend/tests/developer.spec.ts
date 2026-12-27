@@ -291,7 +291,7 @@ describe('Voxkite Desktop V2 UI08/UI08b DeveloperPage (D08)', () => {
     )
   })
 
-  it('展示全部 6 张 API 样例（含 LLM 改写与 Zipformer 流式识别）及端口顺延与自定义配置', async () => {
+  it('展示全部 9 张 API 样例（含英文文章对齐、LLM 改写与 Zipformer 流式识别）及端口顺延与自定义配置', async () => {
     const devBridge = createMockDeveloperBridge({
       getEndpointInfo: vi.fn(async () => ({
         endpoint: 'http://127.0.0.1:9982',
@@ -340,10 +340,11 @@ describe('Voxkite Desktop V2 UI08/UI08b DeveloperPage (D08)', () => {
     await flushPromises()
     expect(devBridge.setServicePort).toHaveBeenCalledWith(0)
 
-    // 3. API 测试页签展示全部 8 张样例卡片，验证 /v1/text/rewrite、/v1/chat/completions、/v1/responses 与 WS /v1/realtime
+    // 3. API 测试页签展示全部 9 张样例卡片，验证英文文章对齐、/v1/text/rewrite、/v1/chat/completions、/v1/responses 与 WS /v1/realtime
     await wrapper.get('[data-testid="dev-tab-api"]').trigger('click')
     const endpointKeys = [
       'transcriptions',
+      'alignments',
       'speech',
       'normalize',
       'rewrite',
@@ -486,6 +487,219 @@ describe('Voxkite Desktop V2 UI08/UI08b DeveloperPage (D08)', () => {
     expect(wrapper.get('[data-testid="api-doc-response"]').text()).toContain('vector_space_id')
     expect(wrapper.html()).not.toContain('raw-inf-secret-token')
     expect(wrapper.html()).not.toContain('raw-adm-secret-token')
+  })
+
+  it('API 示例紧随转写新增英文文章对齐：动态地址、参数与响应标注、四语言可执行请求且 file 最后、复制', async () => {
+    const customEndpoint = 'http://127.0.0.1:19876'
+    const devBridge = createMockDeveloperBridge({
+      getEndpointInfo: vi.fn(async () => ({
+        endpoint: customEndpoint,
+        connState: 'connected' as const,
+        ownership: 'managed' as const,
+        externalAccess: true,
+        loopbackOnly: true,
+        preferredPort: 19876,
+        actualPort: 19876,
+        accessMode: 'loopback_external' as const,
+        accessSummary: '已开启本机 loopback 外部开发端口'
+      }))
+    })
+    const writeTextMock = vi.fn(async (_text: string) => {})
+    Object.defineProperty(navigator, 'clipboard', {
+      value: { writeText: writeTextMock },
+      configurable: true
+    })
+
+    const { wrapper } = await mountDeveloperPage(devBridge, 'zh-CN')
+    await wrapper.get('[data-testid="dev-tab-api"]').trigger('click')
+
+    const endpointKeys = wrapper
+      .findAll('[data-testid^="api-endpoint-"]')
+      .map((btn) => btn.attributes('data-testid'))
+    const transcriptionIndex = endpointKeys.indexOf('api-endpoint-transcriptions')
+    expect(transcriptionIndex).toBeGreaterThanOrEqual(0)
+    expect(endpointKeys.indexOf('api-endpoint-alignments')).toBe(transcriptionIndex + 1)
+    expect(wrapper.get('[data-testid="api-endpoint-alignments"]').text()).toContain('英文文章对齐')
+
+    await wrapper.get('[data-testid="api-endpoint-alignments"]').trigger('click')
+    const doc = wrapper.get('[data-testid="api-doc-panel"]')
+    expect(doc.get('[data-testid="api-doc-method"]').text()).toBe('POST')
+    expect(doc.get('[data-testid="api-doc-url"]').text()).toBe(
+      `${customEndpoint}/v1/audio/alignments`
+    )
+    expect(doc.get('[data-testid="api-doc-scope"]').text()).toContain('inference')
+    expect(doc.get('[data-testid="api-doc-model"]').text()).toContain('parakeet-tdt-0.6b-v3-int8')
+
+    const paramRows = doc
+      .findAll('[data-testid="api-doc-params"] tbody tr')
+      .map((row) => row.findAll('td')[0].text())
+    expect(paramRows).toEqual(['model', 'text', 'language', 'file'])
+    const zhTextDesc = doc
+      .findAll('[data-testid="api-doc-params"] tbody tr')[1]
+      .findAll('td')[3]
+      .text()
+    expect(zhTextDesc).toContain('65536 UTF-8 字节')
+    expect(zhTextDesc).toContain('4096 词')
+
+    const docText = doc.text()
+    expect(docText).toContain('英语原文')
+    expect(docText).toContain('PCM16 WAV')
+    expect(docText).toContain('16 kHz 单声道')
+    expect(docText).toContain('可配置')
+    expect(docText).toContain('秒')
+    expect(docText).toContain('Unicode')
+    expect(docText).toContain('码点')
+    expect(docText).toContain('null')
+    expect(docText).toContain('coverage')
+    expect(docText).toContain('播放时跳过 null')
+    expect(docText).toContain('start <= currentTime < end')
+    expect(docText).toContain('[start_char,end_char)')
+    expect(docText).not.toContain('32 MiB')
+    expect(doc.findAll('ol li').length).toBeLessThanOrEqual(3)
+    expect(docText).toContain('400')
+    expect(docText).toContain('415')
+    expect(docText).toContain('422')
+    expect(docText).toContain('UNSUPPORTED')
+    const response = doc.get('[data-testid="api-doc-response"]').text()
+    expect(response).toContain('"text": "The sun was rising over the lake."')
+    expect(response).toContain('"start_char": 0')
+    expect(response).toContain('"start": null')
+    expect(response).toContain('"coverage"')
+    expect(doc.html()).not.toContain('raw-inf-secret-token')
+
+    for (const lang of ['curl', 'go', 'python', 'javascript'] as const) {
+      await wrapper.get(`[data-testid="snippet-lang-${lang}"]`).trigger('click')
+      const code = wrapper.get('[data-testid="api-snippet-code"]').text()
+      expect(code).toContain(`${customEndpoint}/v1/audio/alignments`)
+      expect(code).toContain('<YOUR_INFERENCE_TOKEN>')
+      expect(code).toContain('parakeet-tdt-0.6b-v3-int8')
+      expect(code).toContain('The sun was rising over the lake.')
+      expect(code).toContain('language')
+      expect(code).not.toContain('raw-inf-secret-token')
+      expect(code).not.toContain('raw-adm-secret-token')
+      if (lang === 'curl') {
+        expect(code.startsWith('curl ')).toBe(true)
+        expect(code.trimStart().startsWith('#')).toBe(false)
+        expect(code).toContain('-F "language=en"')
+        expect(code).toContain('-F "text=The sun was rising over the lake."')
+        expect(code).toContain('-F "file=@sample.wav"')
+        expect(code.indexOf('file=@sample.wav')).toBeGreaterThan(
+          code.indexOf('text=The sun was rising over the lake.')
+        )
+        expect(code.indexOf('file=@sample.wav')).toBeGreaterThan(code.indexOf('language=en'))
+        expect(code.indexOf('file=@sample.wav')).toBeGreaterThan(
+          code.indexOf('model=parakeet-tdt-0.6b-v3-int8')
+        )
+      } else if (lang === 'go') {
+        expect(code).toContain('WriteField("language", "en")')
+        expect(code).toContain('mime/multipart')
+        expect(code).toContain('net/http')
+        expect(code.indexOf('CreateFormFile("file"')).toBeGreaterThan(
+          code.indexOf('WriteField("text"')
+        )
+        expect(code.indexOf('CreateFormFile("file"')).toBeGreaterThan(
+          code.indexOf('WriteField("language"')
+        )
+      } else if (lang === 'python') {
+        expect(code).toContain("'language': 'en'")
+        expect(code).toContain("open('sample.wav', 'rb')")
+        expect(code.indexOf("'file'")).toBeGreaterThan(code.indexOf("'text'"))
+      } else {
+        expect(code).toContain('node:fs/promises')
+        expect(code).toContain('new Blob(')
+        expect(code).toContain("form.append('language', 'en')")
+        expect(code.indexOf("form.append('file'")).toBeGreaterThan(
+          code.indexOf("form.append('text'")
+        )
+        expect(code.match(/Array\.from\(data\.text\)/g)).toHaveLength(1)
+        expect(code.indexOf('const chars = Array.from(data.text)')).toBeLessThan(
+          code.indexOf('function highlightAt(items, currentTime)')
+        )
+        expect(code).toContain('function highlightAt(items, currentTime)')
+        expect(code).toContain('const item = items.find(')
+        expect(code).not.toContain('[...data.words, ...data.sentences]')
+        expect(code).toContain("chars.slice(item.start_char, item.end_char).join('')")
+        expect(code).toContain('highlightAt(data.words, 1.2)')
+        expect(code).toContain('highlightAt(data.sentences, 1.2)')
+        expect(code).toContain('x.start !== null && x.end !== null')
+        expect(code).toContain('x.start <= currentTime && currentTime < x.end')
+      }
+    }
+
+    await wrapper.get('[data-testid="copy-snippet-btn"]').trigger('click')
+    await flushPromises()
+    expect(writeTextMock).toHaveBeenCalledTimes(1)
+    const copied = writeTextMock.mock.calls[0][0]
+    expect(copied).toContain(`${customEndpoint}/v1/audio/alignments`)
+    expect(copied).toContain("form.append('text', 'The sun was rising over the lake.')")
+    expect(copied.indexOf("form.append('file'")).toBeGreaterThan(
+      copied.indexOf("form.append('text'")
+    )
+    expect(wrapper.get('[data-testid="copy-snippet-btn"]').text()).toContain('已复制')
+
+    await wrapper.get('[data-testid="copy-doc-url-btn"]').trigger('click')
+    await flushPromises()
+    expect(writeTextMock).toHaveBeenLastCalledWith(`${customEndpoint}/v1/audio/alignments`)
+    expect(wrapper.get('[data-testid="copy-doc-url-btn"]').text()).toContain('已复制')
+    wrapper.unmount()
+  })
+
+  it('英文文章对齐 API 示例提供英文入口、参数、错误提示与空时间/coverage 说明', async () => {
+    const devBridge = createMockDeveloperBridge()
+    const { wrapper } = await mountDeveloperPage(devBridge, 'en')
+    await wrapper.get('[data-testid="dev-tab-api"]').trigger('click')
+    expect(wrapper.get('[data-testid="api-endpoint-alignments"]').text()).toContain('Article alignment')
+
+    await wrapper.get('[data-testid="api-endpoint-alignments"]').trigger('click')
+    const doc = wrapper.get('[data-testid="api-doc-panel"]')
+    expect(doc.get('[data-testid="api-doc-url"]').text()).toBe(
+      'http://127.0.0.1:51234/v1/audio/alignments'
+    )
+    expect(doc.get('[data-testid="api-doc-model"]').text()).toContain('parakeet-tdt-0.6b-v3-int8')
+    const paramRows = doc
+      .findAll('[data-testid="api-doc-params"] tbody tr')
+      .map((row) => row.findAll('td')[0].text())
+    expect(paramRows).toEqual(['model', 'text', 'language', 'file'])
+    const enTextDesc = doc
+      .findAll('[data-testid="api-doc-params"] tbody tr')[1]
+      .findAll('td')[3]
+      .text()
+    expect(enTextDesc).toContain('65536 UTF-8 bytes')
+    expect(enTextDesc).toContain('4096 words')
+
+    const text = doc.text()
+    expect(text).toContain('English article')
+    expect(text).toContain('must be the last part')
+    expect(text).toContain('PCM16 WAV')
+    expect(text).toContain('16 kHz mono')
+    expect(text).toContain('configurable')
+    expect(text).toContain('seconds')
+    expect(text).toContain('Unicode code point')
+    expect(text).toContain('null')
+    expect(text).toContain('coverage')
+    expect(text).toContain('skip null')
+    expect(text).toContain('start <= currentTime < end')
+    expect(text).toContain('[start_char,end_char)')
+    expect(text).toContain('Array.from(text).slice(')
+    expect(text).not.toContain('32 MiB')
+    expect(doc.findAll('ol li').length).toBeLessThanOrEqual(3)
+    expect(text).toContain('400')
+    expect(text).toContain('415')
+    expect(text).toContain('422')
+    expect(text).toContain('UNSUPPORTED')
+    const response = doc.get('[data-testid="api-doc-response"]').text()
+    expect(response).toContain('"start": null')
+    expect(response).toContain('"coverage"')
+
+    for (const lang of ['curl', 'go', 'python', 'javascript'] as const) {
+      await wrapper.get(`[data-testid="snippet-lang-${lang}"]`).trigger('click')
+      const code = wrapper.get('[data-testid="api-snippet-code"]').text()
+      expect(code).toContain('http://127.0.0.1:51234/v1/audio/alignments')
+      expect(code).toContain('<YOUR_INFERENCE_TOKEN>')
+      expect(code).toContain('parakeet-tdt-0.6b-v3-int8')
+      expect(code).toContain('The sun was rising over the lake.')
+      expect(code).not.toContain('raw-inf-secret-token')
+    }
   })
 
   it('D08 B11 普通页脚不常驻端口/Daemon/托管，侧栏单一服务入口保留简短健康状态并打开已有详情', async () => {

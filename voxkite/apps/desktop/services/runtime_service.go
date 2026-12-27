@@ -14,6 +14,9 @@ import (
 	"sync"
 	"syscall"
 	"time"
+
+	"github.com/ipadroid/voxkite/apps/desktop/preferences"
+	"github.com/ipadroid/voxkite/internal/wake"
 )
 
 // DiscoveryCandidate 允许配置或测试指定额外的服务发现端点。
@@ -201,25 +204,30 @@ func defaultModelCacheDir() string {
 const metricNotifyInterval = time.Second
 
 type managedPerformance struct {
-	profile      string
-	enabled      bool
-	seconds      int
-	keep         bool
-	restricted   bool
-	cleanupModel string
+	profile           string
+	enabled           bool
+	seconds           int
+	keep              bool
+	restricted        bool
+	cleanupModel      string
+	rewriteProtection string
 }
 
 // RuntimeService 管理桌面端与 Voxkite Daemon 的连接、单飞启动、生命周期与健康快照。
 type RuntimeService struct {
+	modelTransitions sync.Map
 	// 外部连接期间保存的值只在真正创建新受管进程时消费，由 opMu 保护。
 	pendingPerformance *managedPerformance
 	// localParakeetActive 仅当本次受管进程以显式授权配置启动成功时为真（受 mu 保护）；
 	// 不得由标记文件存在推导，重连仅采用通过身份校验的受管进程启动记录。
 	restrictModelStartup bool
 	cleanupModel         string
+	rewriteProtection    string
 	allowLocalUnverified bool
 	localParakeetActive  bool
 	cfg                  RuntimeConfig
+	catalog              *catalogUpdater
+	managedCatalogPath   string // Launch metadata only. Never use it to load a file.
 
 	opMu sync.Mutex // 串行化启停/连接/重启等生命周期变更事务
 
@@ -229,6 +237,7 @@ type RuntimeService struct {
 	cmdDone     chan struct{}
 	tokenFile   string
 	snapshot    RuntimeSnapshot
+	wake        *wakeController
 	monitorStop context.CancelFunc
 
 	// 状态推送限频基线（受 mu 保护）：与上次已通知值比较，避免仅 CollectedAt 变化反复推送，
@@ -247,9 +256,15 @@ type RuntimeService struct {
 
 // NewRuntimeService 构造 RuntimeService 实例。
 func NewRuntimeService(cfg RuntimeConfig) *RuntimeService {
+	return newRuntimeService(cfg, catalogPublisherKey)
+}
+
+func newRuntimeService(cfg RuntimeConfig, publisher string) *RuntimeService {
 	norm := cfg.withDefaults()
+	catalog := newCatalogUpdater(norm.CatalogPath, norm.DataDir, publisher)
+	norm.CatalogPath = catalog.launchPath()
 	return &RuntimeService{
-		cfg: norm,
+		cfg: norm, catalog: catalog,
 		snapshot: RuntimeSnapshot{
 			Epoch:              1,
 			ConnState:          ConnDisconnected,
@@ -286,9 +301,14 @@ func (s *RuntimeService) SetStatusCallback(cb func(RuntimeSnapshot)) {
 func (s *RuntimeService) SetPreferenceService(p *PreferenceService) {
 	s.mu.Lock()
 	s.cfg.Preferences = p
+	if p != nil {
+		p.runtime = s
+	}
 	if p != nil && p.mgr != nil {
-		s.restrictModelStartup = p.mgr.GetPreferences().Performance.RestrictModelStartup
-		s.cleanupModel = p.mgr.GetPreferences().Audio.LLMModel
+		prefs := p.mgr.GetPreferences()
+		s.restrictModelStartup = prefs.Performance.RestrictModelStartup
+		s.cleanupModel = prefs.Audio.LLMModel
+		s.rewriteProtection = normalizeRewriteProtection(prefs.TextProcessing.RewriteProtection)
 	}
 	s.mu.Unlock()
 }
@@ -352,11 +372,15 @@ func (s *RuntimeService) ApplyPerformancePreferences(profile string, idleEnabled
 	s.mu.RLock()
 	prevRestricted := s.restrictModelStartup
 	prevCleanup := s.cleanupModel
+	prevProtection := normalizeRewriteProtection(s.rewriteProtection)
 	cleanup := prevCleanup
 	restricted := prevRestricted
+	protection := prevProtection
 	if p := s.cfg.Preferences; p != nil && p.mgr != nil {
-		restricted = p.mgr.GetPreferences().Performance.RestrictModelStartup
-		cleanup = p.mgr.GetPreferences().Audio.LLMModel
+		prefs := p.mgr.GetPreferences()
+		restricted = prefs.Performance.RestrictModelStartup
+		cleanup = prefs.Audio.LLMModel
+		protection = normalizeRewriteProtection(prefs.TextProcessing.RewriteProtection)
 	}
 	prevProfile := s.cfg.PerformanceProfile
 	prevEnabled := idleUnloadEnabledValue(s.cfg.IdleUnloadEnabled)
@@ -367,16 +391,17 @@ func (s *RuntimeService) ApplyPerformancePreferences(profile string, idleEnabled
 	s.mu.RUnlock()
 
 	s.pendingPerformance = nil
-	if prevProfile == profile && prevEnabled == idleEnabled && prevSeconds == idleSeconds && prevKeep == keepResident && prevRestricted == restricted && prevCleanup == cleanup {
+	if prevProfile == profile && prevEnabled == idleEnabled && prevSeconds == idleSeconds && prevKeep == keepResident && prevRestricted == restricted && prevCleanup == cleanup && prevProtection == protection {
 		return s.Snapshot(), nil
 	}
 
-	apply := func(p string, enabled bool, seconds int, keep, restrict bool, llm string) {
+	apply := func(p string, enabled bool, seconds int, keep, restrict bool, llm, prot string) {
 
 		enabledCopy := enabled
 		s.mu.Lock()
 		s.restrictModelStartup = restrict
 		s.cleanupModel = llm
+		s.rewriteProtection = normalizeRewriteProtection(prot)
 		s.cfg.PerformanceProfile = p
 		s.cfg.IdleUnloadEnabled = &enabledCopy
 		s.cfg.IdleUnloadSeconds = seconds
@@ -387,7 +412,7 @@ func (s *RuntimeService) ApplyPerformancePreferences(profile string, idleEnabled
 	}
 
 	if ownership == OwnershipExternal {
-		s.pendingPerformance = &managedPerformance{profile, idleEnabled, idleSeconds, keepResident, restricted, cleanup}
+		s.pendingPerformance = &managedPerformance{profile, idleEnabled, idleSeconds, keepResident, restricted, cleanup, protection}
 		return s.Snapshot(), nil
 	}
 
@@ -395,20 +420,20 @@ func (s *RuntimeService) ApplyPerformancePreferences(profile string, idleEnabled
 		// 仅档位名变化（Core 不据此调整）或等价映射时只更新已保存值，不无谓重启。
 		prevModelIdle, prevLLMIdle := managedIdleTimeouts(prevEnabled, prevSeconds, prevKeep)
 		nextModelIdle, nextLLMIdle := managedIdleTimeouts(idleEnabled, idleSeconds, keepResident)
-		if prevModelIdle == nextModelIdle && prevLLMIdle == nextLLMIdle && prevKeep == keepResident && prevRestricted == restricted && prevCleanup == cleanup {
-			apply(profile, idleEnabled, idleSeconds, keepResident, restricted, cleanup)
+		if prevModelIdle == nextModelIdle && prevLLMIdle == nextLLMIdle && prevKeep == keepResident && prevRestricted == restricted && prevCleanup == cleanup && prevProtection == protection {
+			apply(profile, idleEnabled, idleSeconds, keepResident, restricted, cleanup, protection)
 			return s.Snapshot(), nil
 		}
 		toReload := s.collectModelsToReloadLocked()
 		if _, err := s.stopManagedLocked(false); err != nil {
 			return s.Snapshot(), err
 		}
-		apply(profile, idleEnabled, idleSeconds, keepResident, restricted, cleanup)
+		apply(profile, idleEnabled, idleSeconds, keepResident, restricted, cleanup, protection)
 		ctx, cancel := context.WithTimeout(context.Background(), s.cfg.StartupTimeout)
 		defer cancel()
 		snap, err := s.startManagedLocked(ctx, extAccess)
 		if err != nil {
-			apply(prevProfile, prevEnabled, prevSeconds, prevKeep, prevRestricted, prevCleanup)
+			apply(prevProfile, prevEnabled, prevSeconds, prevKeep, prevRestricted, prevCleanup, prevProtection)
 			err = s.restoreManagedLocked(extAccess, err)
 			return s.Snapshot(), err
 		}
@@ -418,7 +443,7 @@ func (s *RuntimeService) ApplyPerformancePreferences(profile string, idleEnabled
 		return snap, nil
 	}
 
-	apply(profile, idleEnabled, idleSeconds, keepResident, restricted, cleanup)
+	apply(profile, idleEnabled, idleSeconds, keepResident, restricted, cleanup, protection)
 	return s.Snapshot(), nil
 }
 
@@ -760,8 +785,12 @@ func (s *RuntimeService) connectLocked(ctx context.Context) (RuntimeSnapshot, er
 	s.mu.Lock()
 	s.client = found.client
 	s.tokenFile = found.tokenFile
+	s.managedCatalogPath = found.catalogPath
 	s.allowLocalUnverified = found.allowLocalUnverified
 	s.localParakeetActive = found.localParakeetActive
+	if found.ownership == OwnershipManaged {
+		s.rewriteProtection = normalizeRewriteProtection(found.rewriteProtection)
+	}
 	s.snapshot.Ownership = found.ownership
 	s.snapshot.Endpoint = found.client.Endpoint()
 	s.snapshot.ExternalAccess = found.externalAccess
@@ -801,9 +830,13 @@ func (s *RuntimeService) startManagedLocked(ctx context.Context, externalAccess 
 		s.mu.Lock()
 		s.client = found.client
 		s.tokenFile = found.tokenFile
+		s.managedCatalogPath = found.catalogPath
 		// 仅恢复通过身份检查的受管进程的启动记录。
 		s.allowLocalUnverified = found.allowLocalUnverified
 		s.localParakeetActive = found.localParakeetActive
+		if found.ownership == OwnershipManaged {
+			s.rewriteProtection = normalizeRewriteProtection(found.rewriteProtection)
+		}
 		s.snapshot.Ownership = found.ownership
 		s.snapshot.Endpoint = found.client.Endpoint()
 		s.snapshot.ExternalAccess = found.externalAccess
@@ -857,6 +890,7 @@ func (s *RuntimeService) startManagedLocked(ctx context.Context, externalAccess 
 
 	s.mu.RLock()
 	cleanup := s.cleanupModel
+	protection := normalizeRewriteProtection(s.rewriteProtection)
 	restricted := s.restrictModelStartup
 	keepResident := s.cfg.KeepModelsResident
 	idleEnabled := idleUnloadEnabledValue(s.cfg.IdleUnloadEnabled)
@@ -866,6 +900,7 @@ func (s *RuntimeService) startManagedLocked(ctx context.Context, externalAccess 
 	if pending := s.pendingPerformance; pending != nil {
 		restricted = pending.restricted
 		cleanup = pending.cleanupModel
+		protection = normalizeRewriteProtection(pending.rewriteProtection)
 		idleEnabled, idleSeconds, keepResident = pending.enabled, pending.seconds, pending.keep
 	}
 	args := []string{
@@ -876,7 +911,7 @@ func (s *RuntimeService) startManagedLocked(ctx context.Context, externalAccess 
 	}
 	localParakeet := readLocalParakeetAuthorization(s.cfg.DataDir)
 	modelIdle, llmIdle := managedIdleTimeouts(idleEnabled, idleSeconds, keepResident)
-	cfgPath, cfgErr := writeManagedServeConfigWithTimeoutsParakeet(s.cfg.DataDir, modelIdle, llmIdle, s.GetModelCacheDir(), localParakeet, restricted, cleanup)
+	cfgPath, cfgErr := writeManagedServeConfigWithProtection(s.cfg.DataDir, modelIdle, llmIdle, s.GetModelCacheDir(), localParakeet, restricted, cleanup, protection)
 	if cfgErr != nil {
 		se := &ServiceError{Code: "INTERNAL", Message: "生成受管服务配置失败", Detail: cfgErr.Error()}
 		s.setConnState(ConnError, se)
@@ -940,7 +975,9 @@ func (s *RuntimeService) startManagedLocked(ctx context.Context, externalAccess 
 		client.cleanupModel = defaultCleanupModel(s.GetModelCacheDir())
 	}
 	state := ManagedRuntimeState{
+		CatalogPath:          s.cfg.CatalogPath,
 		CleanupModel:         client.cleanupModel,
+		RewriteProtection:    protection,
 		AllowLocalUnverified: !restricted, LocalParakeetActive: localParakeet,
 		PID:            cmd.Process.Pid,
 		Endpoint:       endpoint,
@@ -960,9 +997,11 @@ func (s *RuntimeService) startManagedLocked(ctx context.Context, externalAccess 
 	s.cmd = cmd
 	s.cmdDone = cmdDone
 	s.tokenFile = tokenFile
+	s.managedCatalogPath = state.CatalogPath
 	if pending := s.pendingPerformance; pending != nil {
 		s.restrictModelStartup = pending.restricted
 		s.cleanupModel = pending.cleanupModel
+		s.rewriteProtection = normalizeRewriteProtection(pending.rewriteProtection)
 		s.cfg.PerformanceProfile = pending.profile
 		s.cfg.IdleUnloadEnabled = &pending.enabled
 		s.cfg.IdleUnloadSeconds = pending.seconds
@@ -1183,21 +1222,40 @@ func (s *RuntimeService) ReleaseIdleModels() (ReleaseIdleResult, error) {
 			res.Errors[m.ID] = err.Error()
 			continue
 		}
-		if st.State != "loaded" {
+		if isBusyState(st.State) {
+			res.Skipped[m.ID] = fmt.Sprintf("模型处于 %s 状态，暂不卸载", st.State)
+			continue
+		}
+		if !isLoadedState(st.State) {
 			continue
 		}
 		if st.RefCount > 0 {
 			res.Skipped[m.ID] = fmt.Sprintf("正在被 %d 个任务占用", st.RefCount)
 			continue
 		}
-		if _, err := client.UnloadModel(ctx, m.ID); err != nil {
-			res.Errors[m.ID] = err.Error()
+		// Admin unload 在返回 202 前已同步完成，失败直接返回 HTTP 错误；
+		// 仍校验 operation_id，避免把不完整响应误报为成功。
+		if _, busy := s.modelTransitions.LoadOrStore(m.ID, struct{}{}); busy {
+			res.Skipped[m.ID] = modelTransitionBusy().Message
+			continue
+		}
+		opID, err := client.UnloadModel(ctx, m.ID)
+		s.modelTransitions.Delete(m.ID)
+		if err != nil {
+			res.Errors[m.ID] = modelActionError(m.Task, err).Error()
+			continue
+		}
+		if strings.TrimSpace(opID) == "" {
+			res.Errors[m.ID] = "服务端未返回有效的卸载操作 ID"
 			continue
 		}
 		res.Released = append(res.Released, m.ID)
 	}
 
-	_, _ = s.refreshSnapshot(ctx)
+	// 卸载已完成，使用独立有限超时刷新快照，避免被前序请求耗尽时限。
+	refreshCtx, cancelRefresh := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancelRefresh()
+	_, _ = s.refreshSnapshot(refreshCtx)
 	return res, nil
 }
 
@@ -1269,6 +1327,7 @@ func (s *RuntimeService) ShutdownUI(stopManaged bool) {
 func (s *RuntimeService) monitorTick(ctx context.Context) {
 	s.mu.RLock()
 	client := s.client
+	startEpoch := s.snapshot.Epoch
 	prevConn := s.snapshot.ConnState
 	ownership := s.snapshot.Ownership
 	s.mu.RUnlock()
@@ -1281,6 +1340,9 @@ func (s *RuntimeService) monitorTick(ctx context.Context) {
 	defer cancel()
 
 	if _, err := s.refreshSnapshot(probeCtx); err != nil {
+		if errors.Is(err, errStaleSnapshot) {
+			return
+		}
 		// 断开或异常退出：立即标记为 reconnecting（或 disconnected），推送状态，绝不崩溃
 		nextState := ConnReconnecting
 		if ownership == OwnershipNone {
@@ -1292,6 +1354,10 @@ func (s *RuntimeService) monitorTick(ctx context.Context) {
 				se = &ServiceError{Code: "UNAVAILABLE", Message: "与本地 AI 服务的连接已断开", Retryable: true, Detail: err.Error()}
 			}
 			s.mu.Lock()
+			if ctx.Err() != nil || s.client != client || s.snapshot.Epoch != startEpoch || s.snapshot.ConnState == nextState {
+				s.mu.Unlock()
+				return
+			}
 			s.snapshot.Healthy = false
 			s.snapshot.Ready = false
 			s.snapshot.ConnState = nextState
@@ -1305,11 +1371,25 @@ func (s *RuntimeService) monitorTick(ctx context.Context) {
 			}
 		} else {
 			// 尝试重连恢复（如外部服务重启或同端点恢复）
+			s.mu.RLock()
+			stale := ctx.Err() != nil || s.client != client || s.snapshot.Epoch != startEpoch
+			s.mu.RUnlock()
+			if stale {
+				return
+			}
 			if found, ok := discoverExistingDaemon(probeCtx, s.cfg); ok {
 				s.mu.Lock()
+				if ctx.Err() != nil || s.client != client || s.snapshot.Epoch != startEpoch {
+					s.mu.Unlock()
+					return
+				}
 				s.client = found.client
+				s.managedCatalogPath = found.catalogPath
 				s.allowLocalUnverified = found.allowLocalUnverified
 				s.localParakeetActive = found.localParakeetActive
+				if found.ownership == OwnershipManaged {
+					s.rewriteProtection = normalizeRewriteProtection(found.rewriteProtection)
+				}
 				s.snapshot.Ownership = found.ownership
 				s.snapshot.Endpoint = found.client.Endpoint()
 				s.snapshot.PID = found.pid
@@ -1324,6 +1404,10 @@ func (s *RuntimeService) monitorTick(ctx context.Context) {
 	// 若之前处于断开/重连状态，恢复连接时递增 epoch 通知前端重拉全量快照
 	if prevConn != ConnConnected {
 		s.mu.Lock()
+		if ctx.Err() != nil || s.client != client || s.snapshot.Epoch != startEpoch || s.snapshot.ConnState != ConnConnected {
+			s.mu.Unlock()
+			return
+		}
 		s.snapshot.Epoch++
 		snap := s.cloneSnapshotLocked()
 		cb := s.cfg.OnStatusChange
@@ -1334,6 +1418,8 @@ func (s *RuntimeService) monitorTick(ctx context.Context) {
 	}
 }
 
+var errStaleSnapshot = errors.New("stale snapshot refresh")
+
 func (s *RuntimeService) currentSnapshot() RuntimeSnapshot {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
@@ -1343,6 +1429,7 @@ func (s *RuntimeService) currentSnapshot() RuntimeSnapshot {
 func (s *RuntimeService) refreshSnapshot(ctx context.Context) (RuntimeSnapshot, error) {
 	s.mu.RLock()
 	client := s.client
+	startEpoch := s.snapshot.Epoch
 	s.mu.RUnlock()
 
 	if client == nil {
@@ -1350,13 +1437,27 @@ func (s *RuntimeService) refreshSnapshot(ctx context.Context) (RuntimeSnapshot, 
 	}
 
 	if err := client.ProbeHealth(ctx); err != nil {
-		return s.currentSnapshot(), err
+		s.mu.RLock()
+		stale := s.client != client || s.snapshot.Epoch != startEpoch
+		snap := s.cloneSnapshotLocked()
+		s.mu.RUnlock()
+		if stale {
+			return snap, errStaleSnapshot
+		}
+		return snap, err
 	}
 	ready := client.ProbeReady(ctx) == nil
 
 	models, err := client.ListModels(ctx)
 	if err != nil {
-		return s.currentSnapshot(), err
+		s.mu.RLock()
+		stale := s.client != client || s.snapshot.Epoch != startEpoch
+		snap := s.cloneSnapshotLocked()
+		s.mu.RUnlock()
+		if stale {
+			return snap, errStaleSnapshot
+		}
+		return snap, err
 	}
 
 	loadedCount := 0
@@ -1391,7 +1492,10 @@ func (s *RuntimeService) refreshSnapshot(ctx context.Context) (RuntimeSnapshot, 
 	}
 	if res.MemoryBytes == nil {
 		s.mu.RLock()
-		pid := s.snapshot.PID
+		var pid int
+		if s.client == client && s.snapshot.Epoch == startEpoch {
+			pid = s.snapshot.PID
+		}
 		s.mu.RUnlock()
 		if pid > 0 {
 			if rss := measureProcessTreeRSS(pid); rss != nil {
@@ -1406,6 +1510,11 @@ func (s *RuntimeService) refreshSnapshot(ctx context.Context) (RuntimeSnapshot, 
 	}
 
 	s.mu.Lock()
+	if s.client != client || s.snapshot.Epoch != startEpoch {
+		snap := s.cloneSnapshotLocked()
+		s.mu.Unlock()
+		return snap, errStaleSnapshot
+	}
 	prevState := s.snapshot.ConnState
 	prevReady := s.snapshot.Ready
 	now := time.Now()
@@ -1429,7 +1538,7 @@ func (s *RuntimeService) refreshSnapshot(ctx context.Context) (RuntimeSnapshot, 
 		prevState != ConnConnected ||
 		s.lastNotifiedConn != ConnConnected ||
 		prevReady != ready ||
-		s.lastNotifiedLoaded != res.LoadedModels ||
+		s.lastNotifiedLoaded != snap.Resources.LoadedModels ||
 		s.lastNotifiedTasks != res.ActiveTasks ||
 		s.lastNotifiedLeases != res.AudioBudget.ActiveLeases
 	shouldNotify := structuralChanged ||
@@ -1442,7 +1551,7 @@ func (s *RuntimeService) refreshSnapshot(ctx context.Context) (RuntimeSnapshot, 
 		s.lastNotifyAt = now
 		s.lastNotifyValid = true
 		s.lastNotifiedConn = ConnConnected
-		s.lastNotifiedLoaded = res.LoadedModels
+		s.lastNotifiedLoaded = snap.Resources.LoadedModels
 		s.lastNotifiedTasks = res.ActiveTasks
 		s.lastNotifiedLeases = res.AudioBudget.ActiveLeases
 		s.lastNotifiedUsed = res.AudioBudget.UsedBytes
@@ -1497,6 +1606,9 @@ func deriveCapabilities(models []ModelResidencyInfo) CapabilitySet {
 	caps := defaultUnknownCapabilities()
 	byTask := map[string][]ModelResidencyInfo{}
 	for _, m := range models {
+		if m.Task == "asr" && isStreamingOnlyModelInfo(m) {
+			continue
+		}
 		byTask[m.Task] = append(byTask[m.Task], m)
 	}
 
@@ -1562,6 +1674,20 @@ func (s *RuntimeService) cloneSnapshotLocked() RuntimeSnapshot {
 	}
 	if s.snapshot.Models != nil {
 		cp.Models = append([]ModelResidencyInfo(nil), s.snapshot.Models...)
+	}
+	// Project a running desktop listener only into the UI copy. The daemon's
+	// restart list, model selection and idle release must never own this process.
+	if s.wake != nil && cp.Ownership == OwnershipManaged && cp.ConnState == ConnConnected {
+		s.wake.mu.RLock()
+		listening := s.wake.status.Phase == "listening"
+		s.wake.mu.RUnlock()
+		if listening {
+			cp.Models = append(cp.Models, ModelResidencyInfo{
+				ID: wake.ModelID, Version: wake.Version, Provider: "sherpa-onnx", Task: AbilityKWS,
+				State: "READY", RefCount: 1, Capabilities: []string{"zh", "en"},
+			})
+			cp.Resources.LoadedModels++
+		}
 	}
 	if s.snapshot.Resources.AudioBudget.ByCategory != nil {
 		m := make(map[string]int64, len(s.snapshot.Resources.AudioBudget.ByCategory))
@@ -1674,7 +1800,7 @@ func (s *RuntimeService) collectModelsToReloadLocked() []string {
 		if prefs, err := prefSvc.GetPreferences(); err == nil {
 			for _, id := range prefs.General.AutoLoadModels {
 				id = strings.TrimSpace(id)
-				if id == "" {
+				if id == "" || id == wake.ModelID {
 					continue
 				}
 				if _, ok := seen[id]; !ok {
@@ -1801,15 +1927,55 @@ func writeManagedServeConfigWithTimeouts(dataDir string, idleTimeout string, llm
 	return writeManagedServeConfigWithTimeoutsParakeet(dataDir, idleTimeout, llmIdleUnload, modelCacheDir, false, false)
 }
 
+func normalizeRewriteProtection(v string) string {
+	switch strings.TrimSpace(v) {
+	case preferences.RewriteProtectionBalanced:
+		return preferences.RewriteProtectionBalanced
+	case preferences.RewriteProtectionOff:
+		return preferences.RewriteProtectionOff
+	default:
+		return preferences.RewriteProtectionStrict
+	}
+}
+
+// managedRewriteProtection reads the rewrite protection policy actually applied
+// to the currently connected managed service. It only acquires the runtime read
+// lock and never probes or mutates state. External, stopped, disconnected or
+// unrecognized states report ok=false so callers keep conservative behavior.
+func (s *RuntimeService) managedRewriteProtection() (string, bool) {
+	if s == nil {
+		return "", false
+	}
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	if s.snapshot.Ownership != OwnershipManaged || s.snapshot.ConnState != ConnConnected {
+		return "", false
+	}
+	switch strings.TrimSpace(s.rewriteProtection) {
+	case preferences.RewriteProtectionStrict, preferences.RewriteProtectionBalanced, preferences.RewriteProtectionOff:
+		return normalizeRewriteProtection(s.rewriteProtection), true
+	default:
+		return "", false
+	}
+}
+
 func writeManagedServeConfigWithTimeoutsParakeet(dataDir string, idleTimeout string, llmIdleUnload string, modelCacheDir string, localParakeet, restricted bool, selected ...string) (string, error) {
+	selectedModel := ""
+	if len(selected) > 0 {
+		selectedModel = selected[0]
+	}
+	return writeManagedServeConfigWithProtection(dataDir, idleTimeout, llmIdleUnload, modelCacheDir, localParakeet, restricted, selectedModel, preferences.RewriteProtectionStrict)
+}
+
+func writeManagedServeConfigWithProtection(dataDir string, idleTimeout string, llmIdleUnload string, modelCacheDir string, localParakeet, restricted bool, selectedModel, rewriteProtection string) (string, error) {
 	if err := os.MkdirAll(dataDir, 0o700); err != nil {
 		return "", fmt.Errorf("create managed config dir: %w", err)
 	}
 	cleanupModel := defaultCleanupModel(modelCacheDir)
-	if len(selected) > 0 && selected[0] != "" {
-		switch selected[0] {
+	if selectedModel != "" {
+		switch selectedModel {
 		case "qwen3-0.6b-q4-k-m", "qwen3.5-0.8b-q4-k-m", "qwen2.5-0.5b-instruct-q4-k-m", "qwen3-0.6b-q8_0":
-			cleanupModel = selected[0]
+			cleanupModel = selectedModel
 		default:
 			return "", fmt.Errorf("unsupported cleanup model")
 		}
@@ -1821,6 +1987,16 @@ func writeManagedServeConfigWithTimeoutsParakeet(dataDir string, idleTimeout str
 		cleanupModel,
 		llmIdleUnload,
 	)
+	switch strings.TrimSpace(rewriteProtection) {
+	case "", preferences.RewriteProtectionStrict:
+		// strict 可省略以兼容尚未升级的 Core 配置校验
+	case preferences.RewriteProtectionBalanced:
+		content += "    protection: balanced\n"
+	case preferences.RewriteProtectionOff:
+		content += "    protection: \"off\"\n"
+	default:
+		return "", fmt.Errorf("unsupported rewrite protection")
+	}
 	if localParakeet || !restricted {
 		content += "models:\n"
 	}

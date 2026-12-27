@@ -60,6 +60,12 @@ func presentHUD(s HudViewState) hudPresentation {
 		v.title = "正在润色…"
 	case "delivering":
 		v.title = "正在输入…"
+	case "draft":
+		v.title = "已取消输入，可复制正文"
+		if s.ErrorMessage != "" && !strings.HasPrefix(s.ErrorMessage, "已取消输入") {
+			v.title = "已保留原文，请核对后复制"
+		}
+		v.copyText = s.PreviewText
 	case "cancelled":
 		v.kind = "dismissed"
 		v.preview = ""
@@ -140,7 +146,7 @@ func (h *darwinHudWindow) Show(s HudViewState) {
 	if s.SessionID == "hud-preview" && h.closePreview != nil {
 		action = cgo.NewHandle(h.closePreview)
 	}
-	if h.cancel != nil && s.SessionID != "" && s.SessionID != "hud-preview" && (s.State == "preparing" || s.State == "recording" || s.State == "finalizing" || s.State == "rewriting") {
+	if h.cancel != nil && s.SessionID != "" && s.SessionID != "hud-preview" && (s.State == "preparing" || s.State == "recording" || s.State == "finalizing" || s.State == "rewriting" || s.State == "draft") {
 		cancel, id := h.cancel, s.SessionID
 		action = cgo.NewHandle(func() { cancel(id) })
 	}

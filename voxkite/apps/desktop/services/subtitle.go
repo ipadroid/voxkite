@@ -46,34 +46,56 @@ type SubtitleExportResult struct {
 	Warning           string `json:"warning,omitempty"`
 }
 
-// HasValidTimestamps 检查 segments 是否包含至少一条有效的真实起止毫秒时间戳。
-func HasValidTimestamps(segments []ASRSegment) bool {
-	return len(collectTimestampedSegments(segments)) > 0
+func isSegmentTimestampValid(seg ASRSegment) bool {
+	if seg.StartMs == nil || seg.EndMs == nil {
+		return false
+	}
+	return *seg.StartMs >= 0 && *seg.EndMs > *seg.StartMs
 }
 
-func collectTimestampedSegments(segments []ASRSegment) []ASRSegment {
-	var valid []ASRSegment
+// inspectSegments 是唯一的时间轴校验入口：
+// 忽略空白文本段；要求全部非空段均具备完整非负正时长且起点不倒退（允许相同起点与重叠）。
+// collect 为 false 时不分配分段切片，供 HasValidTimestamps 零拷贝判定。
+func inspectSegments(segments []ASRSegment, collect bool) (nonEmpty []ASRSegment, hasComplete, hasAnyPartial bool) {
+	allValid := true
+	hasNonEmpty := false
+	hasAnyField := false
+	var prevStart int64 = -1
+
 	for _, seg := range segments {
 		if strings.TrimSpace(seg.Text) == "" {
 			continue
 		}
-		if seg.StartMs == nil || seg.EndMs == nil {
+		hasNonEmpty = true
+		if collect {
+			nonEmpty = append(nonEmpty, seg)
+		}
+		if seg.StartMs != nil || seg.EndMs != nil {
+			hasAnyField = true
+		}
+		if !isSegmentTimestampValid(seg) {
+			allValid = false
 			continue
 		}
-		if *seg.StartMs < 0 || *seg.EndMs < *seg.StartMs {
-			continue
+		if prevStart >= 0 && *seg.StartMs < prevStart {
+			allValid = false
 		}
-		// 仅当存在非零跨度或有效时间偏移时才视为真实时间戳
-		if *seg.EndMs == 0 && *seg.StartMs == 0 {
-			continue
-		}
-		valid = append(valid, seg)
+		prevStart = *seg.StartMs
 	}
-	return valid
+
+	hasComplete = hasNonEmpty && allValid
+	hasAnyPartial = !hasComplete && hasNonEmpty && hasAnyField
+	return nonEmpty, hasComplete, hasAnyPartial
+}
+
+// HasValidTimestamps 检查 segments 是否全部非空段均包含完整有效的真实起止毫秒时间戳且起点有序。
+func HasValidTimestamps(segments []ASRSegment) bool {
+	_, hasComplete, _ := inspectSegments(segments, false)
+	return hasComplete
 }
 
 // FormatSubtitles 将转写分段按指定格式渲染为 TXT / Markdown / SRT / WebVTT。
-// 对于 SRT 与 WebVTT，若缺少真实时间戳则立即返回 TIMESTAMPS_UNAVAILABLE 错误，绝不伪造时间轴。
+// 对于 SRT 与 WebVTT，若缺少或存在不完整/无效时间戳则立即返回 TIMESTAMPS_UNAVAILABLE 错误，绝不伪造时间轴或漏句。
 func FormatSubtitles(req SubtitleExportRequest) (SubtitleFormatResult, error) {
 	format := normalizeSubtitleFormat(req.Format)
 	if format == "" {
@@ -83,22 +105,21 @@ func FormatSubtitles(req SubtitleExportRequest) (SubtitleFormatResult, error) {
 		}
 	}
 
-	timed := collectTimestampedSegments(req.Segments)
-	hasReal := len(timed) > 0
+	nonEmpty, hasReal, hasAnyPartial := inspectSegments(req.Segments, true)
 
 	switch format {
 	case SubtitleFormatSRT, SubtitleFormatVTT:
 		if !hasReal {
 			return SubtitleFormatResult{}, &ServiceError{
 				Code:    ErrCodeTimestampsUnavailable,
-				Message: "当前模型或音频未返回真实分段时间戳，无法导出带时间轴的 SRT/WebVTT 字幕（可改为导出 TXT 或 Markdown）",
+				Message: "当前模型或音频未返回完整有效的分段时间戳，无法导出带时间轴的 SRT/WebVTT 字幕（可改为导出 TXT 或 Markdown）",
 			}
 		}
 		var b strings.Builder
 		if format == SubtitleFormatVTT {
 			b.WriteString("WEBVTT\n\n")
 		}
-		for idx, seg := range timed {
+		for idx, seg := range nonEmpty {
 			start := formatTimestamp(*seg.StartMs, format == SubtitleFormatSRT)
 			end := formatTimestamp(*seg.EndMs, format == SubtitleFormatSRT)
 			if format == SubtitleFormatSRT {
@@ -106,7 +127,7 @@ func FormatSubtitles(req SubtitleExportRequest) (SubtitleFormatResult, error) {
 			} else {
 				fmt.Fprintf(&b, "%s --> %s\n%s\n", start, end, strings.TrimSpace(seg.Text))
 			}
-			if idx < len(timed)-1 {
+			if idx < len(nonEmpty)-1 {
 				b.WriteByte('\n')
 			}
 		}
@@ -114,7 +135,7 @@ func FormatSubtitles(req SubtitleExportRequest) (SubtitleFormatResult, error) {
 			Format:            format,
 			Content:           b.String(),
 			HasRealTimestamps: true,
-			SegmentCount:      len(timed),
+			SegmentCount:      len(nonEmpty),
 		}, nil
 
 	case SubtitleFormatMarkdown:
@@ -128,9 +149,21 @@ func FormatSubtitles(req SubtitleExportRequest) (SubtitleFormatResult, error) {
 			fmt.Fprintf(&b, "- 模型：`%s` · 模式：`%s`\n\n", nonEmptyOrUnknown(req.Model), nonEmptyOrUnknown(req.Mode))
 		}
 		var warning string
+		segCount := len(nonEmpty)
 		if hasReal {
-			for _, seg := range timed {
+			for _, seg := range nonEmpty {
 				fmt.Fprintf(&b, "- [%s - %s] %s\n", formatTimestamp(*seg.StartMs, false), formatTimestamp(*seg.EndMs, false), strings.TrimSpace(seg.Text))
+			}
+		} else if hasAnyPartial {
+			// 混合/不完整时间轴时保留所有原始非空段顺序，不使用可能不同的 FullText，且不伪造时间。
+			warning = "当前结果时间轴不完整（部分分段缺少或存在无效时间戳），已按原始分段顺序保留全部文本，未生成完整时间轴。"
+			fmt.Fprintf(&b, "> 注：%s\n\n", warning)
+			for _, seg := range nonEmpty {
+				if isSegmentTimestampValid(seg) {
+					fmt.Fprintf(&b, "- [%s - %s] %s\n", formatTimestamp(*seg.StartMs, false), formatTimestamp(*seg.EndMs, false), strings.TrimSpace(seg.Text))
+				} else {
+					fmt.Fprintf(&b, "- [无时间戳] %s\n", strings.TrimSpace(seg.Text))
+				}
 			}
 		} else {
 			warning = "当前模型或输入未返回真实分段时间戳，仅导出纯文本。"
@@ -142,7 +175,7 @@ func FormatSubtitles(req SubtitleExportRequest) (SubtitleFormatResult, error) {
 			Format:            format,
 			Content:           b.String(),
 			HasRealTimestamps: hasReal,
-			SegmentCount:      len(timed),
+			SegmentCount:      segCount,
 			Warning:           warning,
 		}, nil
 
@@ -150,13 +183,17 @@ func FormatSubtitles(req SubtitleExportRequest) (SubtitleFormatResult, error) {
 		plain := buildPlainText(req)
 		var warning string
 		if !hasReal {
-			warning = "当前结果不含真实分段时间戳，已导出纯文本。"
+			if hasAnyPartial {
+				warning = "当前结果不含完整真实分段时间戳，已导出纯文本。"
+			} else {
+				warning = "当前结果不含真实分段时间戳，已导出纯文本。"
+			}
 		}
 		return SubtitleFormatResult{
 			Format:            SubtitleFormatTXT,
 			Content:           plain,
 			HasRealTimestamps: hasReal,
-			SegmentCount:      len(timed),
+			SegmentCount:      len(nonEmpty),
 			Warning:           warning,
 		}, nil
 	}

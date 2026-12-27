@@ -6,6 +6,11 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"runtime"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -226,5 +231,176 @@ func TestNativeDiagnosticCreateWaitConcurrent(t *testing.T) {
 	wg.Wait()
 	if category != "created" || code != "none" {
 		t.Fatalf("category=%s code=%s", category, code)
+	}
+}
+
+func TestNativeDiagnosticBudgetReserve(t *testing.T) {
+	now := time.Unix(1700000000, 0)
+	if b := computeNativeBudget(now, time.Time{}, false); b.hasLimit || b.reserve != 0 {
+		t.Fatalf("expected no limit when deadline absent, got %+v", b)
+	}
+	b4m := computeNativeBudget(now, now.Add(4*time.Minute), true)
+	if !b4m.hasLimit || b4m.reserve != 10*time.Second || !b4m.deadline.Equal(now.Add(230*time.Second)) {
+		t.Fatalf("unexpected 4m budget: %+v", b4m)
+	}
+	bShort := computeNativeBudget(now, now.Add(20*time.Second), true)
+	if !bShort.hasLimit || bShort.reserve <= 0 || !bShort.deadline.After(now) || !bShort.deadline.Before(now.Add(20*time.Second)) {
+		t.Fatalf("unexpected 20s budget: %+v", bShort)
+	}
+	bTiny := computeNativeBudget(now, now.Add(500*time.Millisecond), true)
+	if !bTiny.hasLimit || bTiny.reserve <= 0 || !bTiny.deadline.After(now) || !bTiny.deadline.Before(now.Add(500*time.Millisecond)) {
+		t.Fatalf("unexpected 500ms budget: %+v", bTiny)
+	}
+	bExpired := computeNativeBudget(now, now, true)
+	if !bExpired.hasLimit || bExpired.deadline.After(now) {
+		t.Fatalf("unexpected expired budget: %+v", bExpired)
+	}
+	if got := nativeClampDuration(now, now.Add(5*time.Second), true, 240*time.Second); got != 5*time.Second {
+		t.Fatalf("expected clamped duration 5s, got %v", got)
+	}
+	if got := nativeClampDuration(now, time.Time{}, false, 240*time.Second); got != 240*time.Second {
+		t.Fatalf("expected original duration 240s when unlimited, got %v", got)
+	}
+}
+
+func TestNativeDiagnosticTranscribeDistinguishesBudgetFromRequestTimeout(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		select {
+		case <-r.Context().Done():
+		case <-time.After(200 * time.Millisecond):
+			w.WriteHeader(http.StatusOK)
+		}
+	}))
+	defer srv.Close()
+	addr := strings.TrimPrefix(srv.URL, "http://")
+
+	// 单次请求超时：总预算充足，单次请求超过 reqTimeout。
+	budgetOK, cancelOK := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancelOK()
+	_, err := nativeTranscribeRequest(budgetOK, addr, "tok", []byte("RIFF"), 30*time.Millisecond)
+	if !errors.Is(err, errNativeRequestTimeout) || errors.Is(err, errNativeBudgetExhausted) {
+		t.Fatalf("expected single-request timeout, got %v", err)
+	}
+
+	// 总预算耗尽：总预算短于单次 reqTimeout。
+	budgetShort, cancelShort := context.WithTimeout(context.Background(), 30*time.Millisecond)
+	defer cancelShort()
+	start := time.Now()
+	_, err = nativeTranscribeRequest(budgetShort, addr, "tok", []byte("RIFF"), 5*time.Second)
+	if !errors.Is(err, errNativeBudgetExhausted) || errors.Is(err, errNativeRequestTimeout) {
+		t.Fatalf("expected budget exhausted, got %v", err)
+	}
+	if elapsed := time.Since(start); elapsed > 250*time.Millisecond {
+		t.Fatalf("budget exhaustion took too long: %v", elapsed)
+	}
+
+	// 总预算已过期：立即返回总预算耗尽。
+	budgetExpired, cancelExpired := context.WithDeadline(context.Background(), time.Now().Add(-time.Second))
+	defer cancelExpired()
+	_, err = nativeTranscribeRequest(budgetExpired, addr, "tok", []byte("RIFF"), 5*time.Second)
+	if !errors.Is(err, errNativeBudgetExhausted) {
+		t.Fatalf("expected immediate budget exhausted, got %v", err)
+	}
+}
+
+func TestNativeDiagnosticWaitReadyAndMetricsRespectBudget(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/readyz" {
+			w.WriteHeader(http.StatusServiceUnavailable)
+			return
+		}
+		select {
+		case <-r.Context().Done():
+		case <-time.After(time.Second):
+		}
+	}))
+	defer srv.Close()
+	addr := strings.TrimPrefix(srv.URL, "http://")
+
+	budgetCtx, cancel := context.WithTimeout(context.Background(), 60*time.Millisecond)
+	defer cancel()
+	start := time.Now()
+	if err := nativeWaitReady(budgetCtx, addr, 120*time.Second); !errors.Is(err, errNativeBudgetExhausted) {
+		t.Fatalf("expected budget exhausted from nativeWaitReady, got %v", err)
+	}
+	if elapsed := time.Since(start); elapsed > 300*time.Millisecond {
+		t.Fatalf("nativeWaitReady exceeded budget: %v", elapsed)
+	}
+
+	budgetMetrics, cancelMetrics := context.WithTimeout(context.Background(), 60*time.Millisecond)
+	defer cancelMetrics()
+	start = time.Now()
+	if _, err := nativeMetricsRequest(budgetMetrics, addr, "tok"); !errors.Is(err, errNativeBudgetExhausted) {
+		t.Fatalf("expected budget exhausted from nativeMetricsRequest, got %v", err)
+	}
+	if elapsed := time.Since(start); elapsed > 300*time.Millisecond {
+		t.Fatalf("nativeMetricsRequest exceeded budget: %v", elapsed)
+	}
+}
+
+type errCloseBody struct{}
+
+func (errCloseBody) Read([]byte) (int, error) { return 0, io.EOF }
+func (errCloseBody) Close() error             { return errors.New("secret close detail") }
+
+type errCloseTransport struct{}
+
+func (errCloseTransport) RoundTrip(*http.Request) (*http.Response, error) {
+	return &http.Response{
+		StatusCode: http.StatusOK,
+		Body:       errCloseBody{},
+	}, nil
+}
+
+func TestNativeDiagnosticWaitReadyFailsFastOnBuildAndCloseErrors(t *testing.T) {
+	budgetCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+
+	// 构建请求失败应立即返回脱敏错误，不等待 120s。
+	start := time.Now()
+	err := nativeWaitReady(budgetCtx, "invalid\x7faddr", 120*time.Second)
+	if err == nil || errors.Is(err, errNativeBudgetExhausted) || !strings.Contains(err.Error(), "REQUEST_BUILD_FAILED") {
+		t.Fatalf("expected sanitized request build error, got %v", err)
+	}
+	if elapsed := time.Since(start); elapsed > 200*time.Millisecond {
+		t.Fatalf("request build error waited too long: %v", elapsed)
+	}
+
+	// Body.Close 失败应立即返回固定脱敏错误，不泄露底层错误且不等待 120s。
+	client := &http.Client{Transport: errCloseTransport{}}
+	start = time.Now()
+	err = nativeWaitReadyWithClient(budgetCtx, client, "127.0.0.1:1", 120*time.Second)
+	if err == nil || errors.Is(err, errNativeBudgetExhausted) || !strings.Contains(err.Error(), "CLOSE_FAILED") {
+		t.Fatalf("expected sanitized close error, got %v", err)
+	}
+	if strings.Contains(err.Error(), "secret close detail") {
+		t.Fatalf("close error leaked raw detail: %v", err)
+	}
+	if elapsed := time.Since(start); elapsed > 200*time.Millisecond {
+		t.Fatalf("close error waited too long: %v", elapsed)
+	}
+}
+
+func TestNativeDiagnosticRunCommandRespectsBudget(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("unix shell command test")
+	}
+	// 已过期预算应立即返回总预算耗尽。
+	expiredCtx, cancelExpired := context.WithDeadline(context.Background(), time.Now().Add(-time.Second))
+	defer cancelExpired()
+	if _, err := nativeRunCommandContext(expiredCtx, "", "sh", "-c", "sleep 10"); !errors.Is(err, errNativeBudgetExhausted) {
+		t.Fatalf("expected immediate budget exhausted, got %v", err)
+	}
+
+	// 运行中预算到期应终止进程组并回收。
+	budgetCtx, cancel := context.WithTimeout(context.Background(), 60*time.Millisecond)
+	defer cancel()
+	start := time.Now()
+	_, err := nativeRunCommandContext(budgetCtx, "", "sh", "-c", "sleep 10")
+	if !errors.Is(err, errNativeBudgetExhausted) {
+		t.Fatalf("expected budget exhausted, got %v", err)
+	}
+	if elapsed := time.Since(start); elapsed > time.Second {
+		t.Fatalf("command exceeded budget: %v", elapsed)
 	}
 }

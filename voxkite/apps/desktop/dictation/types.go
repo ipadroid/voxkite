@@ -3,6 +3,7 @@ package dictation
 import (
 	"context"
 	"errors"
+	"github.com/ipadroid/voxkite/internal/wake"
 	"time"
 
 	"github.com/ipadroid/voxkite/apps/desktop/platform"
@@ -101,6 +102,10 @@ type SessionSnapshot struct {
 	Error          *SessionError           `json:"error,omitempty"`
 	CancelHint     string                  `json:"cancelHint,omitempty"`
 	UpdatedAt      time.Time               `json:"updatedAt"`
+
+	// TransientResult restricts a voice-canceled draft to the current snapshot.
+	// It must never be copied into a cross-session last-result cache.
+	TransientResult bool `json:"-"`
 }
 
 // SpeechRunner 抽象底层实时语音识别能力（由 SpeechService 适配）。
@@ -146,13 +151,17 @@ type HistoryAppender interface {
 
 // Dependencies 汇总 Coordinator 所需全部依赖。
 type Dependencies struct {
-	Hotkey    platform.HotkeyProvider
-	Focus     platform.FocusInspector
-	Deliverer platform.TextDeliverer
-	HUD       platform.HudWindow
-	Speech    SpeechRunner
-	Rewrite   RewriteRunner
-	Vocab     VocabApplier
-	History   HistoryAppender
-	OnState   func(SessionSnapshot)
+	// VoiceCommands reads the in-memory preference under the coordinator lock.
+	// It must not call back into the coordinator. Nil disables commands.
+	VoiceCommands func() string
+	VoicePhrases  func() wake.Phrases
+	Hotkey        platform.HotkeyProvider
+	Focus         platform.FocusInspector
+	Deliverer     platform.TextDeliverer
+	HUD           platform.HudWindow
+	Speech        SpeechRunner
+	Rewrite       RewriteRunner
+	Vocab         VocabApplier
+	History       HistoryAppender
+	OnState       func(SessionSnapshot)
 }

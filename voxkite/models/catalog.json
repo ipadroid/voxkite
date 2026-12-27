@@ -1994,13 +1994,13 @@
         },
         {
           "relative_path": "lexicon-zh.txt",
-          "size": 2120131,
-          "sha256": "fea060803db3e59193987f1a3436f56917bda09f3b3595b6588e46ae60cebf93"
+          "size": 2122145,
+          "sha256": "b8a5355d282c26b2e6b739c79dcf9a899f92abd7af3361f4039684b384da9486"
         },
         {
           "relative_path": "model.int8.onnx",
-          "size": 114203914,
-          "sha256": "05d793700b0b507f760c183c0e39bdd6a97b43d32fdc7bf7b54a5179f1b11222"
+          "size": 114261456,
+          "sha256": "6fecfd4acbca77f759df4236dfd67b029942147cc04c033999e794d950cad467"
         },
         {
           "relative_path": "number-zh.fst",
@@ -2023,10 +2023,11 @@
           "sha256": "e64a5a581d8c2a350d848f51c3121657cd83aa07ed6109172177345874a7244c"
         }
       ],
+      "previous_manifest_sha256": "cf2fece7dc91786f05e57fd7acff502cb8f2b4c81f2a008a19b9d56eae301c7d",
       "archive": {
         "url": "https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/kokoro-int8-multi-lang-v1_1.tar.bz2",
-        "size": 147052523,
-        "sha256": "259c9c8bc906d6078e4e0570421885dabb68b539c2f970fcbb890a58eeaf3e9c",
+        "size": 147082503,
+        "sha256": "6ea79a9e7384721688b715d0fd4075a057559ca98e82b17760ead993918c777c",
         "strip_prefix": "kokoro-int8-multi-lang-v1_1"
       },
       "license": "Apache-2.0",
@@ -3915,8 +3916,8 @@
         },
         {
           "relative_path": "lexicon-zh.txt",
-          "size": 2120131,
-          "sha256": "fea060803db3e59193987f1a3436f56917bda09f3b3595b6588e46ae60cebf93"
+          "size": 2122145,
+          "sha256": "b8a5355d282c26b2e6b739c79dcf9a899f92abd7af3361f4039684b384da9486"
         },
         {
           "relative_path": "model.onnx",
@@ -3944,10 +3945,11 @@
           "sha256": "e64a5a581d8c2a350d848f51c3121657cd83aa07ed6109172177345874a7244c"
         }
       ],
+      "previous_manifest_sha256": "9e94fa6af819e828c1726f2aa4b4061cf1a480475e44b96965692a07519e6600",
       "archive": {
         "url": "https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/kokoro-multi-lang-v1_1.tar.bz2",
-        "size": 364855331,
-        "sha256": "b78e1ac42b852e839cceaafbe88f66806bf5860992d1d7b9a3f2ad1198427aed",
+        "size": 364828737,
+        "sha256": "6875844c082121da6e448dcb1e7f22f579042589e48611907a7d4913e88bed62",
         "strip_prefix": "kokoro-multi-lang-v1_1"
       },
       "license": "Apache-2.0",
@@ -4229,8 +4231,8 @@
       "files": [
         {
           "relative_path": "encoder.int8.onnx",
-          "size": 652282294,
-          "sha256": "1afbe69c1ffdabee94755f42e4daf1d93549131a3da11356bda84fcef0f2c479"
+          "size": 42455691,
+          "sha256": "d3b34b1c10a55f1346d8d7d9ab20e162ecda65dc128c3eb46cc80580d5e126ec"
         },
         {
           "relative_path": "decoder.int8.onnx",
@@ -4249,14 +4251,30 @@
         },
         {
           "relative_path": "README.md",
-          "size": 4905,
-          "sha256": "701a3375e3fe77308d280c673d34146162d2f1602b44f97d99086e3f537a1119"
+          "size": 7693,
+          "sha256": "e17f8ee93f912ce4c55258d89d2d224d2a4a1c725b0317b857aedbb5b0efa1a8"
+        },
+        {
+          "relative_path": "encoder.int8.weights",
+          "size": 610897920,
+          "sha256": "20ae5418d9d0a91e0ebe711d1c308dc01b63995aa7e46da42ab2b4e53106e98f"
+        },
+        {
+          "relative_path": "bpe.vocab",
+          "size": 117408,
+          "sha256": "41d5e71b3591642eff088151efd7acd4e750124cc0054c8ba9fa3245187a4804"
+        },
+        {
+          "relative_path": "ort.config",
+          "size": 43,
+          "sha256": "50e7833bd35c72db4196a611dfa432ad0446a7c2fa06dbaa93b6d4ae2c864b14"
         }
       ],
+      "previous_manifest_sha256": "4cabd83aafa1464be3fec4cd83b64286a749f03a7a56ee6c4f847aced113cc11",
       "archive": {
         "url": "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8.tar.bz2",
-        "size": 487211443,
-        "sha256": "1495e91b59d7fc53ddca91f3431758ec99f8fa253fdb0e1e851be0f72b14b0f9",
+        "size": 488140948,
+        "sha256": "45894326b0394a80b928be7f80dad937e94275acd0ebbd8de356c95f4d539f9d",
         "strip_prefix": "sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8",
         "exclude_paths": [
           "test_wavs/en.wav",
@@ -4362,6 +4380,7 @@
     },
     {
       "id": "x-asr-zipformer-zh-en-punct-int8",
+      "asr_family": "zipformer2-transducer",
       "version": "2026-06-03",
       "provider": "sherpa-onnx",
       "task": "asr",
@@ -4422,6 +4441,7 @@
     },
     {
       "id": "x-asr-160ms-streaming-zipformer-zh-en-punct-int8",
+      "asr_family": "zipformer2-transducer",
       "version": "2026-06-05",
       "provider": "sherpa-onnx",
       "task": "asr",
@@ -4482,6 +4502,7 @@
     },
     {
       "id": "x-asr-480ms-streaming-zipformer-zh-en-punct-int8",
+      "asr_family": "zipformer2-transducer",
       "version": "2026-06-05",
       "provider": "sherpa-onnx",
       "task": "asr",
@@ -4539,6 +4560,62 @@
       "verified_at": "",
       "verified_by": "",
       "evidence": "evidence/X-ASR-ZIPFORMER.md"
+    },
+    {
+      "id": "ct-transformer-zh-en-int8",
+      "version": "2024-04-12",
+      "provider": "sherpa-onnx",
+      "task": "punctuation",
+      "format": "onnx",
+      "quantization": "int8",
+      "files": [
+        {
+          "relative_path": "model.int8.onnx",
+          "size": 75519198,
+          "sha256": "65a3fb9f5ad7bfb96bf69e0dc4481df97f6ee60513c1d94ce981ba6effd524b1"
+        },
+        {
+          "relative_path": "tokens.json",
+          "size": 4207480,
+          "sha256": "c960ab87bccea4aa15cf49a59f71973c2c330b46668048cd8da253749ec71ee3"
+        },
+        {
+          "relative_path": "config.yaml",
+          "size": 810,
+          "sha256": "a56ec10925b06fa976ad51af373396be2b13e1eb8dc62a5426b5adebaba7071d"
+        },
+        {
+          "relative_path": "README.md",
+          "size": 1487,
+          "sha256": "c4653586d436602e27aa3f12b080fe4417600204193ad46ed1235b42c20f6936"
+        }
+      ],
+      "archive": {
+        "url": "https://github.com/k2-fsa/sherpa-onnx/releases/download/punctuation-models/sherpa-onnx-punct-ct-transformer-zh-en-vocab272727-2024-04-12-int8.tar.bz2",
+        "size": 64717756,
+        "sha256": "c0d5aa5f8eeb686032345e180bedf39319dc2e0556781c6264bcadba8328a6e1",
+        "strip_prefix": "sherpa-onnx-punct-ct-transformer-zh-en-vocab272727-2024-04-12-int8",
+        "exclude_paths": [
+          "add-model-metadata.py",
+          "show-model-input-output.py",
+          "test.py"
+        ]
+      },
+      "license": "unknown",
+      "license_url": "",
+      "redistribution": "unknown",
+      "commercial_use": "unknown",
+      "source_url": "https://github.com/k2-fsa/sherpa-onnx/releases/download/punctuation-models/sherpa-onnx-punct-ct-transformer-zh-en-vocab272727-2024-04-12-int8.tar.bz2",
+      "source_commit": "",
+      "capabilities": [
+        "punctuation",
+        "languages:zh,en"
+      ],
+      "native_compat": [],
+      "verification": "unverified",
+      "verified_at": "",
+      "verified_by": "",
+      "evidence": "evidence/D07.md"
     }
   ]
 }

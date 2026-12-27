@@ -2,9 +2,11 @@
 import { useI18n } from 'vue-i18n'
 import { computed, onMounted, reactive, ref } from 'vue'
 import { AlertTriangle, Plus, Trash2 } from 'lucide-vue-next'
+import { usePreferenceStore } from '@/stores/preferences'
 import { useProfileStore } from '@/stores/profiles'
 import type { AppProfile } from '@/types/dictation'
 
+const preferenceStore = usePreferenceStore()
 const profileStore = useProfileStore()
 const { locale } = useI18n()
 const en = computed(() => locale.value.startsWith('en'))
@@ -12,6 +14,31 @@ const modes = computed(() => en.value
   ? { raw: 'Keep original', fast: 'Quick correction', smart: 'Smart correction', rewrite: 'Rewrite' }
   : { raw: '保留原文', fast: '快速纠错', smart: '智能纠错', rewrite: '智能润色' }
 )
+
+const resolvedDisplayMode = computed(() => {
+  const resolved = profileStore.activeResolved
+  if (!resolved) return 'fast'
+  if (!resolved.matched && resolved.fallbackReason === 'no_matching_profile') {
+    return preferenceStore.preferences.textProcessing?.defaultMode || resolved.textMode
+  }
+  return resolved.textMode
+})
+
+const resolvedReasonText = computed(() => {
+  const resolved = profileStore.activeResolved
+  if (!resolved || resolved.matched || !resolved.fallbackReason) return ''
+  const reason = resolved.fallbackReason
+  if (reason === 'no_matching_profile') {
+    return en.value ? 'No matching app profile; using global default' : '未匹配应用规则，使用全局默认'
+  }
+  if (/secure|password/i.test(reason)) {
+    return en.value ? 'Protected input field; staying on Quick correction (Fast)' : '受保护输入框，维持快速纠错 (Fast)'
+  }
+  if (/unverified|unknown|no_active_target|lookup_failed/i.test(reason) || (!resolved.appName && !resolved.bundleId)) {
+    return en.value ? 'Target app unverified; staying on Quick correction (Fast)' : '目标应用未验证，维持快速纠错 (Fast)'
+  }
+  return reason
+})
 
 const editingId = ref('')
 const form = reactive<{
@@ -88,11 +115,11 @@ async function handleSubmit() {
           {{ en ? 'The target and mode are set when recording starts. If the target changes, the result is kept for copying.'
             : '开始录音时确定目标和处理方式。若结束时目标已变化，保留结果供复制。' }}
         </p>
-        <p v-if="profileStore.activeResolved" class="mt-1">
+        <p v-if="profileStore.activeResolved" data-testid="profile-active-resolved" class="mt-1">
           {{ profileStore.activeResolved.appName || (en ? 'Unknown app' : '未知应用') }}
-          · {{ modes[profileStore.activeResolved.textMode] }}
-          <span v-if="!profileStore.activeResolved.matched && profileStore.activeResolved.fallbackReason">
-            ({{ profileStore.activeResolved.fallbackReason }})
+          · {{ modes[resolvedDisplayMode] }}
+          <span v-if="resolvedReasonText">
+            ({{ resolvedReasonText }})
           </span>
         </p>
       </details>

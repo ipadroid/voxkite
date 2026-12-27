@@ -329,6 +329,7 @@ type Segment struct {
 // NormalizedText and RewrittenText are empty unless the corresponding step
 // ran; for assessment they are always empty and SelectedText == RawText.
 type Transcript struct {
+	Words          []Word    `json:"words,omitempty"`
 	RawText        string    `json:"raw_text"`
 	NormalizedText string    `json:"normalized_text,omitempty"`
 	RewrittenText  string    `json:"rewritten_text,omitempty"`

@@ -10,6 +10,8 @@ import (
 
 // DecodeOptions are the per-decode knobs a provider understands.
 type DecodeOptions struct {
+	// WordTimestamps opts into model-derived absolute word times.
+	WordTimestamps bool
 	// Language is a hint; "" or "auto" lets the model decide.
 	Language string
 	// ITN enables inverse text normalisation when the model supports it.
@@ -19,9 +21,14 @@ type DecodeOptions struct {
 	ContextPrompt string
 }
 
+// WordTimings keeps SegmentResult comparable and is immutable after decode.
+type WordTimings struct{ Words []speech.Word }
+
 // SegmentResult is the raw result of decoding one audio buffer. Only fields
 // the model actually produces may be set; never invent confidence or emotion.
 type SegmentResult struct {
+	// Words contains absolute word timings only when requested.
+	Words       *WordTimings
 	Text        string
 	Language    string // empty when the model does not report it
 	StartSample int64  // offset of the first sample on the session timeline

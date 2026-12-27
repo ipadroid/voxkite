@@ -19,6 +19,8 @@ import {
   Volume2
 } from 'lucide-vue-next'
 import PageHeader from '@/components/PageHeader.vue'
+import ModelCatalog from '@/components/ModelCatalog.vue'
+import ModelImport from '@/components/ModelImport.vue'
 import StatusIndicator from '@/components/StatusIndicator.vue'
 import SectionTabs from '@/components/SectionTabs.vue'
 import ModelTable from '@/components/ModelTable.vue'
@@ -37,6 +39,12 @@ const runtimeStore = useRuntimeStore()
 const dirInput = ref('')
 const residencyOpen = ref(false)
 const directoryOpen = ref(false)
+const importOpen = ref(false)
+const importing = ref(false)
+
+async function refreshAfterImport() {
+  await Promise.all([modelsStore.refreshAll(), runtimeStore.refreshSnapshot()])
+}
 
 watch(
   () => modelsStore.directoryInfo,
@@ -47,7 +55,7 @@ watch(
   { immediate: true }
 )
 
-const abilityTabs: ModelAbilityFilter[] = ['all', 'asr_vad', 'tts', 'text', 'embedding']
+const abilityTabs: ModelAbilityFilter[] = ['all', 'asr_vad', 'tts', 'text', 'embedding', 'kws']
 
 const categories = computed(() => abilityTabs.map(id => ({ id, label: msg.value.tabs[id] })))
 
@@ -132,7 +140,12 @@ const capabilityCards = computed<CapabilityCard[]>(() => {
 
   return defs.map((def) => {
     const group = modelsStore.groupedModels[def.group] ?? []
-    const items = def.group === 'asr_vad' ? group.filter(m => m.task === 'asr') : group
+    const items =
+      def.group === 'asr_vad'
+        ? group.filter(m => m.task === 'asr')
+        : def.group === 'text'
+          ? group.filter(m => m.task !== 'punctuation')
+          : group
     const stateOf = (m: ModelViewItem) => (m.state || '').toUpperCase()
     const progressOf = (m: ModelViewItem) =>
       modelsStore.progressByModel[m.id] ?? m.activeOperation
@@ -276,6 +289,16 @@ const missingLabels = computed(() => capabilityCards.value
         <StatusIndicator v-if="runtimeStore.snapshot.connState !== 'connected'" :status="runtimeStore.snapshot.connState" />
       </template>
     </PageHeader>
+
+    <ModelCatalog :runtime-epoch="runtimeStore.snapshot.epoch">
+        <button type="button" class="v-btn v-btn-secondary px-3 py-1.5 text-xs"
+          data-testid="import-toggle" aria-controls="local-import" :aria-expanded="importOpen"
+          :disabled="importing" @click="importOpen = !importOpen">
+          <FolderOpen class="h-3.5 w-3.5" aria-hidden="true" />
+          {{ importOpen ? (locale === 'en' ? 'Close import' : '收起导入') : (locale === 'en' ? 'Import local model' : '导入本地模型') }}
+        </button>
+    </ModelCatalog>
+    <ModelImport v-if="importOpen" id="local-import" @installing="importing = $event" @installed="refreshAfterImport" />
 
     <div class="filters">
       <SectionTabs prefix="ability-tab" :label="msg.title" :active="modelsStore.abilityFilter"
@@ -605,6 +628,7 @@ const missingLabels = computed(() => capabilityCards.value
       @load="modelsStore.loadModel"
       @unload="modelsStore.unloadModel"
       @delete="modelsStore.deleteModel"
+      @verify="modelsStore.verifyDetail"
     />
   </div>
 </template>

@@ -674,4 +674,63 @@ describe('Voxkite Desktop V2 UI04 TextPage & ModeSelector (D05)', () => {
     await wrapper.get('[data-testid="mode-option-rewrite"]').trigger('click')
     expect(wrapper.emitted('update:modelValue')?.[0]).toEqual(['rewrite'])
   })
+
+  it('D03 文本处理页保护拦截使用低干扰提示且不显示内部英文拒绝串（中英）', async () => {
+    const negRejected =
+      'rewriter output rejected: the rewrite changed the number of the negation "不" from 1 to 0'
+    const bridge = createMockRewriteBridge({
+      processText: vi.fn(async (req): Promise<ProcessTextResult> => ({
+        taskId: req.taskId ?? 'task-prot',
+        requestedMode: 'smart',
+        actualMode: 'raw',
+        rawText: req.text,
+        normalizedText: req.text,
+        selectedText: req.text,
+        warnings: [negRejected],
+        fallbackReason: negRejected,
+        llmInvoked: true,
+        durationMs: 20
+      }))
+    })
+    setRewriteBridge(bridge)
+
+    const pinia = createPinia()
+    setActivePinia(pinia)
+    const wrapperZh = mount(TextPage, {
+      global: { plugins: [pinia, createDesktopI18n('zh-CN')] }
+    })
+    await flushPromises()
+
+    await wrapperZh.get('[data-testid="mode-option-smart"]').trigger('click')
+    await wrapperZh.get('[data-testid="raw-text-input"]').setValue('我不想去')
+    await wrapperZh.get('[data-testid="process-text-btn"]').trigger('click')
+    await flushPromises()
+
+    const bannerZh = wrapperZh.get('[data-testid="fallback-banner"]')
+    expect(bannerZh.attributes('data-fallback-kind')).toBe('protection')
+    expect(bannerZh.attributes('role')).toBe('status')
+    expect(bannerZh.text()).toContain('保留原文')
+    expect(bannerZh.text()).not.toContain('rewriter output rejected')
+    expect(bannerZh.text()).not.toContain('the rewrite changed')
+    // fallbackReason 与 warnings 相同时去重，不重复渲染 <p>
+    expect(bannerZh.findAll('p')).toHaveLength(0)
+    wrapperZh.unmount()
+
+    const piniaEn = createPinia()
+    setActivePinia(piniaEn)
+    const wrapperEn = mount(TextPage, {
+      global: { plugins: [piniaEn, createDesktopI18n('en')] }
+    })
+    await flushPromises()
+    await wrapperEn.get('[data-testid="mode-option-smart"]').trigger('click')
+    await wrapperEn.get('[data-testid="raw-text-input"]').setValue('I do not want to go')
+    await wrapperEn.get('[data-testid="process-text-btn"]').trigger('click')
+    await flushPromises()
+
+    const bannerEn = wrapperEn.get('[data-testid="fallback-banner"]')
+    expect(bannerEn.attributes('data-fallback-kind')).toBe('protection')
+    expect(bannerEn.text()).toContain('Original kept')
+    expect(bannerEn.text()).not.toContain('rewriter output rejected')
+    wrapperEn.unmount()
+  })
 })

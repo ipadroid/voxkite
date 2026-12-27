@@ -250,11 +250,12 @@ func (r *Runtime) Transcribe(ctx context.Context, req speech.TranscribeRequest) 
 	}
 
 	sess, err := r.newSession(ctx, speech.SessionConfig{
-		Model:    req.Model,
-		Language: req.Language,
-		Mode:     req.Mode,
-		Purpose:  req.Purpose,
-		Format:   format,
+		Model:          req.Model,
+		Language:       req.Language,
+		Mode:           req.Mode,
+		Purpose:        req.Purpose,
+		Format:         format,
+		WordTimestamps: req.WordTimestamps,
 	})
 	if err != nil {
 		return speech.Transcript{}, err
@@ -704,6 +705,54 @@ func (r *Runtime) Close() (result error) {
 	return finishShutdown()
 }
 
+// validateWordTimestamps rejects an explicit word timeline that the runtime
+// cannot serve: only the offline English raw model with token timestamps is
+// supported, and no post-processing may alter the text the times belong to.
+func (r *Runtime) validateWordTimestamps(cfg speech.SessionConfig) error {
+	if !cfg.WordTimestamps {
+		return nil
+	}
+	mode := cfg.Mode
+	if mode == "" {
+		mode = speech.ModeRaw
+	}
+	purpose := cfg.Purpose
+	if purpose == "" {
+		purpose = speech.PurposeGeneral
+	}
+	if mode != speech.ModeRaw || purpose != speech.PurposeGeneral {
+		return speech.NewError(speech.CodeUnsupported,
+			"embedded: word timestamps require mode=raw and purpose=general")
+	}
+	if cfg.Streaming == speech.StreamingTrue {
+		return speech.NewError(speech.CodeUnsupported,
+			"embedded: word timestamps require offline decoding")
+	}
+	if cfg.Model != speech.WordTimestampModel {
+		return speech.NewError(speech.CodeUnsupported,
+			"embedded: the model does not support word timestamps")
+	}
+	if cfg.Language != "" && cfg.Language != "auto" && cfg.Language != "en" {
+		return speech.NewError(speech.CodeUnsupported,
+			"embedded: word timestamps do not support language %q", cfg.Language)
+	}
+	var caps speech.ModelCapabilities
+	if resolver, ok := r.opts.ASR.(asr.ModelCapabilityResolver); ok {
+		c, err := resolver.CapabilitiesFor(cfg.Model)
+		if err != nil {
+			return err
+		}
+		caps = c
+	} else {
+		caps = r.opts.ASR.Capabilities()
+	}
+	if caps.Streaming == speech.StreamingTrue || caps.Timestamps != speech.TimestampsToken {
+		return speech.NewError(speech.CodeUnsupported,
+			"embedded: the model does not support word timestamps")
+	}
+	return nil
+}
+
 // newSession opens a session and registers it with the runtime.
 func (r *Runtime) newSession(ctx context.Context, cfg speech.SessionConfig) (*session.Session, error) {
 	if err := speech.ValidatePurposeMode(cfg.Purpose, cfg.Mode); err != nil {
@@ -722,6 +771,9 @@ func (r *Runtime) newSession(ctx context.Context, cfg speech.SessionConfig) (*se
 	}
 	if cfg.Language == "" {
 		cfg.Language = r.cfg.ASR.Language
+	}
+	if err := r.validateWordTimestamps(cfg); err != nil {
+		return nil, err
 	}
 	if cfg.Streaming == speech.StreamingTrue {
 		// The incremental decoder is the only segmentation authority of
@@ -1105,7 +1157,11 @@ func (r *Runtime) buildProcessor() (*transcript.Processor, error) {
 	if err != nil {
 		return nil, err
 	}
-	return transcript.NewProcessor(normalizer, r.opts.Rewriter), nil
+	proc, err := transcript.NewProcessorWithProtection(normalizer, r.opts.Rewriter, transcript.RewriteProtection(r.cfg.Text.Cleanup.Protection))
+	if err != nil {
+		return nil, speech.NewError(speech.CodeInvalidArgument, "embedded: %v", err)
+	}
+	return proc, nil
 }
 
 // loader returns the model loader of the runtime.
@@ -1168,6 +1224,18 @@ func (r *Runtime) loader() model.Loader {
 				return nil, speech.NewError(speech.CodeUnavailable, "embedded: embedding provider returned no model")
 			}
 			return m, nil
+		case TaskPunctuation:
+			if isNilModel(r.opts.Punctuation) {
+				return nil, speech.NewError(speech.CodeUnsupported, "embedded: this runtime has no punctuation provider")
+			}
+			m, err := r.opts.Punctuation.Load(ctx, spec)
+			if err != nil {
+				return nil, err
+			}
+			if isNilModel(m) {
+				return nil, speech.NewError(speech.CodeUnavailable, "embedded: punctuation provider returned no model")
+			}
+			return m, nil
 		default:
 			return nil, speech.NewError(speech.CodeInvalidArgument,
 				"embedded: the model %q has no task", spec.ID)
@@ -1220,6 +1288,9 @@ func (r *Runtime) acquireWithLanguage(ctx context.Context, manager *model.Manage
 		}
 		return value
 	}
+	if declared == TaskASR && task == TaskASROnline && spec.Options["asr_family"] != "" {
+		return nil, speech.NewError(speech.CodeUnsupported, "embedded: model %q is offline only", modelID)
+	}
 	if declared == TaskASROnline && task == TaskASR {
 		return nil, speech.NewError(speech.CodeUnsupported, "embedded: model %q requires true streaming", modelID)
 	}
@@ -1242,6 +1313,11 @@ func (r *Runtime) acquireWithLanguage(ctx context.Context, manager *model.Manage
 				return nil, speech.NewError(speech.CodeUnsupported, "embedded: this runtime has no embedding provider")
 			}
 			provider = r.opts.EmbeddingProvider.Name()
+		case TaskPunctuation:
+			if isNilModel(r.opts.Punctuation) {
+				return nil, speech.NewError(speech.CodeUnsupported, "embedded: this runtime has no punctuation provider")
+			}
+			provider = r.opts.Punctuation.Name()
 		}
 	}
 	spec.Options = withTask(spec.Options, task)
@@ -1381,6 +1457,40 @@ func (r *Runtime) acquireTTS(ctx context.Context, modelID string) (tts.TTSModel,
 		lease.Release()
 		return nil, nil, speech.NewError(speech.CodeInternal,
 			"embedded: the model %q is not a synthesis model", modelID)
+	}
+	if isNilModel(m) {
+		lease.Release()
+		return nil, nil, speech.NewError(speech.CodeModelNotReady,
+			"embedded: the model %q is not ready", modelID)
+	}
+	return m, lease, nil
+}
+
+// acquirePunctuation loads the managed local punctuation model.
+func (r *Runtime) acquirePunctuation(ctx context.Context, modelID string) (PunctuationModel, *model.Lease, error) {
+	if modelID != speech.PunctuationModelID {
+		return nil, nil, speech.NewError(speech.CodeModelNotFound,
+			"embedded: unsupported punctuation model %q", modelID)
+	}
+	if r.opts.Loader == nil && isNilModel(r.opts.Punctuation) {
+		return nil, nil, speech.NewError(speech.CodeUnsupported,
+			"embedded: this runtime has no punctuation provider")
+	}
+	lease, err := r.acquire(ctx, modelID, TaskPunctuation)
+	if err != nil {
+		return nil, nil, err
+	}
+	loaded := lease.Model()
+	if loaded == nil {
+		lease.Release()
+		return nil, nil, speech.NewError(speech.CodeModelNotFound,
+			"embedded: the model %q was not loaded", modelID)
+	}
+	m, ok := loaded.(PunctuationModel)
+	if !ok {
+		lease.Release()
+		return nil, nil, speech.NewError(speech.CodeInternal,
+			"embedded: the model %q is not a punctuation model", modelID)
 	}
 	if isNilModel(m) {
 		lease.Release()

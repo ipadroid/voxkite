@@ -134,6 +134,25 @@ func (s *ChatService) Stream(ctx context.Context, req ChatRequest, onDelta func(
 	return s.run(ctx, req, onDelta)
 }
 
+// Validate 只验证指定 LLM 模型的原加载准入（解析与本地校验），不会启动服务。
+func (s *ChatService) Validate(ctx context.Context, modelID string) error {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	modelID = strings.TrimSpace(modelID)
+	if modelID == "" {
+		return speech.NewError(speech.CodeInvalidArgument, "chat model is required")
+	}
+	if err := ctx.Err(); err != nil {
+		return wrapContextErr(err)
+	}
+	if s.isClosedOrRetired() {
+		return speech.NewError(speech.CodeUnavailable, "chat service is closed")
+	}
+	_, err := s.opts.ResolveModel(ctx, modelID)
+	return err
+}
+
 // Load 验证并加载指定 LLM 模型，确保对应的托管 llama-server 启动就绪。
 func (s *ChatService) Load(ctx context.Context, modelID string) error {
 	if ctx == nil {
@@ -249,10 +268,25 @@ func (s *ChatService) Status(modelID string) (state string, refCount int, loaded
 	modelID = strings.TrimSpace(modelID)
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if modelID != "" && !s.closed && s.retireErr == nil && s.server != nil && s.current == modelID {
-		return "READY", s.refCount, s.loadedAt, s.lastUsed
+	if modelID == "" || s.closed || s.retireErr != nil || s.server == nil || s.current != modelID {
+		return "ABSENT", 0, time.Time{}, time.Time{}
 	}
-	return "ABSENT", 0, time.Time{}, time.Time{}
+	if live, ok := s.server.(interface {
+		residency() (bool, int, time.Time, time.Time)
+	}); ok {
+		running, _, liveLoadedAt, liveLastUsed := live.residency()
+		if !running {
+			return "ABSENT", 0, time.Time{}, time.Time{}
+		}
+		if liveLoadedAt.IsZero() {
+			liveLoadedAt = s.loadedAt
+		}
+		if liveLastUsed.IsZero() {
+			liveLastUsed = s.lastUsed
+		}
+		return "READY", s.refCount, liveLoadedAt, liveLastUsed
+	}
+	return "READY", s.refCount, s.loadedAt, s.lastUsed
 }
 
 // Close 优雅停止当前托管的 llama-server，支持幂等调用。

@@ -101,12 +101,18 @@ type Entry struct {
 	Provider string `json:"provider"`
 	// Task is the task of the model: asr, tts, llm, vad or embedding.
 	Task string `json:"task"`
+	// ASRFamily is an opt-in binding to an adapter already compiled into Voxkite.
+	// It is not an executable, provider override or policy grant.
+	ASRFamily string `json:"asr_family,omitempty"`
 	// Format is the weight or archive format of the model.
 	Format string `json:"format"`
 	// Quantization is the quantization of the model weights.
 	Quantization string `json:"quantization"`
 	// Files is the file manifest of the model directory.
 	Files []FileEntry `json:"files"`
+	// PreviousManifestSHA256 pins a complete earlier installation for read-only
+	// compatibility after an upstream asset was replaced under the same URL.
+	PreviousManifestSHA256 string `json:"previous_manifest_sha256,omitempty"`
 	// Archive describes the downloadable artifact. It is nil when the
 	// entry cannot be pulled.
 	Archive *Archive `json:"archive,omitempty"`
@@ -185,11 +191,12 @@ var catalogFloatingVersions = map[string]bool{
 
 // catalogTasks are the accepted task identifiers.
 var catalogTasks = map[string]bool{
-	"asr":       true,
-	"tts":       true,
-	"llm":       true,
-	"vad":       true,
-	"embedding": true,
+	"asr":         true,
+	"tts":         true,
+	"llm":         true,
+	"vad":         true,
+	"embedding":   true,
+	"punctuation": true,
 }
 
 // Parse parses and validates a model catalog.
@@ -414,6 +421,9 @@ func (c *Catalog) catalogValidate() error {
 
 // catalogValidateEntry checks the structural rules of a single entry.
 func (e *Entry) catalogValidateEntry() error {
+	if e.PreviousManifestSHA256 != "" && !catalogValidSHA256(e.PreviousManifestSHA256) {
+		return speech.NewError(speech.CodeInvalidArgument, "catalog entry %q has an invalid previous manifest digest", e.ID)
+	}
 	if strings.TrimSpace(e.Version) == "" {
 		return speech.NewError(speech.CodeInvalidArgument, "catalog entry %q has no version", e.ID)
 	}
@@ -443,6 +453,11 @@ func (e *Entry) catalogValidateEntry() error {
 			return speech.NewError(speech.CodeInvalidArgument, "catalog entry %q lists file %q twice", e.ID, f.RelativePath)
 		}
 		seen[f.RelativePath] = true
+	}
+	if e.ASRFamily != "" {
+		if _, err := e.ZipformerOptions(); err != nil {
+			return err
+		}
 	}
 	if e.Archive != nil {
 		companions := make(map[string]bool)

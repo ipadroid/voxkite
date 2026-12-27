@@ -223,8 +223,9 @@ static NSTextField *label(NSView *parent, NSFont *font, CGFloat opacity) {
     BOOL previewing=[phase isEqual:@"preview"];
     BOOL dismissed=[phase isEqual:@"dismissed"];
     BOOL success=[phase isEqual:@"success"];
-    BOOL error=[phase isEqual:@"error"];
-    BOOL compact=theme==0 && !error;
+    BOOL draft=[phase isEqual:@"draft"];
+    BOOL hasResult=draft||[phase isEqual:@"error"];
+    BOOL compact=theme==0 && !hasResult;
     BOOL light=theme==2;
     BOOL blue=theme==3;
     BOOL hasCaption=preview.length && !success && !compact;
@@ -238,24 +239,24 @@ static NSTextField *label(NSView *parent, NSFont *font, CGFloat opacity) {
     if(changed) [_pulse stop];
     _pulse.phase=phase;
     _pulse.level=level;
-    if(!success && !error && !previewing && !dismissed) [_pulse run];
+    if(!success && !hasResult && !previewing && !dismissed) [_pulse run];
     _heading.stringValue=title;
     _clock.stringValue=clock;
     _caption.stringValue=preview;
-    _caption.lineBreakMode=error?NSLineBreakByTruncatingTail:NSLineBreakByTruncatingHead;
+    _caption.lineBreakMode=hasResult?NSLineBreakByTruncatingTail:NSLineBreakByTruncatingHead;
     [_glass.layer removeAnimationForKey:@"fade"];
-    if(!layout && !error && !success) return;
-    _pulse.hidden=success||error||previewing||dismissed;
+    if(!layout && !hasResult && !success) return;
+    _pulse.hidden=success||hasResult||previewing||dismissed;
     _symbol.hidden=!_pulse.hidden||previewing||dismissed;
     _clock.hidden=!recording;
     _caption.hidden=!hasCaption;
     _closeButton.hidden=success||dismissed||[phase isEqual:@"delivering"];
-    _closeButton.toolTip=action && !previewing?@"取消语音输入 (Esc)":@"关闭";
+    _closeButton.toolTip=action && !previewing && !draft?@"取消语音输入 (Esc)":@"关闭";
     [_closeButton setAccessibilityLabel:_closeButton.toolTip];
     _clipboardButton.hidden=!result.length;
     _clipboardButton.enabled=YES;
     [self setClipboardTitle:@"复制文字"];
-    CGFloat w=previewing?268:(success||dismissed)?134:error?462:hasCaption?332:recording?280:226;
+    CGFloat w=previewing?268:(success||dismissed)?134:hasResult?462:hasCaption?332:recording?280:226;
     CGFloat h=hasCaption?88:compact?48:56;
     NSRect screen=(NSScreen.mainScreen ?: NSScreen.screens.firstObject).visibleFrame;
     NSRect frame=NSMakeRect(round(NSMidX(screen)-w/2),NSMinY(screen)+32,w,h);
@@ -289,11 +290,14 @@ static NSTextField *label(NSView *parent, NSFont *font, CGFloat opacity) {
     [CATransaction commit];
     CGFloat mid=hasCaption?h-28:h/2;
     CGFloat left=previewing?18:dismissed?44:recording?92:success?55:54;
-    _heading.frame=NSMakeRect(left,mid-11,previewing?w-left-48:error?w-left-152:120,22);
+    _heading.frame=NSMakeRect(left,mid-11,previewing?w-left-48:hasResult?w-left-152:120,22);
     _clock.frame=NSMakeRect(w-110,mid-10,58,20);
     _pulse.frame=NSMakeRect(recording?19:13,mid-16,recording?60:32,32);
     _symbol.frame=NSMakeRect(19,mid-12,24,24);
-    if(error||success) {
+    if(draft) {
+        _symbol.image=[NSImage imageWithSystemSymbolName:@"doc.text" accessibilityDescription:title];
+        _symbol.contentTintColor=ink;
+    } else if(hasResult||success) {
         _symbol.image=[NSImage imageWithSystemSymbolName:success?@"checkmark.circle.fill":@"exclamationmark.circle.fill" accessibilityDescription:title];
         _symbol.contentTintColor=success?(light?tint(.05,.48,.34):tint(.37,.91,.71)):(light?tint(.72,.34,.01):tint(1,.77,.36));
     }

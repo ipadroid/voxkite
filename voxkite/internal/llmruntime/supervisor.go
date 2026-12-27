@@ -160,6 +160,31 @@ type Endpoint struct {
 	APIKey string
 }
 
+// Residency is a consistent snapshot of the managed server residency.
+//
+// A snapshot never starts the server. When the server is not running all
+// fields are zero.
+type Residency struct {
+	// Running reports whether an owned process is alive.
+	Running bool
+	// Inflight is the number of requests that hold the server.
+	Inflight int
+	// LoadedAt is the time the current process became ready.
+	LoadedAt time.Time
+	// LastActivity is the time of the last acquire or release.
+	LastActivity time.Time
+}
+
+// residencyState is the lock-free snapshot published for status queries.
+type residencyState struct {
+	proc         Process
+	retiring     bool
+	closed       bool
+	inflight     int
+	loadedAt     time.Time
+	lastActivity time.Time
+}
+
 // Supervisor manages a llama-server process.
 //
 // The supervisor always starts the server lazily: the process is started by
@@ -185,12 +210,18 @@ type Supervisor struct {
 	retiring bool
 	// baseURL is the base URL of the running process.
 	baseURL string
+	// loadedAt is the time the current process became ready.
+	loadedAt time.Time
 	// inflight counts the requests that use the running server.
 	inflight int
 	// lastActivity is the time of the last request that used the server.
 	lastActivity time.Time
 	// closed reports whether Close was called.
 	closed bool
+	// residencyMu guards the published snapshot used by status queries.
+	// It is separate from mu so a query does not wait for a slow start.
+	residencyMu sync.Mutex
+	residency   residencyState
 	// idleSignal wakes the idle watcher when the state changed.
 	idleSignal chan struct{}
 	// done is closed when the idle watcher must stop.
@@ -363,6 +394,8 @@ func (s *Supervisor) Acquire(ctx context.Context) (Endpoint, error) {
 			s.proc = nil
 			s.retiring = false
 			s.baseURL = ""
+			s.loadedAt = time.Time{}
+			s.publishLocked()
 		} else if p.groupCleanupStarted() {
 			return Endpoint{}, speech.NewError(speech.CodeUnavailable, "the managed process group is stopping")
 		}
@@ -377,6 +410,7 @@ func (s *Supervisor) Acquire(ctx context.Context) (Endpoint, error) {
 	}
 	s.inflight++
 	s.lastActivity = s.clk.Now()
+	s.publishLocked()
 	s.signalIdle()
 
 	return Endpoint{BaseURL: s.baseURL, APIKey: s.opts.APIKey}, nil
@@ -394,6 +428,7 @@ func (s *Supervisor) Release() error {
 		s.inflight--
 	}
 	s.lastActivity = s.clk.Now()
+	s.publishLocked()
 	s.signalIdle()
 	return nil
 }
@@ -406,6 +441,83 @@ func (s *Supervisor) Running() bool {
 		return false
 	}
 	return s.proc != nil && !s.retiring
+}
+
+// Residency returns a consistent snapshot of the managed server.
+//
+// The snapshot uses a published copy instead of the lifecycle lock, so a
+// status query never waits for a slow startup and never starts the server.
+func (s *Supervisor) Residency() Residency {
+	s.residencyMu.Lock()
+	state := s.residency
+	s.residencyMu.Unlock()
+	if state.proc == nil || state.retiring || state.closed {
+		return Residency{}
+	}
+	if p, ok := state.proc.(*execProcess); ok && (p.exited() || p.groupCleanupStarted()) {
+		return Residency{}
+	}
+	return Residency{
+		Running:      true,
+		Inflight:     state.inflight,
+		LoadedAt:     state.loadedAt,
+		LastActivity: state.lastActivity,
+	}
+}
+
+// UnloadIdle stops the managed server when no request uses it and keeps the
+// supervisor open so a later request can start the server again.
+//
+// It refuses with CodeModelNotReady while a request is in flight. The
+// supervisor only ever stops the process it started itself.
+func (s *Supervisor) UnloadIdle() error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.closed {
+		return speech.NewError(speech.CodeUnavailable, "the supervisor is closed")
+	}
+	if s.inflight > 0 {
+		return speech.NewError(speech.CodeModelNotReady, "the managed llama-server is in use")
+	}
+	if p, ok := s.proc.(*execProcess); ok {
+		if p.exited() {
+			if p.groupErr != nil {
+				return speech.WrapError(speech.CodeUnavailable, p.groupErr, "previous managed process group cleanup was not confirmed")
+			}
+			s.proc = nil
+			s.retiring = false
+			s.baseURL = ""
+			s.loadedAt = time.Time{}
+			s.publishLocked()
+			s.signalIdle()
+			return nil
+		}
+		if p.groupCleanupStarted() {
+			return speech.NewError(speech.CodeUnavailable, "the managed process group is stopping")
+		}
+	}
+	if s.proc == nil {
+		s.publishLocked()
+		return nil
+	}
+	err := s.stopLocked()
+	s.signalIdle()
+	return err
+}
+
+// publishLocked copies the lifecycle state into the residency snapshot. The
+// caller holds s.mu.
+func (s *Supervisor) publishLocked() {
+	s.residencyMu.Lock()
+	s.residency = residencyState{
+		proc:         s.proc,
+		retiring:     s.retiring,
+		closed:       s.closed,
+		inflight:     s.inflight,
+		loadedAt:     s.loadedAt,
+		lastActivity: s.lastActivity,
+	}
+	s.residencyMu.Unlock()
 }
 
 // Close stops the managed server and releases the supervisor.
@@ -451,6 +563,8 @@ func (s *Supervisor) startLocked(ctx context.Context) error {
 			if p, ok := proc.(*execProcess); ok && (!p.exited() || p.groupErr != nil) {
 				s.proc = p
 				s.retiring = true
+				s.loadedAt = time.Time{}
+				s.publishLocked()
 				s.signalIdle()
 				return speech.WrapError(speech.CodeUnavailable, lastErr, "cannot start the managed llama-server")
 			}
@@ -468,6 +582,8 @@ func (s *Supervisor) startLocked(ctx context.Context) error {
 		}
 		s.baseURL = proc.BaseURL()
 		s.lastActivity = s.clk.Now()
+		s.loadedAt = s.lastActivity
+		s.publishLocked()
 		return nil
 	}
 	return speech.NewError(speech.CodeUnavailable, "cannot start the managed llama-server")
@@ -510,14 +626,18 @@ func earlyExitError(proc *execProcess) error {
 // uses it.
 func (s *Supervisor) stopLocked() error {
 	if s.proc == nil {
+		s.publishLocked()
 		return nil
 	}
 	proc := s.proc
 	s.baseURL = ""
+	s.loadedAt = time.Time{}
 	if s.retiring {
 		if p, ok := proc.(*execProcess); ok && p.exited() {
+			s.publishLocked()
 			return p.groupErr
 		}
+		s.publishLocked()
 		return nil
 	}
 	err := proc.Stop()
@@ -526,6 +646,7 @@ func (s *Supervisor) stopLocked() error {
 	} else {
 		s.proc = nil
 	}
+	s.publishLocked()
 	return err
 }
 
@@ -565,6 +686,8 @@ func (s *Supervisor) watchIdle() {
 					}
 					s.proc = nil
 					s.retiring = false
+					s.loadedAt = time.Time{}
+					s.publishLocked()
 				}
 				s.mu.Unlock()
 			case <-s.done:

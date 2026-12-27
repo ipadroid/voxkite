@@ -96,7 +96,7 @@ function navigate(path: string) {
   padding:63px 0 32px 7px; font-family:"SF Pro Display",-apple-system,sans-serif;
 }
 .brand strong { font-weight:675; }
-nav { flex:1; min-height:0; overflow-y:auto; padding:3px; margin-inline:-3px; }
+nav { flex:1; min-height:0; overflow-y:auto; overscroll-behavior:none; padding:3px; margin-inline:-3px; }
 ul { display:grid; gap:4px; }
 ul + ul::before { content:""; margin:19px 13px 17px; border-top:1px solid var(--line); }
 button {

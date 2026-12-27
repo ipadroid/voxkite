@@ -241,6 +241,20 @@ describe('OnboardingWizard (D02 UI09/a–d)', () => {
     expect(store.wizardOpen).toBe(false)
   })
 
+  it('取消与安装完成同时发生时保留服务端确认的结果', async () => {
+    const { bridge } = createMockOnboardingBridge()
+    setOnboardingBridge(bridge)
+    const store = useOnboardingStore()
+    store.toggleLicenseAccepted('silero-vad', true)
+    await store.installModel('silero-vad')
+    const pending = store.modelProgressMap['silero-vad']
+    vi.mocked(bridge.cancelInstall).mockImplementationOnce(async () => {
+      store.handleModelProgress({ ...pending, stage: 'completed' })
+    })
+    await store.cancelInstall('silero-vad')
+    expect(store.modelProgressMap['silero-vad'].stage).toBe('completed')
+  })
+
   it('严格执行许可确认门禁并支持下载失败重试与取消', async () => {
     const { bridge, emit } = createMockOnboardingBridge()
     setOnboardingBridge(bridge)

@@ -993,6 +993,7 @@ type darwinHotkeyProvider struct {
 	pttSpec      HotkeySpec
 	toggleSpec   HotkeySpec
 	pttDown      bool
+	toggleDown   bool
 	lastToggleAt time.Time
 	handleID     uintptr
 	tapHandle    *C.VoxkiteTapHandle
@@ -1041,6 +1042,8 @@ func (p *darwinHotkeyProvider) Register(cfg HotkeyConfig) error {
 	p.pttSpec = pttSpec
 	p.toggleSpec = toggleSpec
 	p.pttDown = false
+	p.toggleDown = false
+	p.lastToggleAt = time.Time{}
 	loopDone := make(chan struct{})
 	p.loopDone = loopDone
 	p.mu.Unlock()
@@ -1095,6 +1098,8 @@ func (p *darwinHotkeyProvider) Unregister() error {
 	p.loopDone = nil
 	p.registered = false
 	p.pttDown = false
+	p.toggleDown = false
+	p.lastToggleAt = time.Time{}
 	p.mu.Unlock()
 
 	if id != 0 {
@@ -1159,6 +1164,7 @@ func (p *darwinHotkeyProvider) handleCGEvent(kind int, keyCode int, flags uint64
 	pttSpec := p.pttSpec
 	toggleSpec := p.toggleSpec
 	wasPTTDown := p.pttDown
+	wasToggleDown := p.toggleDown
 	p.mu.Unlock()
 
 	const (
@@ -1214,18 +1220,34 @@ func (p *darwinHotkeyProvider) handleCGEvent(kind int, keyCode int, flags uint64
 		}
 	}
 
-	if cfg.ToggleEnabled && kind == evKeyDown && !toggleSpec.IsSingleMod {
-		if matchCombo(toggleSpec, keyCode, flags) {
-			const hardwareToggleDebounce = 35 * time.Millisecond
-			now := time.Now()
-			p.mu.Lock()
-			if !p.lastToggleAt.IsZero() && now.Sub(p.lastToggleAt) < hardwareToggleDebounce {
-				p.mu.Unlock()
-				return
+	if cfg.ToggleEnabled {
+		if toggleSpec.IsSingleMod {
+			if kind == evFlagsChanged {
+				targetCode, modMask := modifierSpecToMac(toggleSpec.ModifierOnly)
+				if keyCode == targetCode {
+					isDown := (flags & modMask) != 0
+					if isDown && !wasToggleDown {
+						p.setToggleDown(true)
+						p.emit(HotkeyEvent{Kind: HotkeyEventToggle, Binding: cfg.ToggleHotkey, Timestamp: time.Now()})
+					} else if !isDown && wasToggleDown {
+						p.setToggleDown(false)
+					}
+					return
+				}
 			}
-			p.lastToggleAt = now
-			p.mu.Unlock()
-			p.emit(HotkeyEvent{Kind: HotkeyEventToggle, Binding: cfg.ToggleHotkey, Timestamp: now})
+		} else if kind == evKeyDown {
+			if matchCombo(toggleSpec, keyCode, flags) {
+				const hardwareToggleDebounce = 35 * time.Millisecond
+				now := time.Now()
+				p.mu.Lock()
+				if !p.lastToggleAt.IsZero() && now.Sub(p.lastToggleAt) < hardwareToggleDebounce {
+					p.mu.Unlock()
+					return
+				}
+				p.lastToggleAt = now
+				p.mu.Unlock()
+				p.emit(HotkeyEvent{Kind: HotkeyEventToggle, Binding: cfg.ToggleHotkey, Timestamp: now})
+			}
 		}
 	}
 }
@@ -1233,6 +1255,12 @@ func (p *darwinHotkeyProvider) handleCGEvent(kind int, keyCode int, flags uint64
 func (p *darwinHotkeyProvider) setPTTDown(down bool) {
 	p.mu.Lock()
 	p.pttDown = down
+	p.mu.Unlock()
+}
+
+func (p *darwinHotkeyProvider) setToggleDown(down bool) {
+	p.mu.Lock()
+	p.toggleDown = down
 	p.mu.Unlock()
 }
 
@@ -1278,7 +1306,7 @@ func modifierSpecToMac(name string) (int, uint64) {
 }
 
 func matchCombo(spec HotkeySpec, keyCode int, flags uint64) bool {
-	if keyCode != keyNameToMacCode(spec.Key) {
+	if spec.IsSingleMod || keyCode != keyNameToMacCode(spec.Key) {
 		return false
 	}
 	const (
@@ -1286,28 +1314,26 @@ func matchCombo(spec HotkeySpec, keyCode int, flags uint64) bool {
 		maskControl uint64 = 0x00040000
 		maskOption  uint64 = 0x00080000
 		maskCommand uint64 = 0x00100000
+		maskFn      uint64 = 0x00800000
 	)
+	var required uint64
 	for _, m := range spec.Modifiers {
 		switch m {
 		case "Option":
-			if flags&maskOption == 0 {
-				return false
-			}
+			required |= maskOption
 		case "Cmd":
-			if flags&maskCommand == 0 {
-				return false
-			}
+			required |= maskCommand
 		case "Ctrl":
-			if flags&maskControl == 0 {
-				return false
-			}
+			required |= maskControl
 		case "Shift":
-			if flags&maskShift == 0 {
-				return false
-			}
+			required |= maskShift
+		default:
+			return false
 		}
 	}
-	return true
+	// 精确匹配已配置的修饰键集合，携带额外修饰键（含 Fn）不得误触发。
+	const significant = maskShift | maskControl | maskOption | maskCommand | maskFn
+	return flags&significant == required
 }
 
 func keyNameToMacCode(key string) int {

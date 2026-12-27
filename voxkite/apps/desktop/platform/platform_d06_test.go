@@ -236,6 +236,13 @@ func TestD06HudPreviewIsNotRecording(t *testing.T) {
 	}
 }
 
+func TestD06VoiceCommandDraftIsNotAnError(t *testing.T) {
+	v := presentHUD(HudViewState{State: "draft", DeliveryStatus: DeliveryStatusBlocked, PreviewText: "保留正文"})
+	if v.kind != "draft" || v.title != "已取消输入，可复制正文" || v.copyText != "保留正文" || v.preview != v.copyText {
+		t.Fatalf("unusable cancellation draft: %+v", v)
+	}
+}
+
 func TestD06HudPresentation(t *testing.T) {
 	full := strings.Repeat("你好。", 150)
 	for _, tc := range []struct {

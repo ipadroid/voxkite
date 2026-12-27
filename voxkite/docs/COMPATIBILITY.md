@@ -2,6 +2,50 @@
 
 ## 最新 macOS 验收
 
+- 2026-12-27，macOS amd64 已安装 351f0b6。桌面「模型管理 → 语音唤醒」识别已有的 kws-zipformer-zh-en-int8（2025-12-20），重新校验通过，可直达语音控制。三项权限均已允许，待机监听保持关闭。该条目仅由桌面管理，不加入服务端 HTTP 模型列表。缓存归档安装及合成语音已验证，本轮未测公网下载和真人上屏。见 [D06](../evidence/D06.md) 和 [D07](../evidence/D07.md)。
+
+- 2026-12-27，macOS amd64 已安装 ecdec44。首页移除资源监控。受管 Embedded 支持独立关闭的中英离线唤醒和自定义唤醒、结束、取消，旧配置升级后待机关闭。三项授权已核对，实机麦克风待机启停通过。Zipformer KWS 3M、Silero VAD、SenseVoice INT8 的合成音频默认及自定义四轮通过，真人外部输入和长时误触仍待验证。见[使用说明](desktop-v2/voice-control.md)、[D01](../evidence/D01.md)、[D06](../evidence/D06.md)、[D09](../evidence/D09.md)。
+
+- 2026-12-27，macOS amd64 独立测试包 b8740c2，未覆盖安装。系统切换听写支持可关闭的中文、英文和双语结束与取消，默认关闭。仅实测本地 Embedded、Silero VAD 与 SenseVoice INT8，15 项合成音频场景通过。英文优先 Finish dictation，短停顿时 Stop 可能被截断。按住模式及外部 API 不消费口令，无后台唤醒。真人录音和真实外部输入待验证。见[使用说明](desktop-v2/voice-control.md)、[D06](../evidence/D06.md) 和 [D09](../evidence/D09.md)。
+
+- 2026-12-27，macOS amd64 已安装 536325b。受管 Embedded 的智能纠错和润色支持严格、平衡和关闭。关闭跳过内容一致性检查，保留手动保护词和异常回退。已用 SenseVoice INT8、Qwen3 0.6B Q8、合成中文及临时偏好验证三档与恢复。外部服务只读。重新授权后，麦克风、辅助功能和输入监控均已允许。见 [G21-1](../evidence/G21-1.md)、[D09](../evidence/D09.md)、[D03](../evidence/D03.md) 和[统一验收](../../done.md#2026-12-27-智能处理保护策略关闭档)。
+
+- 2026-12-27，macOS amd64 已安装 117ef88。在 Embedded 上实测 Qwen3 0.6B Q8 润色后状态为 READY，桌面已加载列表显示文本处理模型。使用中拒绝卸载，空闲手动释放和超时释放后为 ABSENT。外部服务与 Worker 独立子进程的状态未扩展。开发者中心已提供英文文章对齐，四种代码示例在本机 Parakeet 上均通过。见 [G21-1](../evidence/G21-1.md)、[D07](../evidence/D07.md)、[D08](../evidence/D08.md) 和[统一验收](../../done.md#2026-12-27-润色模型和文章对齐示例)。服务退出时的残留进程另列 E03。
+
+- 2026-12-27，macOS amd64 本机安装 cc70f9e，受管服务重启后英文原文对齐实测通过。左右 Option + 空格事件回放验证第一次松手保留录音、第二次触发收尾。维护者已在 536325b 上确认右 Option + 空格实体切换录音正常。见 [D06](../evidence/D06.md) 和[统一验收](../../done.md#2026-12-27-macos-听写切换键)。
+
+- 2026-12-27，macOS amd64 桌面 `0e96d5c` 已安装。CT-Transformer 中英 INT8 已导入，受管 Embedded 可用。悬浮字幕默认自动补标点，另可保留原文或用 SenseVoice 复识别已确认流式段。实测真实模型和虚拟采集，旧版三款流式模型截断的问句已完整，时间轴未延长，缺模型回退原文。该版安装后维护者曾重新授权。见 [D03](../evidence/D03.md)、[D07](../evidence/D07.md)、[G25-NATIVE](../evidence/G25-NATIVE.md) 和 [统一验收](../../done.md#2026-12-27-字幕标点流式收尾与英文时间戳)。
+- 旧版桌面 0e96d5c 仍只有原生 `voxkite_verbose` 和 WS `transcript.final` 提供 16 kHz 采样位置分段。下表记录后续源码构建的离线 API。VAD 段可能包含多句，原文句子范围来自文章对齐。原文和词序匹配的限制见[使用手册](USER-GUIDE.md#英文文章对齐post-v1audioalignments)。
+
+| 能力 | 平台 | 状态 | evidence 路径 | 日期 | 范围 |
+|---|---|---|---|---|---|
+| 英文 Parakeet 逐词绝对时间（S13-10） | macOS amd64 | 已验证 | [S13-10](../evidence/S13-10.md) | 2026-12-27 | 本地 Embedded 和 Worker，原始离线文件，按采样点校正词边界。SenseVoice 仅返回分段 |
+| 英文原文对齐及文件时间轴（S13-11） | macOS amd64 | 已验证 | [S13-11](../evidence/S13-11.md) | 2026-12-27 | 原生与 OpenAI 兼容转写、原生对齐、Go SDK 以及 OpenAI Python SDK 的文件转写。未匹配词时间为空 |
+
+- 2026-12-27，macOS amd64 桌面 `f4aabcf`。语音输入页显示麦克风、辅助功能、输入监控均已允许。实体麦克风试说得到完整句，维护者确认右 Option 听写一次完整上屏。冷启动首帧、切焦、热拔插及词汇学习的外部纠错与撤销仍待实测。见 [D06](../evidence/D06.md)、[D14](../evidence/D14.md) 和 [本轮实测](../../done.md#2026-12-27-听写权限与流式字幕诊断)。
+- 同一版本的流式 Zipformer、X-ASR 160 ms 与 480 ms 在合成中文紧贴语音结束时均观察到末词截断。两款 X-ASR 能产生标点，但段间和句尾可能缺失。该版本已复现，本轮回归结果见上。参见 [D03](../evidence/D03.md) 和本轮实测。
+
+- 2026-12-27，macOS amd64，源码构建的独立服务。Embedded 使用 Zipformer，文件流式转写和手动提交实时转写均按已确认分段返回原文。使用自动语言识别，未启用文字整理。本轮未替换已安装的桌面应用。
+- [R31-07](../evidence/R31-07.md) 在本机已安装模型、临时允许未验证模型、自动识别语言的配置下，`/openai/v1/models` 在 Embedded 返回 5 个模型，含 Zipformer 和两种流式 X-ASR，Worker 返回 2 个离线模型。所有列出的模型详情均为 200。Zipformer 详情在 Worker 返回 404。真实流式推理只验证了 Zipformer，列表不保证每个模型都支持每种请求。
+- [S13-08](../evidence/S13-08.md) 与 [S13-09](../evidence/S13-09.md) 共用合成中文。三个 SDK 各读到两条增量和一次完成事件。实时转写主动断开后能在单会话上限下重新完成转写。Worker 继续拒绝真流式请求，可显式改用 SenseVoice 非流式模式。
+- [S04-N1R](../evidence/S04-N1R.md) 实测过载拒绝与恢复。短时限下能报告具体阶段并清退，历史间歇未观测到过载的原因仍未确定。
+
+- 2026-12-27，macOS amd64 桌面 948a9ba 已安装。保护策略默认严格。平衡支持“能不能／能否”“是不是／是否”“挺好的／不错”三组成对表达，仍检查其它否定、数字及保护词。SenseVoice 和 Qwen3 0.6B Q8 实跑，合成语音的文件和实时润色均通过，模型缺失保留原文。只改文字模式无需重启，改变策略或文本模型时受管服务空闲才重启。外部策略只读。见 [G21-1](../evidence/G21-1.md)、[D09](../evidence/D09.md)、[D03](../evidence/D03.md)。
+- 本机权重存在且可按需使用时，进程驻留状态仍可能是 ABSENT。可用性提示结合模型目录与受管服务实际绑定的模型文件，不能据此推断已加载或预测首次等待时长。仅验证本机版本，未在旧版 macOS 或实体输入设备上复测。
+
+- 2026-12-27，macOS amd64 086f87f。设置默认模式同步至新听写和新转写，命中应用规则或转写局部手选优先。合成中文、模拟按键与麦克风、本地 SenseVoice 和 Qwen3 0.6B Q8 实跑，智能纠错可原样返回，智能润色可删除口头语，模型缺失保留原文。悬浮字幕仍用原文。见 [D06](../evidence/D06.md)、[D03](../evidence/D03.md)、[D09](../evidence/D09.md)、[G21-1](../evidence/G21-1.md)。
+
+- 2026-12-27，macOS amd64 桌面 `a35020f`。语音输入、实时录音完成稿、单文件与批量转写共用启用的全局个人词典。转写在成功生成快速纠错、智能纠错或智能润色结果后本地匹配一次，TXT 沿用所选稿。原文、识别预览、评测、原文回退及按原始分段生成的字幕不替换。SenseVoice 与 Qwen3 0.6B Q8 用合成语音实跑，缺纠错模型时原文及警告保留。见 [D03](../evidence/D03.md)。
+- 词汇学习只观察已投递的语音输入。原词只有一个 Unicode 码点时仅建议，不自动加入词典。手动添加和已有词条不受影响。多字晋升、单字保护、撤销和页面跳转已用模拟控件和临时数据验证，外部应用手动修改待真机联调。见 [D14](../evidence/D14.md) 与 [D06](../evidence/D06.md)。
+
+- 2026-12-26，macOS amd64 `4aa83c5`。仅 Zipformer 真流式字幕模型已加载、SenseVoice 已安装但尚未加载时，自动 WAV 转写、批量转写和普通实时识别均使用 SenseVoice。虚拟麦克风听写先松开也完成一次提交。显式把仅流式模型用于离线识别会提示模型不兼容。见 [D03](../evidence/D03.md)。
+- Smart 在检测到“能不能”等常见中文正反问法时额外提醒本地纠错模型保留原问法。包内服务使用 Qwen3 0.6B Q8 实测，两个此前触发否定词保护的问句均保留原问法并通过检查。存在模型忽略提示的情况，校验未通过时仍保留原文并提示原因。未变更默认 Fast、Raw、Rewrite 或确定性输出检查。见 [G21-1](../evidence/G21-1.md)。
+
+- 2026-12-26，macOS amd64 [批量字幕](../evidence/D12.md)通过真实 Kokoro → M4A → SenseVoice → SRT/WebVTT、Markdown 回归。任何非空分段缺少时间、起点为负、时长不为正或起点倒退，都会使整项字幕不可导出。允许起点相同或段落重叠。混合时间轴的 Markdown 标注缺失段并保留原始分段，TXT 沿用所选文本。导出完整性不代表识别准确率。
+
+- 2026-12-26，macOS amd64 桌面 `613fbe8` 已安装启动，签名完整性检查通过，本机服务健康和就绪探针均返回 HTTP 200。使用包内受管服务、SenseVoice 和合成语音，虚拟麦克风冷启动期间松手、热启动和异常恢复均完整提交 117238 字节（含 118 字节短尾帧）。取消、溢出和空输入无投递。探测旧实例的迟到响应不再使已停止的服务显示为已连接。见 [D06](../evidence/D06.md)、[D03](../evidence/D03.md)、[D11](../evidence/D11.md)、[D07](../evidence/D07.md)。
+- 听写缓冲最多 75 秒，驻留内存。设备返回首帧前的声音无法补录，缓存溢出时报告失败。真实麦克风首帧、实体按键到上屏、设备拔插与系统权限未复测。根目录 `make dictation-check` 可在无麦克风、无模型条件下复跑按键、排空、传输和交付回归。
+
 - 2026-12-13，macOS amd64 受管 Embedded 悬浮字幕可选 Zipformer 实时或 SenseVoice / Parakeet 分段。四款外观独立于听写设置。新增音频默认模型可选字段，旧设置按自动解析。文本润色模型在受管服务启动时绑定，切换会重启服务。听写在按键后开始收音，设备空闲时仅复用句柄。真实麦克风首帧三次为 232–249 ms，按键到出字未测。
 
 - 2026-12-13，macOS amd64 桌面受管 Embedded 可用 Zipformer 麦克风悬浮字幕，实测合成语音经虚拟采集取得停止前增量与最终稿。系统音频和 Worker 真流式不在支持范围。
@@ -450,7 +494,9 @@ Runtime 判定硬规则：
 | Worker P2 gate：真实 worker 二进制的集成测试 | macOS amd64 | 未验证 | 真实进程 + mock ASR | `evidence/G16-1.md` | 2026-12-06 | 否 | 真实进程 + 真实 stdio 管道，识别链路 mock-only；worker 模式回归整体未验证；实测层级：真实进程 + mock ASR |
 | HTTP 中间件层：Host 校验（421）、Origin 语义、bearer scope、body 限制（413）、request ID、日志脱敏 | macOS amd64 | 已验证 | 纯 Go 测试 | `evidence/G17-1.md` | 2026-12-06 | 否 | 实测层级：纯 Go 测试 |
 | REST transcriptions 端点：multipart 流式上传、json/text/voxkite_verbose、assessment 策略、错误映射 | macOS amd64 | 已验证 | 纯 Go 测试 | `evidence/G17-2.md` | 2026-12-06 | 否 | 实测层级：纯 Go 测试 |
-| OpenAI SDK WAV 转写 `/openai/v1/audio/transcriptions` | macOS amd64 | 已验证 | 官方 Python SDK、本机 SenseVoice 与 Silero、Embedded 和 Worker | `evidence/S13-01.md` | 2026-12-11 | 否 | 16 kHz 单声道 PCM16 WAV，JSON/text。接受 `stream=false`，`stream=true` 返回 400（[S13-08](../evidence/S13-08.md)） |
+| OpenAI SDK WAV 转写 `/openai/v1/audio/transcriptions` | macOS amd64 | 已验证 | Python 1.109.1、SenseVoice、Silero，Embedded 与 Worker | `evidence/S13-01.md`、`evidence/S13-08.md` | 2026-12-27 | 是 | 16 kHz 单声道 PCM16 WAV，JSON/text。SenseVoice 接受 stream=false，拒绝 stream=true |
+| OpenAI WAV 增量 SSE | macOS amd64 | 已验证 | Embedded、Zipformer、Python 1.109.1、Node 5.23.2、Go v3.16.0 | `evidence/S13-08.md` | 2026-12-27 | 是 | stream=true，默认或 json 格式。先接收完整 WAV，再增量返回已确认分段 |
+| OpenAI 实时转写 `/openai/v1/realtime` | macOS amd64 | 已验证 | Embedded、Zipformer、Python 1.109.1、websockets 15.0.1 | `evidence/S13-09.md` | 2026-12-27 | 是 | 24 kHz 单声道 PCM16，单连接手动提交一次，提交后返回确认分段和最终稿。未实现自动轮次检测与对话 |
 | OpenAI SDK 模型发现和标准错误 `/openai/v1/models` | macOS amd64 | 已验证 | 官方 Python SDK，实际模型查询后完成 Embedded 和 Worker 转写 | `evidence/S13-02.md` | 2026-12-11 | 否 | 安装模型可见性、错误及原生格式 |
 | OpenAI SDK 语音合成 `/openai/v1/audio/speech` | macOS amd64 | 已验证 | 官方 Python SDK、本机 Embedded Kokoro | `evidence/S13-04.md` | 2026-12-11 | 否 | 显式 WAV 或 24 kHz 单声道 PCM16。Worker 和 MP3 返回 422。 |
 | OpenAI SDK Embedding `/openai/v1/embeddings` | macOS amd64 | 已验证 | 官方 Python 1.109.1、Node 5.23.2，Embedded Qwen Q8 | `evidence/S13-05.md`、`evidence/S13-07E.md` | 2026-12-11 | 否 | float/base64、真实 usage、仅 1024 维 |
@@ -538,6 +584,28 @@ Runtime 判定硬规则：
 | `experiments/llm` 的 live benchmark 改为双开关 opt-in：`VOXKITE_LLM_BENCH` 精确等于 `1` 才运行，否则 `t.Skip` 并写明「跳过的测试不算 native 验收」；未设 `VOXKITE_LLM_RESULTS_DIR` 时输出写入仓库之外的新建临时目录（落在仓库内则报错拒绝，清理只删带 `voxkite-llm-bench-` 前缀的目录）；门与目录解析为不带 native 标签的纯函数并有纯 Go 单测钉住；`cmd/llmbench --out`、`BenchmarkConfig` / `RunBenchmark` 签名与语义、`results/**` 入库基线均不变 | macOS amd64 | 已验证 | 纯 Go 测试 + 真实模型（主控 opt-in 真实跑批） | `evidence/G20-7.md` | 2026-12-10 | 是 | 范围恰好 5 个文件、`results/**` 与 main 逐字节一致（`summary.json` SHA-256 `52b87d59…`）；主控独立复跑 gofmt / vet / vet-native / test / `-race` 全 exit 0，不设 opt-in 的 native 跑 `--- SKIP` 且工作树干净；主控独立注入两处（门改为「任意非空即启用」、默认目录改回包内 `results`）均抓到 FAIL；**主控补做显式 opt-in 真实跑批**：`--- PASS: TestBenchmarkMatrix (300.61s)`、exit 0、跑前跑后工作树均干净、`summary.json` SHA-256 不变、临时目录创建并清理、无残留 `llama-server`；合并后根 `make check` exit 0（76 ok）。**覆盖缺口**：无测试钉住 native 文件里 `OutDir` 的接线，改动该文件后需重跑 opt-in 跑批；显式指向仓库内 `results/` 的重新入库流程未跑 |
 | 长会话采集 harness 参数化到 30–600 s：`VOXKITE_BENCH_LONG_SESSION_SECONDS` 只接受纯十进制且落在闭区间 30–600；`longSessionFrames` 时长校验区间化、帧数仍为秒数×10、30 s / 60 s 输出逐字节不变；非首个样本的 finish 超时改为「秒数 + 2 min」；不设环境变量仍 SKIP；产品代码零改动 | macOS amd64 | 已验证 | 纯 Go 测试 + 真实模型（主控 600 s 真实采集） | `evidence/G00B-2K.md` | 2026-12-10 | 是 | 范围恰好 2 个文件；主控独立复跑 gofmt / `go vet -tags native` / 三个单测 / 不设环境变量必 SKIP 全 exit 0；**主控用 Python 按改动前算法独立重算 30 s / 60 s 的四个 SHA-256，与钉入常量逐字一致**；主控独立注入三处（帧上界放宽到 601、前导零放行、超时单位写成毫秒）均抓到 FAIL，**第四处注入（调用点改回固定 2 分钟）暴露覆盖缺口**——无测试钉住 `TestCollectEmbeddedPacedLongSessions` 的接线，由主控 600 s 实测端到端覆盖；合并 `9203aa2` 后根 `make check` exit 0（76 ok）。**600 s 实测**：`--- PASS: TestCollectEmbeddedPacedLongSessions (603.76s)`、`ok 604.641s`、exit 0、`audio_ms` 600000、`finish_ms` 0.107225、`rtf_session` 0.0621（1 样本）、threads 1、跑前跑后工作树均干净、无残留进程；首次尝试因后台 30 分钟时限被杀（无 FAIL 输出，原因未证实）。**限制**：仅 1 样本，按 `benchmarks/README.md` 单样本仅为采集冒烟，不建立长期 RSS 与丢样本容量阈值；harness 不校验帧准入与分段数，**不得断言「10 分钟不丢样本」**；该轮未测 RSS 与 Worker。时长说明已于 ADR 0001-CF、0001-CG 同步，三轮 10 分钟准入、分段覆盖及 RSS 实测见下一行 |
 | 单线程 Embedded 10 分钟长会话，固定英文素材按 100 ms 帧实时节奏输入 | macOS amd64 | 已验证 | SenseVoice INT8 与 Silero v4 原生实测，三轮串行 | `evidence/G00B-2L.md` | 2026-12-10 | 是 | 每轮成功准入 6,000 帧、9,600,000 样本，60 条 final 覆盖全部 60 个素材块，与 Finish 和完成事件一致。进程 RSS 采样峰值 345.0 MiB。原生用例 1803.24 s，退出 0，make check 通过。未测 Worker、并发容量、空闲卸载及其他素材 |
+
+### 历史补充证据索引
+
+以下记录按主题归档，包含契约、模拟测试、真实模型和特定平台的分项验证。各项的实测范围与限制见原记录。索引沿用原有验收结论。
+
+| 主题 | 分项证据 |
+|---|---|
+| 桌面启动与 Demo 模型选择 | [D00](../evidence/D00.md)、[DOC-DEMO](../evidence/DOC-DEMO.md)、[DOC-DEMO-MODELS](../evidence/DOC-DEMO-MODELS.md) |
+| 向量接口、Qwen 模型目录与运行时 | [E01](../evidence/E01.md)、[E02B](../evidence/E02B.md)、[E07A](../evidence/E07A.md)、[E07B](../evidence/E07B.md)、[E07C](../evidence/E07C.md) |
+| 改写校验与 URL、日期和占位符保护 | [E04A](../evidence/E04A.md)、[E04B](../evidence/E04B.md)、[E05A](../evidence/E05A.md)、[E05B](../evidence/E05B.md)、[E05C](../evidence/E05C.md) |
+| 向量调度、工作区准入及模型租约 | [E08-01A](../evidence/E08-01A.md)、[E08-01B](../evidence/E08-01B.md)、[E08-01C](../evidence/E08-01C.md)、[E08-01D](../evidence/E08-01D.md) |
+| 向量加载、排空及回收 | [E08-01E](../evidence/E08-01E.md)、[E08-01F](../evidence/E08-01F.md)、[E08-01G](../evidence/E08-01G.md) |
+| 向量 HTTP 入口、客户端及 CLI | [E09-01A](../evidence/E09-01A.md)、[E09-01B](../evidence/E09-01B.md)、[E09-02A](../evidence/E09-02A.md)、[E09-02B](../evidence/E09-02B.md)、[E09-03A](../evidence/E09-03A.md) |
+| 向量接口集成及示例 | [E10A](../evidence/E10A.md)、[E10B](../evidence/E10B.md)、[E10C](../evidence/E10C.md) |
+| WAV 完整性、长音频与分段策略 | [R31-01](../evidence/R31-01.md)、[R31-02](../evidence/R31-02.md)、[R31-05](../evidence/R31-05.md) |
+| 语言提示、模型发现与真流式 SDK | [R31-06](../evidence/R31-06.md)、[R31-07](../evidence/R31-07.md)、[R31-08](../evidence/R31-08.md) |
+| 调度、请求超时与模型校验 | [R31-03](../evidence/R31-03.md)、[R31-04](../evidence/R31-04.md)、[R31-09](../evidence/R31-09.md)、[R31-10](../evidence/R31-10.md) |
+| Darwin Worker 握手与退出 | [R31-D1](../evidence/R31-D1.md)、[R31-D2](../evidence/R31-D2.md) |
+| 审查基线、模型锁与日志 | [S00](../evidence/S00.md)、[S12-01A](../evidence/S12-01A.md)、[S12-02A](../evidence/S12-02A.md)、[S12-02A8](../evidence/S12-02A8.md) |
+| 常驻内存统计、争用与限额 | [S10-02](../evidence/S10-02.md)、[S10-02I](../evidence/S10-02I.md)、[S10-02J](../evidence/S10-02J.md)、[S10-02K](../evidence/S10-02K.md)、[S10-02P](../evidence/S10-02P.md) |
+| 测试同步、基准隔离及进程通信 | [S12-02B](../evidence/S12-02B.md)、[S12-02B1](../evidence/S12-02B1.md)、[S12-02B2](../evidence/S12-02B2.md)、[S12-02B3](../evidence/S12-02B3.md)、[S12-02B4](../evidence/S12-02B4.md)、[S12-02B5](../evidence/S12-02B5.md) |
+| 离线识别模型与切换 | [S14-03B](../evidence/S14-03B.md)、[S14-04](../evidence/S14-04.md)、[X-ASR-ZIPFORMER](../evidence/X-ASR-ZIPFORMER.md) |
 
 ## 本轮审计结论（G28-2，2026-12-09）
 
@@ -681,6 +749,7 @@ macOS amd64 已复验同进程和独立 OS 子进程的真实 UDS 与 stdio OS p
 | Embedding 关键词基线 | 合成数据验证多语言 BM25 分词、固定排序和检索指标。真实语料的基线分数待验收 | [E11C](../evidence/E11C.md) |
 | 模型复合身份驻留 | mock 验证同身份合并加载、异身份独立租约、按 ID 汇总和清退，以及原加载入口兼容。Embedded 接线与真实模型待验收 | [S10-01B](../evidence/S10-01B.md) |
 | Embedding 离线检索基线报告 | 合成数据验证开发和保留集独立报告，按语言与领域宏平均，严格模式缺件失败。真实数据与模型质量待验收 | [E11D](../evidence/E11D.md) |
+| 评测数据预检 | `make quality-preflight` 对指定数据集检查文件哈希、保留集规模、域分布及内容重复。合成数据的正常、缺件、重复、域分布不足和损坏路径已验证。人工标注、许可及真实模型质量待验收 | [E11](../evidence/E11.md) |
 | Embedded 统一模型驻留 | mock 验证同 ID 的在线与离线模型独立驻留、状态汇总及清退；macOS amd64 的真实 Kokoro 合成和 SenseVoice/Silero Worker 过载恢复通过 | [S10-01](../evidence/S10-01.md) |
 | Qwen 实验制品锁 | 两份缓存制品的大小与 SHA-256 匹配固定发布；正式许可准入与分发待补证 | [E02A](../evidence/E02A.md) |
 | 模型驻留估算配额 | race 测试覆盖并发准入、溢出、关闭与幂等释放。产品接线和实际 RSS 待验收 | [S10-02A](../evidence/S10-02A.md) |
@@ -856,3 +925,11 @@ macOS 11 及以上的 Voxkite 语音合成和文本处理正文框支持应用�
 2026-12-15 桌面界面第三版分支加入本地外观（默认跟随系统，可固定浅色或深色）。外观即时应用，不参与服务配置保存，旧配置无需迁移。保留原 Logo、AppIcon 与八个路由。Intel macOS 构建、桌面 app/preferences 测试和 Chromium 前端回归已通过；真机录音、热键及播放待验收。见 [D01 验收](../evidence/D01.md#2026-12-15-桌面界面第三版分支验收)。
 
 2026-12-15 桌面 R4 真机反馈回修：维持原有八个一级路由、品牌和本机主题配置；ASR 增加设置视图，录音与批量协议、数据与配置保持不变。跨 ASR 工作页签仍显示实时录音控制，切出试音设置前停止采集。参见 [D01 R4 验收](../evidence/D01.md#2026-12-15-真机反馈回修r4)。
+
+2026-12-27 D07，macOS Intel 安装版 c320bfa 已核对 Silero 实际下载地址、附属文件和来源。Kokoro INT8、FP32 和 Parakeet 支持原安装完整校验，新归档在隔离库导入并完成语音实测。受管桌面仍只自动下载通过验证的通用模型，本地 KWS 独立管理。旧服务不支持 DELETE 时继续跟踪任务。升级后辅助功能与输入监控可能需重新授权。见 [D07](../evidence/D07.md)。
+
+### 2026-12-27 · macOS 模型管理、推理进程与主窗口
+
+- 旧清单继续可用。可通过签名增量新增模型 ID。兼容 Zipformer2 可声明 `asr_family: zipformer2-transducer`，文件角色须唯一，离线与真流式分离。内置模型与已发布增量不可被改写。UI 与受管服务重开后使用同一快照。自动下载、离线导入、唤醒模型的授权范围保持独立。
+- 本地导入需明确许可，名录匹配和文件完整性复核通过后才发布。模型目录切换与导入互斥。下载或导入互斥仅限同一模型。Darwin 应用包内的受管推理由同包 worker 管理，同一 LLM 在推理期间不能被卸载，旧版无操作编号的单项卸载会向原服务复核。
+- 主窗口禁用整窗滚动与边界回弹，保留内容区、侧栏内部滚动。实测范围见 D01、D07、E03。更新检查因缺少独立发布信息未接入。旧分支的安装包裁剪、重复下载实现及旧录音状态机未合并。

@@ -2,6 +2,8 @@ export type LanguageCode = 'zh-CN' | 'en'
 export type ThemeMode = 'light' | 'system'
 export type PerformanceProfile = 'eco' | 'balanced'
 export type TextProcessingMode = 'raw' | 'fast' | 'smart' | 'rewrite'
+export type RewriteProtectionPolicy = 'strict' | 'balanced' | 'off'
+export type CaptionPunctuationPolicy = 'raw' | 'auto' | 'accurate'
 
 export interface GeneralPreferences {
   language: LanguageCode
@@ -20,6 +22,7 @@ export interface AudioPreferences {
   ttsModel?: string
   llmModel?: string
   captionModel?: string
+  captionPunctuation?: CaptionPunctuationPolicy
   dictationModel?: string
 
   inputDeviceId: string
@@ -36,9 +39,15 @@ export interface PerformancePreferences {
 
 export interface TextProcessingPreferences {
   defaultMode: TextProcessingMode
+  rewriteProtection?: RewriteProtectionPolicy
 }
 
+export type VoiceCommandLanguage = 'zh' | 'en' | 'zh-en'
+
 export interface DictationPreferences {
+  wakeEnabled?: boolean
+  voiceCommandLanguage?: VoiceCommandLanguage
+  voiceCommands?: 'off' | VoiceCommandLanguage
   pttHotkey: string
   toggleHotkey: string
   pttEnabled: boolean

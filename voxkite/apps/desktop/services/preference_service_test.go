@@ -199,3 +199,93 @@ func TestPreferenceServiceSavePerformanceBusyRollbackThenRetry(t *testing.T) {
 		t.Fatalf("retry did not persist idle seconds: %+v", got.Performance)
 	}
 }
+
+func TestPreferenceServiceSaveRewriteProtectionValidationAndRollback(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "VoxkiteDesktop")
+	mgr, err := preferences.NewManager(dir)
+	if err != nil {
+		t.Fatalf("NewManager failed: %v", err)
+	}
+	svc := NewPreferenceService(mgr, &fakePermissionChecker{})
+
+	var calls int
+	busy := true
+	svc.SetPerformanceApplier(func(profile string, idleEnabled bool, idleSeconds int, keepResident bool) error {
+		calls++
+		if busy {
+			return &ServiceError{Code: "BUSY", Message: "当前有活动任务，请稍后再试", Retryable: true}
+		}
+		return nil
+	})
+
+	// 未知值拒绝且不触发应用
+	bad, err := svc.GetPreferences()
+	if err != nil {
+		t.Fatalf("GetPreferences failed: %v", err)
+	}
+	bad.TextProcessing.RewriteProtection = "invalid"
+	if _, err := svc.SavePreferences(bad); err == nil {
+		t.Fatalf("expected INVALID_ARGUMENT error")
+	} else {
+		var se *ServiceError
+		if !errors.As(err, &se) || se.Code != "INVALID_ARGUMENT" {
+			t.Fatalf("expected INVALID_ARGUMENT, got %v", err)
+		}
+	}
+	if calls != 0 {
+		t.Fatalf("invalid RewriteProtection must not invoke applier, calls=%d", calls)
+	}
+
+	// BUSY 时回滚 RewriteProtection
+	next, _ := svc.GetPreferences()
+	next.TextProcessing.RewriteProtection = "balanced"
+	if _, err := svc.SavePreferences(next); err == nil {
+		t.Fatalf("expected BUSY error")
+	}
+	if got := mgr.GetPreferences().TextProcessing.RewriteProtection; got != "strict" {
+		t.Fatalf("RewriteProtection not rolled back after BUSY: got %q, want strict", got)
+	}
+
+	// 解除 BUSY 后重试成功
+	busy = false
+	saved, err := svc.SavePreferences(next)
+	if err != nil {
+		t.Fatalf("retry SavePreferences failed: %v", err)
+	}
+	if saved.TextProcessing.RewriteProtection != "balanced" {
+		t.Fatalf("saved RewriteProtection = %q, want balanced", saved.TextProcessing.RewriteProtection)
+	}
+
+	// 旧偏好保存（缺 rewriteProtection）不误重置已选 balanced
+	legacy, _ := svc.GetPreferences()
+	legacy.TextProcessing.RewriteProtection = ""
+	legacy.General.Language = "en"
+	savedLegacy, err := svc.SavePreferences(legacy)
+	if err != nil {
+		t.Fatalf("legacy SavePreferences failed: %v", err)
+	}
+	if savedLegacy.TextProcessing.RewriteProtection != "balanced" {
+		t.Fatalf("legacy SavePreferences reset balanced to %q", savedLegacy.TextProcessing.RewriteProtection)
+	}
+
+	// off 合法保存并持久化；缺字段旧保存不覆盖 off
+	offReq := savedLegacy
+	offReq.TextProcessing.RewriteProtection = preferences.RewriteProtectionOff
+	savedOff, err := svc.SavePreferences(offReq)
+	if err != nil {
+		t.Fatalf("SavePreferences(off) failed: %v", err)
+	}
+	if savedOff.TextProcessing.RewriteProtection != preferences.RewriteProtectionOff {
+		t.Fatalf("saved RewriteProtection = %q, want off", savedOff.TextProcessing.RewriteProtection)
+	}
+	legacyAfterOff := savedOff
+	legacyAfterOff.TextProcessing.RewriteProtection = ""
+	legacyAfterOff.General.Language = "zh-CN"
+	savedLegacyOff, err := svc.SavePreferences(legacyAfterOff)
+	if err != nil {
+		t.Fatalf("legacy SavePreferences after off failed: %v", err)
+	}
+	if savedLegacyOff.TextProcessing.RewriteProtection != preferences.RewriteProtectionOff {
+		t.Fatalf("legacy SavePreferences reset off to %q", savedLegacyOff.TextProcessing.RewriteProtection)
+	}
+}

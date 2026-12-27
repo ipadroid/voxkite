@@ -414,6 +414,9 @@ func (r *Runtime) Transcribe(ctx context.Context, req speech.TranscribeRequest) 
 	if err := speech.ValidatePurposeMode(req.Purpose, req.Mode); err != nil {
 		return speech.Transcript{}, err
 	}
+	if err := validateTranscribeWords(req); err != nil {
+		return speech.Transcript{}, err
+	}
 
 	reader, err := audio.NewWAVReader(req.Audio, r.opts.MaxAudioDuration)
 	if err != nil {
@@ -432,11 +435,12 @@ func (r *Runtime) Transcribe(ctx context.Context, req speech.TranscribeRequest) 
 	}
 
 	sess, err := r.createSession(ctx, protocol.CmdTranscribeBegin, protocol.SessionCreatePayload{
-		Model:    req.Model,
-		Language: req.Language,
-		Mode:     req.Mode,
-		Purpose:  req.Purpose,
-		Audio:    &format,
+		Model:          req.Model,
+		Language:       req.Language,
+		Mode:           req.Mode,
+		Purpose:        req.Purpose,
+		Audio:          &format,
+		WordTimestamps: req.WordTimestamps,
 	}, format)
 	if err != nil {
 		return speech.Transcript{}, err
@@ -467,6 +471,36 @@ func (r *Runtime) Transcribe(ctx context.Context, req speech.TranscribeRequest) 
 	return transcript, nil
 }
 
+// validateTranscribeWords rejects a word timeline request the worker cannot
+// serve. The word timeline is an offline raw English feature of the model
+// with measured token timestamps.
+func validateTranscribeWords(req speech.TranscribeRequest) error {
+	if !req.WordTimestamps {
+		return nil
+	}
+	mode := req.Mode
+	if mode == "" {
+		mode = speech.ModeRaw
+	}
+	purpose := req.Purpose
+	if purpose == "" {
+		purpose = speech.PurposeGeneral
+	}
+	if mode != speech.ModeRaw || purpose != speech.PurposeGeneral {
+		return speech.NewError(speech.CodeUnsupported,
+			"worker: word timestamps require mode=raw and purpose=general")
+	}
+	if req.Model != speech.WordTimestampModel {
+		return speech.NewError(speech.CodeUnsupported,
+			"worker: the model does not support word timestamps")
+	}
+	if req.Language != "" && req.Language != "auto" && req.Language != "en" {
+		return speech.NewError(speech.CodeUnsupported,
+			"worker: word timestamps do not support language %q", req.Language)
+	}
+	return nil
+}
+
 // NewSession opens a streaming session on the worker.
 //
 // The session runs at the format of the configuration. An empty format
@@ -481,6 +515,10 @@ func (r *Runtime) NewSession(ctx context.Context, cfg speech.SessionConfig) (spe
 	}
 	if err := speech.ValidatePurposeMode(cfg.Purpose, cfg.Mode); err != nil {
 		return nil, err
+	}
+	if cfg.WordTimestamps {
+		return nil, speech.NewError(speech.CodeUnsupported,
+			"worker: word timestamps are only supported for file transcription")
 	}
 	if cfg.Streaming == speech.StreamingTrue {
 		return nil, speech.NewError(speech.CodeUnsupported,

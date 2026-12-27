@@ -464,3 +464,144 @@ func TestBatchRetryAfterCloseDoesNotRestorePending(t *testing.T) {
 		t.Fatalf("retry on closed queue: %v %+v", err, svc.GetQueue())
 	}
 }
+
+type perFileSpeechClient struct {
+	mu      sync.Mutex
+	calls   int
+	ordered []speech.Transcript
+}
+
+func (c *perFileSpeechClient) NewSession(context.Context, speech.SessionConfig) (speech.Session, error) {
+	return nil, errors.New("not implemented")
+}
+
+func (c *perFileSpeechClient) Transcribe(_ context.Context, in speech.TranscribeRequest) (speech.Transcript, error) {
+	c.mu.Lock()
+	idx := c.calls
+	c.calls++
+	c.mu.Unlock()
+	if idx < len(c.ordered) {
+		return c.ordered[idx], nil
+	}
+	return speech.Transcript{
+		RawText:      "默认",
+		SelectedText: "默认",
+		Mode:         in.Mode,
+	}, nil
+}
+
+// D12 2026-12-26 回修：部分无时间戳（三句中第二句无时间）在批量队列中被标为 HasRealTimestamps=false，
+// 阻断单项及整批 SRT/VTT 导出且不落盘任何文件，Markdown/TXT 保留全部内容。
+func TestBatchExport_MixedTimestampsBlocksWholeBatchAndMarksItemFalse(t *testing.T) {
+	dir := t.TempDir()
+	validWAV := filepath.Join(dir, "valid.wav")
+	mixedWAV := filepath.Join(dir, "mixed.wav")
+	writeMinimalBatchWAV(validWAV, 0.5)
+	writeMinimalBatchWAV(mixedWAV, 0.5)
+
+	rt := NewRuntimeService(RuntimeConfig{DataDir: t.TempDir()})
+	rt.mu.Lock()
+	rt.snapshot.Capabilities.ASR = CapabilityItem{Task: "asr", Status: CapabilityAvailable, ModelID: "sensevoice-int8"}
+	rt.mu.Unlock()
+	speechSvc := NewSpeechService(rt, NewAudioService(nil))
+	client := &perFileSpeechClient{
+		ordered: []speech.Transcript{
+			{
+				RawText:      "第一句。第二句。",
+				SelectedText: "第一句。第二句。",
+				Mode:         "fast",
+				Segments: []speech.Segment{
+					{SegmentID: 1, StartSample: 0, EndSample: 8000, Text: "第一句。"},
+					{SegmentID: 2, StartSample: 8000, EndSample: 16000, Text: "第二句。"},
+				},
+			},
+			{
+				RawText:      "第一句。第二句无时间。第三句。",
+				SelectedText: "润色后全文",
+				Mode:         "fast",
+				Segments: []speech.Segment{
+					{SegmentID: 1, StartSample: 0, EndSample: 8000, Text: "第一句。"},
+					{SegmentID: 2, StartSample: 0, EndSample: 0, Text: "第二句无时间。"},
+					{SegmentID: 3, StartSample: 16000, EndSample: 24000, Text: "第三句。"},
+				},
+			},
+		},
+	}
+	speechSvc.clientFactory = func() (SpeechClient, error) {
+		return client, nil
+	}
+	svc := NewBatchTranscriptionService(speechSvc, BatchServiceOptions{
+		Decoder: &stubBatchDecoder{available: true},
+		TempDir: t.TempDir(),
+	})
+	defer svc.Close()
+
+	snap, err := svc.EnqueueFiles(BatchEnqueueRequest{
+		FilePaths: []string{validWAV, mixedWAV},
+		Model:     "sensevoice-int8",
+		Mode:      "fast",
+	})
+	if err != nil {
+		t.Fatalf("EnqueueFiles failed: %v", err)
+	}
+	settled := waitBatchSettled(t, svc)
+	if settled.CompletedCount != 2 {
+		t.Fatalf("expected 2 completed, got %+v", settled)
+	}
+
+	var validItem, mixedItem BatchQueueItem
+	for _, it := range settled.Items {
+		if it.FilePath == validWAV {
+			validItem = it
+		} else if it.FilePath == mixedWAV {
+			mixedItem = it
+		}
+	}
+	if !validItem.HasRealTimestamps {
+		t.Fatalf("expected validItem.HasRealTimestamps=true, got false")
+	}
+	if mixedItem.HasRealTimestamps {
+		t.Fatalf("expected mixedItem.HasRealTimestamps=false when second segment lacks timestamps")
+	}
+
+	// 单项导出 SRT/VTT 必须被阻断且不落盘。
+	singleOut := filepath.Join(t.TempDir(), "mixed.srt")
+	if _, err := svc.ExportItemSubtitle(mixedItem.ID, SubtitleFormatSRT, singleOut); err == nil {
+		t.Fatal("expected single item SRT export to fail for mixed timestamps")
+	} else if se, ok := err.(*ServiceError); !ok || se.Code != ErrCodeTimestampsUnavailable {
+		t.Fatalf("expected TIMESTAMPS_UNAVAILABLE, got %v", err)
+	}
+	if _, err := os.Stat(singleOut); !os.IsNotExist(err) {
+		t.Fatalf("mixed SRT file must not be written: %v", err)
+	}
+
+	// 整批导出包含混合项时，预检阻断整批，第一项也不得落盘。
+	batchOutDir := t.TempDir()
+	if _, err := svc.ExportBatchSubtitles([]string{validItem.ID, mixedItem.ID}, SubtitleFormatSRT, batchOutDir); err == nil {
+		t.Fatal("expected batch SRT export to fail when any item has mixed timestamps")
+	} else if se, ok := err.(*ServiceError); !ok || se.Code != ErrCodeTimestampsUnavailable {
+		t.Fatalf("expected TIMESTAMPS_UNAVAILABLE for batch preflight, got %v", err)
+	}
+	entries, err := os.ReadDir(batchOutDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) != 0 {
+		t.Fatalf("expected zero files written when batch preflight fails, got %d", len(entries))
+	}
+
+	// 混合项导出 Markdown 真实落盘且保留三句顺序；TXT 保留全文。
+	mdOut := filepath.Join(t.TempDir(), "mixed.md")
+	mdExp, err := svc.ExportItemSubtitle(mixedItem.ID, SubtitleFormatMarkdown, mdOut)
+	if err != nil || mdExp.HasRealTimestamps {
+		t.Fatalf("expected Markdown export to succeed with HasRealTimestamps=false, res=%+v err=%v", mdExp, err)
+	}
+	mdRaw, err := os.ReadFile(mdOut)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(mdRaw), "第一句。") || !strings.Contains(string(mdRaw), "第二句无时间。") || !strings.Contains(string(mdRaw), "第三句。") {
+		t.Fatalf("Markdown export missing segment(s):\n%s", string(mdRaw))
+	}
+	_ = snap
+}

@@ -47,6 +47,22 @@ const (
 	formatText = "text"
 	// formatVerbose returns the whole transcript.
 	formatVerbose = "voxkite_verbose"
+	// formatVerboseJSON is the OpenAI verbose transcript with timeline.
+	formatVerboseJSON = "verbose_json"
+)
+
+// The names of the timestamp granularity fields and values.
+const (
+	// granularityFieldBracketed is the form field name used by the OpenAI SDK.
+	granularityFieldBracketed = "timestamp_granularities[]"
+	// granularityFieldPlain is the bracketless spelling accepted as well.
+	granularityFieldPlain = "timestamp_granularities"
+	// granularityWord requests word times.
+	granularityWord = "word"
+	// granularitySegment requests segment times.
+	granularitySegment = "segment"
+	// segmentTimelineRate is the sample rate of the transcript timeline.
+	segmentTimelineRate = 16000
 )
 
 // The defaults of the fields of the form.
@@ -164,6 +180,7 @@ func (h *transcriptionsHandler) ServeHTTP(w http.ResponseWriter, r *http.Request
 	}
 
 	fields := make(map[string]string)
+	var granularities []string
 	for parts := 0; ; parts++ {
 		if parts > maxParts {
 			writeError(w, r, http.StatusBadRequest, speech.CodeInvalidArgument,
@@ -183,8 +200,18 @@ func (h *transcriptionsHandler) ServeHTTP(w http.ResponseWriter, r *http.Request
 		}
 		name := part.FormName()
 		if name == fieldFile {
-			h.serveFile(w, r, part, fields, reader)
+			h.serveFile(w, r, part, fields, granularities, reader)
 			return
+		}
+		if isGranularityField(name) {
+			value, err := readField(part, maxFieldBytes)
+			if err != nil {
+				writeError(w, r, http.StatusBadRequest, speech.CodeInvalidArgument,
+					"a field of the form is too long")
+				return
+			}
+			granularities = append(granularities, value)
+			continue
 		}
 		if !knownField(name) {
 			writeError(w, r, http.StatusBadRequest, speech.CodeInvalidArgument,
@@ -212,7 +239,7 @@ func (h *transcriptionsHandler) ServeHTTP(w http.ResponseWriter, r *http.Request
 // runtime needs the model before it consumes the audio, and a streamed body
 // cannot be read twice.
 func (h *transcriptionsHandler) serveFile(w http.ResponseWriter, r *http.Request,
-	part *multipart.Part, fields map[string]string, reader *multipart.Reader) {
+	part *multipart.Part, fields map[string]string, granularityValues []string, reader *multipart.Reader) {
 	model := strings.TrimSpace(fields[fieldModel])
 	if model == "" {
 		writeError(w, r, http.StatusBadRequest, speech.CodeInvalidArgument,
@@ -228,32 +255,57 @@ func (h *transcriptionsHandler) serveFile(w http.ResponseWriter, r *http.Request
 		format = defaultResponseFormat
 	}
 	switch format {
-	case formatJSON, formatText, formatVerbose:
+	case formatJSON, formatText, formatVerbose, formatVerboseJSON:
 	default:
 		writeError(w, r, http.StatusBadRequest, speech.CodeInvalidArgument,
 			"the response format is not supported")
 		return
 	}
-	purpose := strings.TrimSpace(fields[fieldPurpose])
-	if purpose == "" {
-		purpose = string(speech.PurposeGeneral)
+	wordSelected, segmentSelected, hasGranularities, ok := parseTimestampGranularities(granularityValues)
+	if !ok || (hasGranularities && format != formatVerbose && format != formatVerboseJSON) {
+		writeError(w, r, http.StatusBadRequest, speech.CodeInvalidArgument,
+			"the timestamp granularities are not valid for this response format")
+		return
 	}
-	mode := strings.TrimSpace(fields[fieldMode])
-	if mode == "" {
-		mode = defaultMode
-	}
-	// The assessment policy is enforced at the boundary: an assessment
-	// request may only use the raw mode, and the mode of the client is
-	// never raised.
-	if err := speech.ValidatePurposeMode(speech.Purpose(purpose), speech.Mode(mode)); err != nil {
-		if speech.CodeOf(err) == speech.CodeAssessmentPolicy {
-			writeError(w, r, http.StatusUnprocessableEntity, speech.CodeAssessmentPolicy,
-				"an assessment request must use the raw mode")
+	purposeValue := strings.TrimSpace(fields[fieldPurpose])
+	modeValue := strings.TrimSpace(fields[fieldMode])
+	timed := format == formatVerboseJSON || wordSelected
+	var mode speech.Mode
+	var purpose speech.Purpose
+	if timed {
+		if modeValue == "" {
+			modeValue = string(speech.ModeRaw)
+		}
+		if purposeValue == "" {
+			purposeValue = string(speech.PurposeGeneral)
+		}
+		if modeValue != string(speech.ModeRaw) || purposeValue != string(speech.PurposeGeneral) {
+			writeError(w, r, http.StatusBadRequest, speech.CodeInvalidArgument,
+				"timed transcripts require raw mode and general purpose")
 			return
 		}
-		writeError(w, r, http.StatusBadRequest, speech.CodeInvalidArgument,
-			"the purpose or the mode is not supported")
-		return
+		mode, purpose = speech.ModeRaw, speech.PurposeGeneral
+	} else {
+		if purposeValue == "" {
+			purposeValue = string(speech.PurposeGeneral)
+		}
+		if modeValue == "" {
+			modeValue = defaultMode
+		}
+		// The assessment policy is enforced at the boundary: an assessment
+		// request may only use the raw mode, and the mode of the client is
+		// never raised.
+		if err := speech.ValidatePurposeMode(speech.Purpose(purposeValue), speech.Mode(modeValue)); err != nil {
+			if speech.CodeOf(err) == speech.CodeAssessmentPolicy {
+				writeError(w, r, http.StatusUnprocessableEntity, speech.CodeAssessmentPolicy,
+					"an assessment request must use the raw mode")
+				return
+			}
+			writeError(w, r, http.StatusBadRequest, speech.CodeInvalidArgument,
+				"the purpose or the mode is not supported")
+			return
+		}
+		mode, purpose = speech.Mode(modeValue), speech.Purpose(purposeValue)
 	}
 	if !acceptedAudioType(part.Header.Get("Content-Type")) {
 		writeError(w, r, http.StatusUnsupportedMediaType, speech.CodeUnsupported,
@@ -278,12 +330,17 @@ func (h *transcriptionsHandler) serveFile(w http.ResponseWriter, r *http.Request
 		limit:          h.opts.MaxAudioDuration,
 	}
 	stream := io.MultiReader(bytes.NewReader(header.bytes), counter)
+	var duration *float64
+	if format == formatVerboseJSON {
+		duration = wavDurationSeconds(header.info)
+	}
 
 	transcript, complete, err := h.transcribe(r.Context(), speech.TranscribeRequest{
-		Model:    model,
-		Language: language,
-		Mode:     speech.Mode(mode),
-		Purpose:  speech.Purpose(purpose),
+		WordTimestamps: wordSelected,
+		Model:          model,
+		Language:       language,
+		Mode:           mode,
+		Purpose:        purpose,
 	}, stream)
 	if counter.exceeded {
 		// The audio was longer than the limit of the server. The runtime
@@ -315,7 +372,24 @@ func (h *transcriptionsHandler) serveFile(w http.ResponseWriter, r *http.Request
 		}
 	}
 
-	h.writeTranscript(w, r, transcript, format, speech.Mode(mode), speech.Purpose(purpose))
+	if wordSelected && len(transcript.Words) == 0 && strings.TrimSpace(transcript.RawText) != "" {
+		writeError(w, r, http.StatusUnprocessableEntity, speech.CodeUnsupported,
+			"word timestamps are not available")
+		return
+	}
+
+	answer := transcriptAnswer{
+		Format:       format,
+		Mode:         mode,
+		Purpose:      purpose,
+		IncludeWords: wordSelected,
+	}
+	if format == formatVerboseJSON {
+		answer.Duration = duration
+		answer.Language = knownTranscriptLanguage(transcript)
+		answer.IncludeSegments = !hasGranularities || segmentSelected
+	}
+	h.writeTranscript(w, r, transcript, answer)
 }
 
 // transcribe hands the audio to the runtime and waits for its answer.
@@ -393,7 +467,7 @@ func (h *transcriptionsHandler) writeRuntimeError(w http.ResponseWriter, r *http
 // the limit of the server.
 func (h *transcriptionsHandler) writeAudioError(w http.ResponseWriter, r *http.Request, err error) {
 	switch {
-	case errors.Is(err, errAudioTooLong):
+	case errors.Is(err, errAudioTooLong), errors.Is(err, audio.ErrLimitExceeded):
 		writeError(w, r, http.StatusRequestEntityTooLarge, speech.CodeResourceExhausted,
 			"the audio is too long")
 	case errors.Is(err, audio.ErrUnsupportedWAV):
@@ -405,13 +479,34 @@ func (h *transcriptionsHandler) writeAudioError(w http.ResponseWriter, r *http.R
 	}
 }
 
+// transcriptAnswer describes the shape of a successful transcription answer.
+type transcriptAnswer struct {
+	// Format is the requested response format.
+	Format string
+	// Mode is the requested post-processing mode.
+	Mode speech.Mode
+	// Purpose is the declared use of the answer.
+	Purpose speech.Purpose
+	// Duration is the actual audio length; nil omits it.
+	Duration *float64
+	// Language is the language reported by the recognition; empty omits it.
+	Language string
+	// IncludeWords adds the word timeline when requested.
+	IncludeWords bool
+	// IncludeSegments controls the segment list of verbose_json.
+	IncludeSegments bool
+}
+
 // writeTranscript writes the answer of a successful transcription.
 //
 // The policy of the request decides the shape of the answer: an assessment
 // request never returns a post-processed text, even when the runtime returns
 // one.
 func (h *transcriptionsHandler) writeTranscript(w http.ResponseWriter, r *http.Request,
-	transcript speech.Transcript, format string, mode speech.Mode, purpose speech.Purpose) {
+	transcript speech.Transcript, answer transcriptAnswer) {
+	format := answer.Format
+	mode := answer.Mode
+	purpose := answer.Purpose
 	raw := transcript.RawText
 	selected := transcript.SelectedText
 	normalized := transcript.NormalizedText
@@ -431,11 +526,31 @@ func (h *transcriptionsHandler) writeTranscript(w http.ResponseWriter, r *http.R
 		contentType = "text/plain; charset=utf-8"
 		body = []byte(selected)
 	case formatVerbose:
-		body, err = json.Marshal(verboseResponse{
+		response := verboseResponse{
 			RawText: raw, SelectedText: selected, NormalizedText: normalized,
 			RewrittenText: rewritten, Mode: mode, Purpose: purpose,
 			Segments: segmentsOf(transcript), Warnings: warningsOf(transcript),
-		})
+		}
+		if answer.IncludeWords {
+			words := wordsOf(transcript)
+			response.Words = &words
+		}
+		body, err = json.Marshal(response)
+	case formatVerboseJSON:
+		response := verboseJSONResponse{
+			Text:     raw,
+			Duration: answer.Duration,
+			Language: answer.Language,
+		}
+		if answer.IncludeSegments {
+			segments := verboseSegmentsOf(transcript)
+			response.Segments = &segments
+		}
+		if answer.IncludeWords {
+			words := wordsOf(transcript)
+			response.Words = &words
+		}
+		body, err = json.Marshal(response)
 	default:
 		body, err = json.Marshal(textResponse{Text: selected})
 	}
@@ -475,7 +590,102 @@ type verboseResponse struct {
 	Mode           speech.Mode      `json:"mode"`
 	Purpose        speech.Purpose   `json:"purpose"`
 	Segments       []speech.Segment `json:"segments"`
+	Words          *[]speech.Word   `json:"words,omitempty"`
 	Warnings       []string         `json:"warnings"`
+}
+
+// verboseJSONSegment is one segment of the verbose_json response.
+type verboseJSONSegment struct {
+	ID    int     `json:"id"`
+	Start float64 `json:"start"`
+	End   float64 `json:"end"`
+	Text  string  `json:"text"`
+}
+
+// verboseJSONResponse is the OpenAI verbose_json body with optional timeline.
+type verboseJSONResponse struct {
+	Text     string                `json:"text"`
+	Duration *float64              `json:"duration,omitempty"`
+	Language string                `json:"language,omitempty"`
+	Segments *[]verboseJSONSegment `json:"segments,omitempty"`
+	Words    *[]speech.Word        `json:"words,omitempty"`
+}
+
+// wordsOf returns the word timeline of a transcript. The list is never null.
+func wordsOf(transcript speech.Transcript) []speech.Word {
+	if transcript.Words == nil {
+		return []speech.Word{}
+	}
+	return transcript.Words
+}
+
+// verboseSegmentsOf converts segment sample offsets to seconds from the
+// start of the audio. The list is never null.
+func verboseSegmentsOf(transcript speech.Transcript) []verboseJSONSegment {
+	segments := segmentsOf(transcript)
+	out := make([]verboseJSONSegment, 0, len(segments))
+	for _, segment := range segments {
+		out = append(out, verboseJSONSegment{
+			ID:    segment.SegmentID,
+			Start: float64(segment.StartSample) / float64(segmentTimelineRate),
+			End:   float64(segment.EndSample) / float64(segmentTimelineRate),
+			Text:  segment.Text,
+		})
+	}
+	return out
+}
+
+// knownTranscriptLanguage reports the language reported by the recognition,
+// or an empty string when it is unknown.
+func knownTranscriptLanguage(transcript speech.Transcript) string {
+	for _, segment := range transcript.Segments {
+		if language := strings.TrimSpace(segment.Language); language != "" && language != defaultLanguage {
+			return language
+		}
+	}
+	return ""
+}
+
+// wavDurationSeconds returns the duration of the PCM data of a declared WAV
+// header. A streaming WAV with an unknown length returns nil.
+func wavDurationSeconds(info audio.WAVInfo) *float64 {
+	if info.DataBytes < 0 || info.SampleRate <= 0 || info.Channels <= 0 {
+		return nil
+	}
+	frames := info.DataBytes / int64(2*info.Channels)
+	seconds := float64(frames) / float64(info.SampleRate)
+	return &seconds
+}
+
+// parseTimestampGranularities validates the requested granularities. The
+// bracketed and bracketless field names share the same request.
+func parseTimestampGranularities(values []string) (word, segment, explicit, ok bool) {
+	if len(values) == 0 {
+		return false, false, false, true
+	}
+	for _, value := range values {
+		switch strings.TrimSpace(value) {
+		case granularityWord:
+			if word {
+				return false, false, false, false
+			}
+			word = true
+		case granularitySegment:
+			if segment {
+				return false, false, false, false
+			}
+			segment = true
+		default:
+			return false, false, false, false
+		}
+	}
+	return word, segment, true, true
+}
+
+// isGranularityField reports whether name is either spelling of the
+// timestamp granularity field.
+func isGranularityField(name string) bool {
+	return name == granularityFieldBracketed || name == granularityFieldPlain
 }
 
 // segmentsOf returns the segments of a transcript. The list is never null.

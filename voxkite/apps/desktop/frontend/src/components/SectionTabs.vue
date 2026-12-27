@@ -1,6 +1,8 @@
 <script setup lang="ts" generic="Key extends string">
-import { Keyboard, ShieldCheck, WandSparkles, AppWindow } from 'lucide-vue-next'
-const settingsIcons = [Keyboard, ShieldCheck, WandSparkles, AppWindow]
+import { Keyboard, ShieldCheck, WandSparkles, AppWindow, Mic } from 'lucide-vue-next'
+const settingsIcons: Record<string, typeof Keyboard> = {
+  hotkeys: Keyboard, permissions: ShieldCheck, mode: WandSparkles, hud: AppWindow, voice: Mic
+}
 const props = defineProps<{
   prefix: string
   label: string
@@ -34,7 +36,7 @@ function navigate(event: KeyboardEvent, index: number) {
       :tabindex="active === item.id ? 0 : -1"
       class="inline-flex items-center gap-1.5"
       @click="emit('choose', item.id)" @keydown="navigate($event, index)">
-      <component v-if="prefix === 'dictation-subtab'" :is="settingsIcons[index]" :size="16" aria-hidden="true" />
+      <component v-if="prefix === 'dictation-subtab'" :is="settingsIcons[item.id]" :size="16" aria-hidden="true" />
       {{ item.label }}
       <span v-if="item.notice" class="rounded-full bg-[var(--warn-light)] px-1.5 text-xs text-[var(--warn)]">{{ item.notice }}</span>
     </button>

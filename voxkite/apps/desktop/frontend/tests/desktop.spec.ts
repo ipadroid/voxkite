@@ -122,7 +122,7 @@ describe('Voxkite Desktop V2 Frontend (D01)', () => {
     }
   })
 
-  it('R5 首页展示四个操作与真实快照，不用占位数据冒充指标', async () => {
+  it('R5 首页展示四个操作与真实入口，不再展示资源监控板块', async () => {
     const snap = createEmptySnapshot()
     snap.epoch = 2
     snap.connState = 'connected'
@@ -158,6 +158,7 @@ describe('Voxkite Desktop V2 Frontend (D01)', () => {
     expect(wrapper.get('.hero-note').text()).toBe('在任何应用中，自然地说出你的想法。')
     expect(wrapper.get('.home-actions').findAll('h3').map(el => el.text())).toEqual(['实时字幕','转写文件','朗读文字','整理文本'])
     expect(wrapper.text()).not.toContain('LOCAL AI')
+    expect(wrapper.text()).not.toContain('资源占用')
     expect(wrapper.get('[data-testid="home-open-history"]').text()).toContain('输入历史')
     for (const [id, path] of [
       ['home-live-action','/asr'], ['home-file-action','/asr?tab=batch'], ['home-tts-action','/tts'],
@@ -167,41 +168,41 @@ describe('Voxkite Desktop V2 Frontend (D01)', () => {
       await flushPromises()
       expect(router.currentRoute.value.fullPath).toBe(path)
     }
-    expect(wrapper.get('[data-testid="metric-cpu"]').text()).toBe('未知')
-    expect(wrapper.get('[data-testid="metric-memory"]').text()).toBe('未知')
-    expect(wrapper.get('[data-testid="metric-tasks"]').text()).toBe('3')
+    expect(wrapper.find('details.resources').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="metric-cpu"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="metric-memory"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="metric-tasks"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="metric-collected-at"]').exists()).toBe(false)
   })
 
   it.each([
     ['zh-CN', '资源占用', '暂不可用', '开发者接入'],
     ['en', 'Resource usage', 'Error', 'Developer Access']
-  ] as const)('首页按需展开资源占用，服务状态和管理入口始终可用（%s）', async (locale, label, error, developer) => {
+  ] as const)('首页移除资源监控后，服务状态和管理入口始终可用（%s）', async (locale, label, error, developer) => {
     const pinia = createPinia()
     const store = useRuntimeStore(pinia)
     const snap = createEmptySnapshot()
     snap.connState = 'error'
+    snap.resources.cpuPercent = 28
+    snap.resources.memoryBytes = 200 * 1024 * 1024
+    snap.resources.collectedAt = '2026-12-13T01:02:03Z'
     store.applySnapshot(snap)
     const router = createRouter({ history: createMemoryHistory(), routes })
     await router.push('/')
     const wrapper = mount(HomePage, { global: { plugins: [pinia, router, createDesktopI18n(locale)] } })
 
-    const details = wrapper.get('details')
-    expect(details.attributes('open')).toBeUndefined()
-    expect(details.get('summary').text()).toBe(label)
-    expect(details.find('[role="status"]').exists()).toBe(false)
+    expect(wrapper.find('details.resources').exists()).toBe(false)
+    expect(wrapper.find('details').exists()).toBe(false)
+    expect(wrapper.text()).not.toContain(label)
+    expect(wrapper.find('[data-testid="metric-cpu"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="metric-memory"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="metric-tasks"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="metric-collected-at"]').exists()).toBe(false)
     expect(wrapper.find(`[role="status"][aria-label="${error}"]`).exists()).toBe(true)
     const manage = wrapper.get('[data-testid="home-manage-service"]')
-    expect(manage.element.closest('details')).toBeNull()
     await manage.trigger('click')
     expect(store.serviceDialogOpen).toBe(true)
     expect(wrapper.text()).not.toContain(developer)
-
-    await details.get('summary').trigger('click')
-    expect((details.element as HTMLDetailsElement).open).toBe(true)
-    store.applySnapshot({ ...snap, resources: { ...snap.resources, cpuPercent: 28 } })
-    await flushPromises()
-    expect(details.get('[data-testid="metric-cpu"]').text()).toBe('28%')
-    expect((details.element as HTMLDetailsElement).open).toBe(true)
     wrapper.unmount()
   })
 
@@ -219,7 +220,7 @@ describe('Voxkite Desktop V2 Frontend (D01)', () => {
     wrapper.unmount()
   })
 
-  it('UI01b 首页内存无分母只展示真实数值（无固定 35% 进度条）并显示采样时间', async () => {
+  it('UI01b 首页在存在真实资源快照时也不渲染资源监控板块并保留共享契约', async () => {
     const snap = createEmptySnapshot()
     snap.epoch = 3
     snap.connState = 'connected'
@@ -247,16 +248,16 @@ describe('Voxkite Desktop V2 Frontend (D01)', () => {
       }
     })
 
-    expect(wrapper.get('[data-testid="metric-memory"]').text()).toBe('200 MB')
-    expect(wrapper.get('[data-testid="metric-cpu"]').text()).toBe('42%')
-    // 无分母的内存不得用固定比例进度条冒充占比。
-    const widths = wrapper.findAll('*').map((el) => el.attributes('style') ?? '')
-    expect(widths.some((s) => s.includes('35%'))).toBe(false)
-    const collectedAt = wrapper.get('[data-testid="metric-collected-at"]')
-    expect(collectedAt.attributes('datetime')).toBe('2026-12-13T01:02:03Z')
-    expect(collectedAt.attributes('title')).toContain('2026-12-13T01:02:03Z')
-    expect(collectedAt.text()).not.toBe('2026-12-13T01:02:03Z')
-    expect(collectedAt.text()).toContain('2026')
+    // 首页不再展示资源监控 UI，但共享 runtime store 仍保留后端资源快照供其他页面使用。
+    expect(wrapper.find('details.resources').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="metric-memory"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="metric-cpu"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="metric-tasks"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="metric-collected-at"]').exists()).toBe(false)
+    expect(wrapper.text()).not.toContain('200 MB')
+    expect(wrapper.text()).not.toContain('42%')
+    expect(store.snapshot.resources.memoryBytes).toBe(200 * 1024 * 1024)
+    expect(store.snapshot.resources.cpuPercent).toBe(42)
   })
 
   it('UI14 服务控制弹窗：外部服务禁用停止/重启，支持 Esc 键关闭与无障碍属性', async () => {
@@ -340,8 +341,18 @@ describe('Voxkite Desktop V2 Frontend (D01)', () => {
     snap.ownership = 'managed'
     snap.endpoint = 'http://127.0.0.1:9981'
     snap.keepModelsResident = false
-    snap.resources.loadedModels = 2
+    snap.resources.loadedModels = 3
     snap.models = [
+      {
+        id: 'kws-zipformer-zh-en-int8',
+        version: '2025-12-20',
+        provider: 'sherpa-onnx',
+        task: 'kws',
+        verification: 'unverified',
+        capabilities: ['zh', 'en'],
+        state: 'READY',
+        refCount: 1
+      },
       {
         id: 'sensevoice-int8',
         version: 'v1',
@@ -444,6 +455,10 @@ describe('Voxkite Desktop V2 Frontend (D01)', () => {
     expect(wrapper.get('[data-testid="dialog-model-purpose-sensevoice-int8"]').text()).toContain('语音转写')
     expect(wrapper.get('[data-testid="dialog-model-purpose-silero-vad"]').text()).toContain('语音活动检测')
 
+    expect(wrapper.get('[data-testid="dialog-model-purpose-kws-zipformer-zh-en-int8"]').text()).toBe('语音唤醒')
+    expect(wrapper.get('[data-testid="dialog-model-state-kws-zipformer-zh-en-int8"]').text()).toBe('监听中')
+    expect(wrapper.find('[data-testid="dialog-unload-model-kws-zipformer-zh-en-int8"]').exists()).toBe(false)
+
     // 3. 使用中的 silero-vad 卸载按钮禁用，空闲模型可卸载。
     expect((wrapper.find('[data-testid="dialog-unload-model-silero-vad"]').element as HTMLButtonElement).disabled).toBe(true)
     expect((wrapper.find('[data-testid="dialog-unload-model-sensevoice-int8"]').element as HTMLButtonElement).disabled).toBe(false)
@@ -455,6 +470,33 @@ describe('Voxkite Desktop V2 Frontend (D01)', () => {
     await flushPromises()
     expect(bridge.setKeepModelsResident).toHaveBeenCalledWith(true)
     setModelsBridge(wailsModelsBridge)
+  })
+
+  it('服务面板卸载冲突时显示错误而不误报释放成功', async () => {
+    const pinia = createPinia()
+    setActivePinia(pinia)
+    const snap = createEmptySnapshot()
+    snap.connState = 'connected'
+    snap.ownership = 'managed'
+    snap.models = [{ id: 'qwen', task: 'llm', state: 'READY', refCount: 0 } as never]
+    setRuntimeBridge(createMockBridge(snap))
+    const unloadModel = vi.fn().mockRejectedValue({ code: 'MODEL_IN_USE', message: '模型正在使用、加载或卸载，请稍后重试' })
+    setModelsBridge({ listCatalog: vi.fn(async () => []), unloadModel } as never)
+    const store = useRuntimeStore()
+    store.applySnapshot(snap)
+    store.openServiceDialog()
+    const wrapper = mount(ServiceControlDialog, { global: { plugins: [pinia, createDesktopI18n('zh-CN')] } })
+    try {
+      await flushPromises()
+      await wrapper.get('[data-testid="dialog-unload-model-qwen"]').trigger('click')
+      await flushPromises()
+      expect(unloadModel).toHaveBeenCalledOnce()
+      expect(wrapper.text()).toContain('模型正在使用、加载或卸载，请稍后重试')
+      expect(wrapper.find('[data-testid="dialog-unload-model-qwen"]').exists()).toBe(true)
+    } finally {
+      wrapper.unmount()
+      setModelsBridge(wailsModelsBridge)
+    }
   })
 
   it('D01 首页显示真实启用快捷键、真实模式与按应用覆盖，权限缺项时主操作解决权限', async () => {

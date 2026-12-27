@@ -105,6 +105,20 @@ func TestModelServiceCatalogBasicAndAdvanced(t *testing.T) {
 		t.Fatalf("expected files metadata in detail, got %+v", detail)
 	}
 
+	vad, err := svc.GetModelDetail("silero-vad")
+	if err != nil || vad.SourceURL != "https://github.com/snakers4/silero-vad" || vad.DownloadURL != "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/silero_vad.onnx" || len(vad.DownloadCompanions) != 1 || vad.DownloadCompanions[0].RelativePath != "LICENSE" || !strings.HasPrefix(vad.DownloadCompanions[0].URL, "https://raw.githubusercontent.com/") {
+		t.Fatalf("missing actual downloads: %+v, %v", vad, err)
+	}
+	mismatch, err := svc.GetModelDetail("qwen3-0.6b-q4-k-m")
+	if err != nil || mismatch.DownloadURL != "" {
+		t.Fatal("mismatching catalog version", err)
+	}
+	svc.runtime = NewRuntimeService(RuntimeConfig{ModelCacheDir: t.TempDir()})
+	svc.runtime.snapshot.Ownership = OwnershipExternal
+	remote, err := svc.GetModelDetail("silero-vad")
+	if err != nil || remote.DownloadURL != "" || len(remote.DownloadCompanions) != 0 {
+		t.Fatal("misleading local artifact for external server", err)
+	}
 	if _, err := svc.GetModelDetail(""); err == nil {
 		t.Fatalf("expected error for empty model id")
 	}
@@ -131,6 +145,11 @@ func TestModelServiceInstallCancelRetryAndLicenseGate(t *testing.T) {
 		case r.URL.Path == "/v1/models/silero-vad/download" && r.Method == http.MethodPost:
 			seq := opSeq.Add(1)
 			_ = json.NewEncoder(w).Encode(map[string]any{"operation_id": "op-" + string(rune('0'+seq))})
+		case strings.HasPrefix(r.URL.Path, "/v1/operations/") && r.Method == http.MethodDelete:
+			opID := strings.TrimPrefix(r.URL.Path, "/v1/operations/")
+			if err := json.NewEncoder(w).Encode(map[string]string{"operation_id": opID, "state": "canceled"}); err != nil {
+				t.Error(err)
+			}
 		case strings.HasPrefix(r.URL.Path, "/v1/operations/") && r.Method == http.MethodGet:
 			opID := strings.TrimPrefix(r.URL.Path, "/v1/operations/")
 			if opID == "op-1" {
@@ -336,33 +355,45 @@ func TestModelServiceLeaseProtectionAndSafeDelete(t *testing.T) {
 }
 
 func TestModelServiceResourceOverviewAndReleaseIdle(t *testing.T) {
-	var unloaded []string
 	var mu sync.Mutex
+	states := map[string]string{
+		"silero-vad":                   "READY",
+		"sensevoice-int8":              "READY",
+		"kokoro-int8-multi-lang-v1_1":  "loaded",
+		"qwen3-0.6b-q4-k-m":            "LOADING",
+		"qwen3.5-0.8b-q4-k-m":          "READY",
+		"qwen2.5-0.5b-instruct-q4-k-m": "READY",
+		"parakeet-tdt-0.6b-v3-int8":    "INSTALLED",
+	}
+	refCounts := map[string]int{"silero-vad": 1}
+	var unloaded []string
+	unloadCalls := map[string]int{}
 
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/healthz", "/readyz":
 			w.WriteHeader(http.StatusOK)
 		case "/v1/models":
+			if got := r.Header.Get("Authorization"); got != "Bearer inf-tok" {
+				w.WriteHeader(http.StatusUnauthorized)
+				return
+			}
 			_ = json.NewEncoder(w).Encode(map[string]any{
 				"models": []map[string]any{
 					{"id": "silero-vad", "version": "v4", "provider": "sherpa-onnx", "task": "vad", "verification": "verified"},
 					{"id": "sensevoice-int8", "version": "2024-07-17", "provider": "sherpa-onnx", "task": "asr", "verification": "verified"},
 					{"id": "kokoro-int8-multi-lang-v1_1", "version": "v1_1", "provider": "sherpa-onnx", "task": "tts", "verification": "verified"},
+					{"id": "qwen3-0.6b-q4-k-m", "version": "v1", "provider": "llamacpp", "task": "llm", "verification": "verified"},
+					{"id": "qwen3.5-0.8b-q4-k-m", "version": "v1", "provider": "llamacpp", "task": "llm", "verification": "unverified"},
+					{"id": "qwen2.5-0.5b-instruct-q4-k-m", "version": "v1", "provider": "llamacpp", "task": "llm", "verification": "verified"},
+					{"id": "parakeet-tdt-0.6b-v3-int8", "version": "v3", "provider": "sherpa-onnx", "task": "asr", "verification": "unverified"},
 				},
 			})
-		case "/v1/models/silero-vad/status":
-			_ = json.NewEncoder(w).Encode(map[string]any{"id": "silero-vad", "state": "loaded", "ref_count": 1})
-		case "/v1/models/sensevoice-int8/status":
-			_ = json.NewEncoder(w).Encode(map[string]any{"id": "sensevoice-int8", "state": "loaded", "ref_count": 0})
-		case "/v1/models/kokoro-int8-multi-lang-v1_1/status":
-			_ = json.NewEncoder(w).Encode(map[string]any{"id": "kokoro-int8-multi-lang-v1_1", "state": "installed", "ref_count": 0})
-		case "/v1/models/sensevoice-int8/unload":
-			mu.Lock()
-			unloaded = append(unloaded, "sensevoice-int8")
-			mu.Unlock()
-			_ = json.NewEncoder(w).Encode(map[string]any{"operation_id": "op-idle-1"})
 		case "/v1/system/resources":
+			if got := r.Header.Get("Authorization"); got != "Bearer adm-tok" {
+				w.WriteHeader(http.StatusUnauthorized)
+				return
+			}
 			_ = json.NewEncoder(w).Encode(map[string]any{
 				"audio_budget": map[string]any{
 					"total_bytes":   1048576,
@@ -376,7 +407,58 @@ func TestModelServiceResourceOverviewAndReleaseIdle(t *testing.T) {
 				},
 			})
 		default:
-			http.NotFound(w, r)
+			const prefix = "/v1/models/"
+			if !strings.HasPrefix(r.URL.Path, prefix) {
+				http.NotFound(w, r)
+				return
+			}
+			rest := strings.TrimPrefix(r.URL.Path, prefix)
+			parts := strings.Split(rest, "/")
+			if len(parts) != 2 {
+				http.NotFound(w, r)
+				return
+			}
+			id, action := parts[0], parts[1]
+			if got := r.Header.Get("Authorization"); got != "Bearer adm-tok" {
+				w.WriteHeader(http.StatusUnauthorized)
+				return
+			}
+			mu.Lock()
+			state := states[id]
+			refCount := refCounts[id]
+			mu.Unlock()
+			switch action {
+			case "status":
+				_ = json.NewEncoder(w).Encode(map[string]any{"id": id, "state": state, "ref_count": refCount})
+			case "unload":
+				mu.Lock()
+				unloadCalls[id]++
+				mu.Unlock()
+				switch id {
+				case "sensevoice-int8", "kokoro-int8-multi-lang-v1_1":
+					mu.Lock()
+					states[id] = "INSTALLED"
+					unloaded = append(unloaded, id)
+					mu.Unlock()
+					w.Header().Set("Content-Type", "application/json")
+					w.WriteHeader(http.StatusAccepted)
+					_ = json.NewEncoder(w).Encode(map[string]any{"operation_id": "0123456789abcdef0123456789abcdef"})
+				case "qwen3.5-0.8b-q4-k-m":
+					w.Header().Set("Content-Type", "application/json")
+					w.WriteHeader(http.StatusInternalServerError)
+					_ = json.NewEncoder(w).Encode(map[string]any{
+						"error": map[string]any{"code": "INTERNAL", "message": "unload boom"},
+					})
+				case "qwen2.5-0.5b-instruct-q4-k-m":
+					w.Header().Set("Content-Type", "application/json")
+					w.WriteHeader(http.StatusAccepted)
+					_ = json.NewEncoder(w).Encode(map[string]any{})
+				default:
+					w.WriteHeader(http.StatusNotFound)
+				}
+			default:
+				http.NotFound(w, r)
+			}
 		}
 	}))
 	defer srv.Close()
@@ -398,10 +480,10 @@ func TestModelServiceResourceOverviewAndReleaseIdle(t *testing.T) {
 	if err != nil {
 		t.Fatalf("GetResourceOverview failed: %v", err)
 	}
-	if overview.LoadedModels != 2 || overview.IdleLoadedModels != 1 || overview.InUseModels != 1 {
+	if overview.LoadedModels != 5 || overview.IdleLoadedModels != 4 || overview.InUseModels != 1 {
 		t.Fatalf("unexpected overview counts: %+v", overview)
 	}
-	if len(overview.IdleModelIDs) != 1 || overview.IdleModelIDs[0] != "sensevoice-int8" {
+	if len(overview.IdleModelIDs) != 4 {
 		t.Fatalf("unexpected IdleModelIDs: %+v", overview.IdleModelIDs)
 	}
 	if overview.MemoryBytes == nil || *overview.MemoryBytes != 134217728 {
@@ -412,11 +494,60 @@ func TestModelServiceResourceOverviewAndReleaseIdle(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ReleaseIdleModels failed: %v", err)
 	}
-	if len(res.Released) != 1 || res.Released[0] != "sensevoice-int8" {
-		t.Fatalf("expected sensevoice-int8 released, got %+v", res)
+
+	// READY 与 legacy 小写 loaded 空闲模型都应同步卸载成功。
+	if len(res.Released) != 2 || res.Released[0] != "sensevoice-int8" || res.Released[1] != "kokoro-int8-multi-lang-v1_1" {
+		t.Fatalf("expected sensevoice-int8 and kokoro released, got %+v", res)
 	}
-	if _, skipped := res.Skipped["silero-vad"]; !skipped {
-		t.Fatalf("expected silero-vad to be skipped due to active lease, got %+v", res.Skipped)
+	if _, ok := res.Skipped["silero-vad"]; !ok {
+		t.Fatalf("expected silero-vad skipped due to active lease, got %+v", res.Skipped)
+	}
+	if _, ok := res.Skipped["qwen3-0.6b-q4-k-m"]; !ok {
+		t.Fatalf("expected busy qwen3 skipped, got %+v", res.Skipped)
+	}
+	if _, ok := res.Errors["qwen3.5-0.8b-q4-k-m"]; !ok {
+		t.Fatalf("expected unload HTTP failure in Errors, got %+v", res.Errors)
+	}
+	if _, ok := res.Errors["qwen2.5-0.5b-instruct-q4-k-m"]; !ok {
+		t.Fatalf("expected missing operation_id response in Errors, got %+v", res.Errors)
+	}
+	if _, ok := res.Errors["silero-vad"]; ok {
+		t.Fatalf("busy/occupied models must not be reported as unload errors: %+v", res.Errors)
+	}
+	for _, id := range res.Released {
+		if id == "qwen3.5-0.8b-q4-k-m" || id == "qwen2.5-0.5b-instruct-q4-k-m" {
+			t.Fatalf("failed unload reported as released: %+v", res)
+		}
+	}
+	if _, ok := res.Skipped["parakeet-tdt-0.6b-v3-int8"]; ok {
+		t.Fatalf("not-loaded model must stay untouched: %+v", res)
+	}
+	if _, ok := res.Errors["parakeet-tdt-0.6b-v3-int8"]; ok {
+		t.Fatalf("not-loaded model must not be an error: %+v", res.Errors)
+	}
+
+	mu.Lock()
+	gotCalls := map[string]int{}
+	for k, v := range unloadCalls {
+		gotCalls[k] = v
+	}
+	gotUnloaded := append([]string(nil), unloaded...)
+	mu.Unlock()
+	if len(gotUnloaded) != 2 || gotCalls["silero-vad"] != 0 || gotCalls["qwen3-0.6b-q4-k-m"] != 0 || gotCalls["parakeet-tdt-0.6b-v3-int8"] != 0 {
+		t.Fatalf("unexpected unload calls=%v unloaded=%v", gotCalls, gotUnloaded)
+	}
+
+	// 成功卸载后应刷新快照，反映最新驻留状态。
+	snap := rt.currentSnapshot()
+	statesByID := map[string]string{}
+	for _, m := range snap.Models {
+		statesByID[m.ID] = m.State
+	}
+	if statesByID["sensevoice-int8"] != "INSTALLED" || statesByID["kokoro-int8-multi-lang-v1_1"] != "INSTALLED" {
+		t.Fatalf("snapshot not refreshed after release: %+v", statesByID)
+	}
+	if snap.Resources.LoadedModels != 3 {
+		t.Fatalf("snapshot LoadedModels = %d, want 3 (silero-vad, qwen3.5, qwen2.5)", snap.Resources.LoadedModels)
 	}
 }
 
@@ -458,6 +589,18 @@ func TestModelServiceRealVoxkiteServeIntegration(t *testing.T) {
 	}
 	if len(advanced) <= len(basic) {
 		t.Fatalf("expected advanced catalog (%d) > basic catalog (%d)", len(advanced), len(basic))
+	}
+
+	meta := svc.installer.loadCatalogMeta()
+	for _, item := range advanced {
+		detail, err := svc.GetModelDetail(item.ID)
+		archive := meta[item.ID].Archive
+		if err != nil || archive == nil || !strings.HasPrefix(archive.URL, "https://") ||
+			detail.DownloadURL != archive.URL || detail.SHA256 != archive.SHA256 ||
+			detail.ArchiveSizeBytes != archive.Size || len(detail.DownloadCompanions) != len(archive.Companions) ||
+			item.Downloadable != (item.Verification == "verified") {
+			t.Fatalf("catalog download mismatch for %s, verification=%s, downloadable=%v, err=%v", item.ID, item.Verification, item.Downloadable, err)
+		}
 	}
 
 	// 2. 真实查询详情与实时状态。
@@ -533,6 +676,16 @@ func TestModelServiceLocalDiskCacheDetection(t *testing.T) {
 		t.Fatalf("write lock: %v", err)
 	}
 
+	// A canceled extraction or a different version must not hide the install button.
+	for _, dir := range []string{kokoroDir + ".partial", filepath.Join(filepath.Dir(kokoroDir), "v1_0")} {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, "model.onnx"), []byte("incomplete"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+
 	var loadCalled atomic.Bool
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
@@ -606,7 +759,7 @@ func TestModelServiceLocalDiskCacheDetection(t *testing.T) {
 
 	kokoro := byID["kokoro-int8-multi-lang-v1_1"]
 	if kokoro.State != "ABSENT" || kokoro.InstalledOnDisk || kokoro.CanLoad || kokoro.CanDelete {
-		t.Fatalf("kokoro with only .lock should remain ABSENT: %+v", kokoro)
+		t.Fatalf("kokoro with temporary files and stale versions should remain ABSENT: %+v", kokoro)
 	}
 
 	// Core 返回 ABSENT 但磁盘已有权重时，LoadModel 应放行触发加载
@@ -1155,4 +1308,114 @@ func TestModelServiceDeleteModelStatusTimeoutAndDisconnectRejected(t *testing.T)
 			t.Fatalf("removeRunner calls = %d, want 0 on disconnect", got)
 		}
 	})
+}
+
+func TestModelServicePunctuationCatalogAndLifecycle(t *testing.T) {
+	catalogPath := filepath.Join("..", "..", "..", "models", "catalog.json")
+	cacheDir := t.TempDir()
+
+	var loadedID string
+	var unloadedID string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.Method == http.MethodGet && r.URL.Path == "/v1/models":
+			state := "ABSENT"
+			if loadedID == "ct-transformer-zh-en-int8" {
+				state = "READY"
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"models": []map[string]any{
+					{
+						"id":          "ct-transformer-zh-en-int8",
+						"version":     "2024-04-12",
+						"provider":    "sherpa-onnx",
+						"task":        "punctuation",
+						"state":       state,
+						"ref_count":   0,
+						"recommended": false,
+					},
+				},
+			})
+		case r.Method == http.MethodGet && r.URL.Path == "/v1/models/ct-transformer-zh-en-int8/status":
+			state := "INSTALLED"
+			if loadedID == "ct-transformer-zh-en-int8" {
+				state = "READY"
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"id":        "ct-transformer-zh-en-int8",
+				"version":   "2024-04-12",
+				"state":     state,
+				"ref_count": 0,
+			})
+		case r.Method == http.MethodPost && r.URL.Path == "/v1/models/ct-transformer-zh-en-int8/load":
+			loadedID = "ct-transformer-zh-en-int8"
+			_ = json.NewEncoder(w).Encode(map[string]any{"id": loadedID, "state": "READY"})
+		case r.Method == http.MethodPost && r.URL.Path == "/v1/models/ct-transformer-zh-en-int8/unload":
+			unloadedID = "ct-transformer-zh-en-int8"
+			loadedID = ""
+			_ = json.NewEncoder(w).Encode(map[string]any{"id": unloadedID, "state": "INSTALLED"})
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer srv.Close()
+
+	client, err := NewRuntimeClient(srv.URL, TokenPair{Inference: "inf-tok", Admin: "adm-tok"})
+	if err != nil {
+		t.Fatalf("NewRuntimeClient: %v", err)
+	}
+	installer := NewModelInstaller(ModelInstallerOptions{
+		ClientProvider: func() (*RuntimeClient, error) { return client, nil },
+		CatalogPath:    catalogPath,
+	})
+	svc := NewModelService(ModelServiceOptions{
+		Installer:     installer,
+		CatalogPath:   catalogPath,
+		ModelCacheDir: cacheDir,
+	})
+
+	items, err := svc.ListCatalog(true)
+	if err != nil {
+		t.Fatalf("ListCatalog(true): %v", err)
+	}
+	var punct *ModelViewItem
+	for i := range items {
+		if items[i].ID == "ct-transformer-zh-en-int8" {
+			punct = &items[i]
+			break
+		}
+	}
+	if punct == nil {
+		t.Fatal("ListCatalog(true) did not include ct-transformer-zh-en-int8")
+	}
+	if punct.Task != "punctuation" || punct.AbilityGroup != AbilityText {
+		t.Fatalf("unexpected punctuation view item: task=%q abilityGroup=%q", punct.Task, punct.AbilityGroup)
+	}
+	if punct.ApprovedForBasic {
+		t.Fatal("unverified punctuation model must not be approvedForBasic")
+	}
+
+	detail, err := svc.GetModelDetail("ct-transformer-zh-en-int8")
+	if err != nil {
+		t.Fatalf("GetModelDetail: %v", err)
+	}
+	if detail.TotalFileBytes <= 0 || len(detail.Files) != 4 {
+		t.Fatalf("unexpected punctuation detail files: len=%d bytes=%d", len(detail.Files), detail.TotalFileBytes)
+	}
+
+	loadRes, err := svc.LoadModel("ct-transformer-zh-en-int8")
+	if err != nil {
+		t.Fatalf("LoadModel: %v", err)
+	}
+	if loadRes.State != "READY" || loadedID != "ct-transformer-zh-en-int8" {
+		t.Fatalf("unexpected load result: %+v", loadRes)
+	}
+
+	unloadRes, err := svc.UnloadModel("ct-transformer-zh-en-int8")
+	if err != nil {
+		t.Fatalf("UnloadModel: %v", err)
+	}
+	if unloadRes.State != "unloaded" || unloadedID != "ct-transformer-zh-en-int8" {
+		t.Fatalf("unexpected unload result: %+v", unloadRes)
+	}
 }

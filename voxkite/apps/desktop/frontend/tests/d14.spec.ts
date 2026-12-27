@@ -2,6 +2,8 @@ import { describe, it, expect, beforeEach, vi } from 'vitest'
 import { mount, flushPromises } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
 import { createI18n } from 'vue-i18n'
+import { createMemoryHistory, createRouter } from 'vue-router'
+import { routes } from '@/router'
 import DictationPage from '@/pages/DictationPage.vue'
 import LearningContextPanel from '@/components/LearningContextPanel.vue'
 import { setDictationBridge, type DictationBridge } from '@/services/dictation'
@@ -10,12 +12,46 @@ import { setRewriteBridge, type RewriteBridge } from '@/services/rewrite'
 import { setLearningBridge, type LearningBridge } from '@/services/learning'
 import type { LearningState } from '@/types/learning'
 
-function createTestI18n() {
+function createTestI18n(locale: 'zh-CN' | 'en' = 'zh-CN') {
   return createI18n({
     legacy: false,
-    locale: 'zh-CN',
+    locale,
     messages: { 'zh-CN': {}, en: {} }
   })
+}
+
+function createLearningState(overrides: Partial<LearningState> = {}): LearningState {
+  return {
+    config: {
+      autoLearnEnabled: false,
+      contextAwareEnabled: false,
+      maxEntries: 200,
+      maxCandidates: 100,
+      retentionDays: 30,
+      minOccurrences: 2,
+      ...overrides.config
+    },
+    candidates: overrides.candidates ?? [],
+    learned: overrides.learned ?? [],
+    revokedCount: overrides.revokedCount ?? 0,
+    updatedAt: overrides.updatedAt ?? ''
+  }
+}
+
+function createLearningBridge(state: LearningState): LearningBridge {
+  return {
+    getState: vi.fn().mockResolvedValue(state),
+    updateConfig: vi.fn(),
+    setAutoLearnEnabled: vi.fn(),
+    setContextAwareEnabled: vi.fn(),
+    adoptCandidate: vi.fn(),
+    dismissCandidate: vi.fn(),
+    toggleLearnedTerm: vi.fn(),
+    revokeLearnedTerm: vi.fn(),
+    clearAll: vi.fn(),
+    previewControlledContext: vi.fn(),
+    onLearningUpdated: vi.fn().mockReturnValue(() => {})
+  }
 }
 
 function setupDictationDeps() {
@@ -222,40 +258,8 @@ describe('D14 自动词汇学习与受控上下文感知', () => {
   })
 
   it('英文界面说明默认关闭、15 秒范围限制、跳过与撤销', async () => {
-    const state: LearningState = {
-      config: {
-        autoLearnEnabled: false,
-        contextAwareEnabled: false,
-        maxEntries: 200,
-        maxCandidates: 100,
-        retentionDays: 30,
-        minOccurrences: 2
-      },
-      candidates: [],
-      learned: [],
-      revokedCount: 0,
-      updatedAt: ''
-    }
-    const bridge: LearningBridge = {
-      getState: vi.fn().mockResolvedValue(state),
-      updateConfig: vi.fn(),
-      setAutoLearnEnabled: vi.fn(),
-      setContextAwareEnabled: vi.fn(),
-      adoptCandidate: vi.fn(),
-      dismissCandidate: vi.fn(),
-      toggleLearnedTerm: vi.fn(),
-      revokeLearnedTerm: vi.fn(),
-      clearAll: vi.fn(),
-      previewControlledContext: vi.fn(),
-      onLearningUpdated: vi.fn().mockReturnValue(() => {})
-    }
-    setLearningBridge(bridge)
-    const enI18n = createI18n({
-      legacy: false,
-      locale: 'en',
-      messages: { 'zh-CN': {}, en: {} }
-    })
-    const wrapper = mount(LearningContextPanel, { global: { plugins: [enI18n] } })
+    setLearningBridge(createLearningBridge(createLearningState()))
+    const wrapper = mount(LearningContextPanel, { global: { plugins: [createTestI18n('en')] } })
     await flushPromises()
     const note = wrapper.find('[data-testid="auto-learn-boundary-note"]')
     expect(note.exists()).toBe(true)
@@ -265,5 +269,158 @@ describe('D14 自动词汇学习与受控上下文感知', () => {
     expect(note.text()).toContain('skipped')
     expect(note.text()).toContain('Revoke')
     expect(note.text()).toContain('length-preserving')
+  })
+
+  it('从 ?tab=dictionary 切到词汇学习后，点击建议词条空态入口仍可切回个人词典并展示引导', async () => {
+    setLearningBridge(
+      createLearningBridge(
+        createLearningState({
+          config: {
+            autoLearnEnabled: false,
+            contextAwareEnabled: false,
+            maxEntries: 200,
+            maxCandidates: 100,
+            retentionDays: 30,
+            minOccurrences: 3
+          }
+        })
+      )
+    )
+
+    const router = createRouter({ history: createMemoryHistory(), routes })
+    await router.push('/dictation?tab=dictionary')
+    await router.isReady()
+
+    const wrapper = mount(DictationPage, {
+      global: { plugins: [createTestI18n('zh-CN'), router] }
+    })
+    await flushPromises()
+    expect(wrapper.find('[data-testid="dictionary-panel"]').exists()).toBe(true)
+
+    await wrapper.find('[data-testid="tab-learning"]').trigger('click')
+    await flushPromises()
+
+    const howTo = wrapper.find('[data-testid="learning-how-to"]')
+    expect(howTo.exists()).toBe(true)
+    expect(howTo.text()).toContain('语音输入快捷键')
+    expect(howTo.text()).toContain('15 秒')
+    expect(howTo.text()).toContain('等长替换')
+    expect(howTo.text()).toContain('保留上下文')
+    expect(howTo.text()).toContain('1 秒')
+    expect(howTo.text()).toContain('建议词条')
+    expect(howTo.text()).toContain('3 次')
+    expect(howTo.text()).toContain('自动加入个人词典')
+    expect(howTo.text()).toContain('小鹿')
+    expect(howTo.text()).toContain('晓露')
+    expect(howTo.text()).toContain('试说一句')
+    expect(howTo.text()).toContain('上下文辅助')
+
+    const dictEntry = wrapper.find('[data-testid="open-dictionary-from-candidates"]')
+    expect(dictEntry.exists()).toBe(true)
+    expect(wrapper.find('[data-testid="open-dictionary-from-learned"]').exists()).toBe(false)
+
+    await dictEntry.trigger('click')
+    await flushPromises()
+    expect(wrapper.find('[data-testid="dictionary-panel"]').exists()).toBe(true)
+    expect(wrapper.find('[data-testid="learning-context-panel"]').exists()).toBe(false)
+  })
+
+  it('英文界面显示精简操作引导、动态阈值与单一建议词条空态入口', async () => {
+    setLearningBridge(
+      createLearningBridge(
+        createLearningState({
+          config: {
+            autoLearnEnabled: false,
+            contextAwareEnabled: false,
+            maxEntries: 200,
+            maxCandidates: 100,
+            retentionDays: 30,
+            minOccurrences: 4
+          }
+        })
+      )
+    )
+
+    const wrapper = mount(LearningContextPanel, {
+      global: { plugins: [createTestI18n('en')] }
+    })
+    await flushPromises()
+
+    const howTo = wrapper.find('[data-testid="learning-how-to"]')
+    expect(howTo.exists()).toBe(true)
+    expect(howTo.text()).toContain('shortcut')
+    expect(howTo.text()).toContain('15s')
+    expect(howTo.text()).toContain('in place')
+    expect(howTo.text()).toContain('1s')
+    expect(howTo.text()).toContain('Candidate Corrections')
+    expect(howTo.text()).toContain('4 dictations')
+    expect(howTo.text()).toContain('openai')
+    expect(howTo.text()).toContain('OpenAI')
+    expect(howTo.text()).toContain('Try it here')
+    expect(howTo.text()).toContain('Context assistance')
+
+    const dictEntry = wrapper.find('[data-testid="open-dictionary-from-candidates"]')
+    expect(dictEntry.exists()).toBe(true)
+    expect(wrapper.find('[data-testid="open-dictionary-from-learned"]').exists()).toBe(false)
+    await dictEntry.trigger('click')
+    expect(wrapper.emitted('open-dictionary')).toHaveLength(1)
+  })
+
+  it('单字原词候选在中英文界面显示仅支持手动加入及影响其他词提示', async () => {
+    setLearningBridge(
+      createLearningBridge(
+        createLearningState({
+          config: {
+            autoLearnEnabled: true,
+            contextAwareEnabled: false,
+            maxEntries: 200,
+            maxCandidates: 100,
+            retentionDays: 30,
+            minOccurrences: 2
+          },
+          candidates: [
+            {
+              id: 'lc_single',
+              original: '日',
+              corrected: '世',
+              sourceApp: 'Notes',
+              occurrences: 2,
+              firstSeenAt: '',
+              lastSeenAt: '',
+              expiresAt: ''
+            },
+            {
+              id: 'lc_multi',
+              original: '沃克斯凯特',
+              corrected: 'Voxkite',
+              sourceApp: 'Notes',
+              occurrences: 1,
+              firstSeenAt: '',
+              lastSeenAt: '',
+              expiresAt: ''
+            }
+          ]
+        })
+      )
+    )
+
+    const zhWrapper = mount(LearningContextPanel, {
+      global: { plugins: [createTestI18n('zh-CN')] }
+    })
+    await flushPromises()
+    const singleHintZh = zhWrapper.find('[data-testid="single-char-candidate-hint-lc_single"]')
+    expect(singleHintZh.exists()).toBe(true)
+    expect(singleHintZh.text()).toContain('手动')
+    expect(singleHintZh.text()).toContain('完整词')
+    expect(zhWrapper.find('[data-testid="single-char-candidate-hint-lc_multi"]').exists()).toBe(false)
+
+    const enWrapper = mount(LearningContextPanel, {
+      global: { plugins: [createTestI18n('en')] }
+    })
+    await flushPromises()
+    const singleHintEn = enWrapper.find('[data-testid="single-char-candidate-hint-lc_single"]')
+    expect(singleHintEn.exists()).toBe(true)
+    expect(singleHintEn.text()).toContain('manual-only')
+    expect(singleHintEn.text()).toContain('full word')
   })
 })

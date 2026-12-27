@@ -83,6 +83,7 @@ type ModelInstallerOptions struct {
 }
 
 type activeModelOp struct {
+	client    *RuntimeClient
 	opID      string
 	modelID   string
 	cancel    context.CancelFunc
@@ -97,6 +98,7 @@ type ModelInstaller struct {
 	catalogPath    string
 	pollInterval   time.Duration
 
+	starting   sync.Map // 临时持有正在发起下载或导入的模型 ID
 	mu         sync.RWMutex
 	onProgress func(ModelProgressEvent)
 	opsByID    map[string]*activeModelOp
@@ -135,14 +137,21 @@ func (m *ModelInstaller) Wait() {
 
 // ListCatalog 聚合 Daemon 的 /v1/models、/v1/models/{id}/status 与本地 catalog.json 许可策略。
 func (m *ModelInstaller) ListCatalog(ctx context.Context) ([]CatalogModelItem, error) {
+	items, _, err := m.listCatalogWithMeta(ctx)
+	return items, err
+}
+
+// Read the local catalog once so the URL, file list and digest come from
+// the same snapshot for onboarding and the model detail dialog.
+func (m *ModelInstaller) listCatalogWithMeta(ctx context.Context) ([]CatalogModelItem, map[string]catalogJSONEntry, error) {
 	client, err := m.resolveClient()
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 
 	models, err := client.ListModels(ctx)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 
 	catalogMeta := m.loadCatalogMeta()
@@ -169,7 +178,7 @@ func (m *ModelInstaller) ListCatalog(ctx context.Context) ([]CatalogModelItem, e
 			item.Retryable = status.Retryable
 		}
 
-		if meta, ok := catalogMeta[summary.ID]; ok {
+		if meta, ok := catalogMeta[summary.ID]; ok && meta.Version == summary.Version {
 			applyCatalogMetadata(&item, meta)
 		} else {
 			applyFallbackMetadata(&item)
@@ -180,7 +189,7 @@ func (m *ModelInstaller) ListCatalog(ctx context.Context) ([]CatalogModelItem, e
 		out = append(out, item)
 	}
 
-	return out, nil
+	return out, catalogMeta, nil
 }
 
 // RecommendedModels 仅返回适合首次启动语音识别的已验证（verified）推荐模型清单。
@@ -273,6 +282,12 @@ func (m *ModelInstaller) InstallModel(ctx context.Context, id string, acceptedLi
 		}
 	}
 
+	// 串行化下载发起与本地导入，避免两者并发写入同一模型版本。
+	if _, busy := m.starting.LoadOrStore(id, struct{}{}); busy {
+		return InstallOperationRef{}, importBusy()
+	}
+	defer m.starting.Delete(id)
+
 	// 若当前模型已有活跃下载，直接返回现有句柄避免重复触发。
 	m.mu.Lock()
 	if existingID, ok := m.opsByModel[id]; ok {
@@ -309,6 +324,7 @@ func (m *ModelInstaller) InstallModel(ctx context.Context, id string, acceptedLi
 	}
 
 	op := &activeModelOp{
+		client:    client,
 		opID:      opID,
 		modelID:   id,
 		cancel:    cancel,
@@ -332,40 +348,36 @@ func (m *ModelInstaller) InstallModel(ctx context.Context, id string, acceptedLi
 	}, nil
 }
 
-// CancelInstall 取消指定 operationID 的安装轮询并推送 cancelled 事件。
+// CancelInstall stops the original daemon download, keeping polling active
+// until the server confirms a terminal state.
 func (m *ModelInstaller) CancelInstall(opID string) error {
 	opID = strings.TrimSpace(opID)
 	if opID == "" {
 		return &ServiceError{Code: "INVALID_ARGUMENT", Message: "操作 ID 不能为空"}
 	}
-	m.mu.Lock()
-	op, ok := m.opsByID[opID]
-	if !ok {
-		m.mu.Unlock()
-		return &ServiceError{Code: "NOT_FOUND", Message: fmt.Sprintf("未找到安装操作 %s", opID)}
+	m.mu.RLock()
+	op := m.opsByID[opID]
+	if op == nil {
+		m.mu.RUnlock()
+		return &ServiceError{Code: "NOT_FOUND", Message: "未找到安装操作"}
 	}
-	if isTerminalStage(op.lastEvent.Stage) {
-		m.mu.Unlock()
+	terminal := isTerminalStage(op.lastEvent.Stage)
+	client := op.client
+	m.mu.RUnlock()
+	if terminal {
 		return nil
 	}
-	cancel := op.cancel
-	modelID := op.modelID
-	cancelledEvent := ModelProgressEvent{
-		OperationID: opID,
-		ModelID:     modelID,
-		Stage:       ModelStageCancelled,
-		BytesDone:   op.lastEvent.BytesDone,
-		BytesTotal:  -1,
-		UpdatedAt:   time.Now(),
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	var status apiOperationStatus
+	if err := client.doJSON(ctx, http.MethodDelete, "/v1/operations/"+url.PathEscape(opID), client.tokens.Admin, &status); err != nil {
+		return err
 	}
-	op.lastEvent = cancelledEvent
-	delete(m.opsByModel, modelID)
-	m.mu.Unlock()
-
-	if cancel != nil {
-		cancel()
+	ev := mapOperationToProgress(opID, op.modelID, status)
+	if status.OperationID != opID || !isTerminalStage(ev.Stage) {
+		return &ServiceError{Code: "UNAVAILABLE", Message: "服务尚未确认下载结果", Retryable: true}
 	}
-	m.emitProgress(cancelledEvent)
+	m.finishOperation(op, ev)
 	return nil
 }
 
@@ -424,7 +436,7 @@ func (m *ModelInstaller) pollOperation(ctx context.Context, client *RuntimeClien
 						OperationID: op.opID,
 						ModelID:     op.modelID,
 						Stage:       ModelStageFailed,
-						BytesDone:   op.lastEvent.BytesDone,
+						BytesDone:   0,
 						BytesTotal:  -1,
 						Error:       se,
 						UpdatedAt:   time.Now(),
@@ -463,10 +475,12 @@ func (m *ModelInstaller) finishOperation(op *activeModelOp, ev ModelProgressEven
 		return
 	}
 	op.lastEvent = ev
+	op.client = nil
 	if m.opsByModel[op.modelID] == op.opID {
 		delete(m.opsByModel, op.modelID)
 	}
 	m.mu.Unlock()
+	op.cancel()
 	m.emitProgress(ev)
 }
 
@@ -503,21 +517,33 @@ func (m *ModelInstaller) resolveClient() (*RuntimeClient, error) {
 }
 
 type catalogJSONEntry struct {
-	ID             string `json:"id"`
-	Format         string `json:"format"`
-	Quantization   string `json:"quantization"`
-	License        string `json:"license"`
-	LicenseURL     string `json:"license_url"`
-	Redistribution string `json:"redistribution"`
-	CommercialUse  string `json:"commercial_use"`
-	SourceURL      string `json:"source_url"`
-	BlockedReason  string `json:"blocked_reason,omitempty"`
+	Version        string   `json:"version"`
+	ID             string   `json:"id"`
+	NativeCompat   []string `json:"native_compat"`
+	SourceCommit   string   `json:"source_commit"`
+	VerifiedAt     string   `json:"verified_at"`
+	VerifiedBy     string   `json:"verified_by"`
+	Format         string   `json:"format"`
+	Quantization   string   `json:"quantization"`
+	License        string   `json:"license"`
+	LicenseURL     string   `json:"license_url"`
+	Redistribution string   `json:"redistribution"`
+	CommercialUse  string   `json:"commercial_use"`
+	SourceURL      string   `json:"source_url"`
+	BlockedReason  string   `json:"blocked_reason,omitempty"`
 	Archive        *struct {
-		Size   int64  `json:"size"`
-		SHA256 string `json:"sha256"`
+		Size       int64  `json:"size"`
+		SHA256     string `json:"sha256"`
+		URL        string `json:"url"`
+		Companions []struct {
+			RelativePath string `json:"relative_path"`
+			URL          string `json:"url"`
+		} `json:"companions"`
 	} `json:"archive,omitempty"`
 	Files []struct {
-		Size int64 `json:"size"`
+		RelativePath string `json:"relative_path"`
+		Size         int64  `json:"size"`
+		SHA256       string `json:"sha256"`
 	} `json:"files"`
 }
 
@@ -540,6 +566,7 @@ func (m *ModelInstaller) loadCatalogMeta() map[string]catalogJSONEntry {
 	candidates = append(candidates,
 		filepath.Join("models", "catalog.json"),
 		filepath.Join("..", "..", "models", "catalog.json"),
+		filepath.Join("..", "..", "..", "models", "catalog.json"),
 		filepath.Join("voxkite", "models", "catalog.json"),
 	)
 
@@ -711,6 +738,8 @@ func mapDownloadFailureError(errorCode string) *ServiceError {
 	msg := "模型下载或校验失败，请重试"
 	upper := strings.ToUpper(code)
 	switch {
+	case upper == "INVALID_ARGUMENT":
+		msg = "下载文件与模型清单不符或格式无效，请检查模型来源并更新清单"
 	case strings.Contains(upper, "CHECKSUM") || strings.Contains(upper, "HASH") || strings.Contains(upper, "INTEGRITY"):
 		msg = "模型文件哈希校验未通过，已阻止激活"
 	case strings.Contains(upper, "DISK") || strings.Contains(upper, "SPACE") || strings.Contains(upper, "ENOSPC"):

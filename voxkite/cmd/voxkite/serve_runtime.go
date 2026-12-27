@@ -23,6 +23,7 @@ import (
 	"github.com/ipadroid/voxkite/pkg/speech"
 	embeddingprovider "github.com/ipadroid/voxkite/providers/embedding"
 	"github.com/ipadroid/voxkite/providers/llamacpp"
+	"github.com/ipadroid/voxkite/providers/sherpa"
 	"github.com/ipadroid/voxkite/runtime/embedded"
 	"github.com/ipadroid/voxkite/runtime/worker"
 	"github.com/ipadroid/voxkite/server/httpapi"
@@ -56,8 +57,9 @@ type serveRuntime struct {
 	downloader *model.Downloader
 	// processor serves the text cleanup endpoint. External providers run
 	// through Runtime, which enforces availability and heavy-lane admission.
-	processor httpapi.TextProcessor
-	embedding speech.EmbeddingRuntime
+	processor  httpapi.TextProcessor
+	punctuator httpapi.Punctuator
+	embedding  speech.EmbeddingRuntime
 	// rewriter is the rewriter of the text cleanup. It owns the managed
 	// llama.cpp server or the connections of a remote provider, so it is
 	// closed with the runtime.
@@ -69,6 +71,7 @@ type serveRuntime struct {
 	// chatLLM 为 /v1/chat/completions 与 /v1/responses 提供通用纯 LLM 推理能力，
 	// 在 worker 与 embedded 模式下均可用。
 	chatLLM        *llamacpp.ChatService
+	llmControl     llmAdmission
 	cleanupFactory func(config.TextCleanupConfig, cleanupProviderSeams) (cleanupRewriter, error)
 	closeOnce      sync.Once
 	closeErr       error
@@ -292,7 +295,7 @@ func newServeRuntime(opts serveRuntimeOptions) (_ *serveRuntime, retErr error) {
 		var embedOptions embeddingprovider.PinnedRuntime
 		localEmbeddingIDs := []string(nil)
 		if cfg.Embedding.Enabled {
-			embedOptions, err = embeddingprovider.NewPinnedRuntimeForModel(catalog, "", cfg.Embedding.Model)
+			embedOptions, err = embeddingprovider.NewPinnedRuntimeForModel(catalog, desktopOwnerPath(), cfg.Embedding.Model)
 			if err != nil {
 				return nil, err
 			}
@@ -304,12 +307,14 @@ func newServeRuntime(opts serveRuntimeOptions) (_ *serveRuntime, retErr error) {
 			ResidentMemory: resident, Config: &cfg, ASR: env.asrProvider, OnlineASR: env.onlineASRProvider,
 			VAD: env.vadProvider, TTS: env.ttsProvider, Resolver: env.resolverWithLocalEmbeddings(localEmbeddingIDs),
 			VADModelID: env.vadModelID, AdaptiveMetrics: r.metrics, AdaptiveLogger: opts.AdaptiveLogger,
-			Rewriter: r.rewriter, EmbeddingProvider: embedOptions.Provider, BindEmbedding: embedOptions.Bind,
+			Rewriter: r.inferenceRewriter(), EmbeddingProvider: embedOptions.Provider, BindEmbedding: embedOptions.Bind,
+			Punctuation: sherpaPunctuationProvider{inner: sherpa.NewPunctuationProvider(sherpa.PunctuationOptions{})},
 		})
 		if err != nil {
 			return nil, err
 		}
 		r.Runtime = rt
+		r.punctuator = rt
 		if cfg.Embedding.Enabled {
 			r.embedding = rt
 		}
@@ -403,8 +408,39 @@ func newServeRuntime(opts serveRuntimeOptions) (_ *serveRuntime, retErr error) {
 	return r, nil
 }
 
+// managedCleanupControl 是文本润色自有托管 llama-server 的可选管理能力。
+// 外部或非自有的 rewriter 不提供该能力，不会被计入或触碰。
+type managedCleanupControl interface {
+	ManagedStatus(modelID string) (state string, refCount int, loadedAt, lastUsed time.Time)
+	UnloadManaged(ctx context.Context, modelID string) error
+}
+
+// managedCleanupCapability 标记 rewriter 是否真正拥有该模型的托管服务。
+type managedCleanupCapability interface {
+	ManagedCapable(modelID string) bool
+}
+
+func (r *serveRuntime) managedCleanupControl() managedCleanupControl {
+	if r.rewriter == nil {
+		return nil
+	}
+	control, _ := r.rewriter.(managedCleanupControl)
+	return control
+}
+
+func managedCleanupCapable(control managedCleanupControl, modelID string) bool {
+	if control == nil {
+		return false
+	}
+	if capability, ok := control.(managedCleanupCapability); ok {
+		return capability.ManagedCapable(modelID)
+	}
+	return true
+}
+
 // wireLLMModelControl 统一包装 embedded 与 worker 模式的 load/unload/status，
-// 使 task == "llm" 的模型直接由父进程的 chatLLM（llama.cpp）托管，避免下发给不处理 LLM 的 runtime。
+// 使 task == "llm" 的模型合并父进程 chatLLM（llama.cpp）与文本润色自有托管服务的
+// 驻留状态，避免下发给不处理 LLM 的 runtime，也避免状态查询漏报润色进程。
 func (r *serveRuntime) wireLLMModelControl() {
 	baseLoad := r.load
 	baseUnload := r.unload
@@ -420,6 +456,20 @@ func (r *serveRuntime) wireLLMModelControl() {
 
 	r.load = func(ctx context.Context, e model.Entry) error {
 		if e.Task == "llm" {
+			if !r.llmControl.begin(e.ID, model.StateLoading) {
+				return speech.ErrModelNotReady
+			}
+			defer r.llmControl.finish(e.ID)
+			if control := r.managedCleanupControl(); control != nil && managedCleanupCapable(control, e.ID) {
+				if state, _, _, _ := control.ManagedStatus(e.ID); state == string(model.StateReady) {
+					if r.chatLLM != nil {
+						if err := r.chatLLM.Validate(ctx, e.ID); err != nil {
+							return err
+						}
+					}
+					return nil
+				}
+			}
 			if r.chatLLM == nil {
 				return speech.NewError(speech.CodeUnavailable, "llama.cpp runtime is not installed")
 			}
@@ -433,10 +483,34 @@ func (r *serveRuntime) wireLLMModelControl() {
 
 	r.unload = func(ctx context.Context, id string) error {
 		if isLLM(id) {
-			if r.chatLLM == nil {
+			if !r.llmControl.begin(id, model.StateUnloading) {
+				return speech.ErrModelNotReady
+			}
+			defer r.llmControl.finish(id)
+			control := r.managedCleanupControl()
+			cleanupAvailable := control != nil && managedCleanupCapable(control, id)
+			chatAvailable := r.chatLLM != nil
+			if !chatAvailable && !cleanupAvailable {
 				return speech.NewError(speech.CodeUnavailable, "llama.cpp runtime is not installed")
 			}
-			return r.chatLLM.Unload(ctx, id)
+			if chatAvailable {
+				if state, refCount, _, _ := r.chatLLM.Status(id); state == string(model.StateReady) && refCount > 0 {
+					return speech.NewError(speech.CodeModelNotReady, "model %q is in use", id)
+				}
+			}
+			if cleanupAvailable {
+				if state, refCount, _, _ := control.ManagedStatus(id); state == string(model.StateReady) && refCount > 0 {
+					return speech.NewError(speech.CodeModelNotReady, "model %q is in use", id)
+				}
+			}
+			var err error
+			if chatAvailable {
+				err = errors.Join(err, r.chatLLM.Unload(ctx, id))
+			}
+			if cleanupAvailable {
+				err = errors.Join(err, control.UnloadManaged(ctx, id))
+			}
+			return err
 		}
 		if baseUnload == nil {
 			return speech.ErrUnsupported
@@ -446,17 +520,38 @@ func (r *serveRuntime) wireLLMModelControl() {
 
 	r.status = func(ctx context.Context, id string) (model.Status, error) {
 		if isLLM(id) {
-			if r.chatLLM == nil {
+			if st, busy := r.llmControl.status(id); busy {
+				return st, nil
+			}
+			control := r.managedCleanupControl()
+			cleanupAvailable := control != nil && managedCleanupCapable(control, id)
+			chatAvailable := r.chatLLM != nil
+			if !chatAvailable && !cleanupAvailable {
 				return model.Status{}, speech.NewError(speech.CodeUnavailable, "llama.cpp runtime is not installed")
 			}
-			state, refCount, loadedAt, lastUsed := r.chatLLM.Status(id)
-			return model.Status{
-				ModelID:  id,
-				State:    model.ModelState(state),
-				RefCount: refCount,
-				LoadedAt: loadedAt,
-				LastUsed: lastUsed,
-			}, nil
+			out := model.Status{ModelID: id, State: model.StateAbsent}
+			merge := func(state string, refCount int, loadedAt, lastUsed time.Time) {
+				if state != string(model.StateReady) {
+					return
+				}
+				out.State = model.StateReady
+				out.RefCount += refCount
+				if !loadedAt.IsZero() && (out.LoadedAt.IsZero() || loadedAt.Before(out.LoadedAt)) {
+					out.LoadedAt = loadedAt
+				}
+				if lastUsed.After(out.LastUsed) {
+					out.LastUsed = lastUsed
+				}
+			}
+			if chatAvailable {
+				state, refCount, loadedAt, lastUsed := r.chatLLM.Status(id)
+				merge(state, refCount, loadedAt, lastUsed)
+			}
+			if cleanupAvailable {
+				state, refCount, loadedAt, lastUsed := control.ManagedStatus(id)
+				merge(state, refCount, loadedAt, lastUsed)
+			}
+			return out, nil
 		}
 		if baseStatus == nil {
 			return model.Status{}, speech.ErrUnsupported
@@ -550,14 +645,14 @@ func (r *serveRuntime) handler(lifecycle context.Context, auth middleware.Authen
 	}
 	var llmRuntime httpapi.LLMChatRuntime
 	if r.chatLLM != nil {
-		llmRuntime = chatLLMRuntimeAdapter{svc: r.chatLLM}
+		llmRuntime = chatLLMRuntimeAdapter{svc: r.chatLLM, gate: &r.llmControl}
 	}
 	return httpapi.ServiceHandler(httpapi.ServiceOptions{AllowedHosts: cfg.AllowedHosts, AllowedOrigins: cfg.AllowedOrigins, Auth: auth, Logger: logger, Lifecycle: lifecycle, MaxUploadBytes: int64(cfg.MaxUploadBytes), AudioUploadReadTimeout: cfg.AudioUploadReadTimeout.Std(), Demo: demo, LLM: llmRuntime,
 		Transcriptions: httpapi.TranscriptionsOptions{ResponseWriteTimeout: cfg.AudioResponseWriteTimeout.Std(), Runtime: r.Runtime, MaxAudioDuration: cfg.MaxAudioDuration.Std(), RetryAfter: adaptiveRetryAfter(r.config)}, Realtime: ws.RealtimeSessionOptions{Runtime: r.Runtime, MaxAudioDuration: cfg.MaxAudioDuration.Std()},
 		Speech:    httpapi.SpeechOptions{DefaultModel: r.config.TTS.Model, ResponseWriteTimeout: cfg.AudioResponseWriteTimeout.Std(), Enabled: r.config.TTS.Enabled, Runtime: r.Runtime, MaxInputBytes: r.config.TTS.MaxInputBytes, MaxChunkBytes: r.config.TTS.MaxChunkBytes, GapMS: r.config.TTS.GapMS},
 		Health:    httpapi.HealthOptions{Ready: func(context.Context) bool { return lifecycle != nil && lifecycle.Err() == nil && r.ready() }, Metrics: r.metrics, Mirror: r.metricsMirror},
 		Normalize: httpapi.NormalizeOptions{Default: r.normalizer}, ModelRead: httpapi.ModelReadOptions{Catalog: r.catalog, Status: r.status, CallableModels: r.openAIModels},
-		Rewrite: httpapi.RewriteOptions{Processor: r.processor}, Embedding: r.embedding,
+		Rewrite: httpapi.RewriteOptions{Processor: r.processor}, Punctuate: httpapi.PunctuateOptions{Punctuator: r.punctuator}, Embedding: r.embedding,
 		ModelAdmin: httpapi.ModelAdminOptions{Catalog: r.catalog, Policy: model.Policy{AllowUnverified: r.config.Models.AllowUnverified}, Download: r.downloader.Pull, Load: r.load, Unload: r.unload}, Resources: httpapi.ResourcesOptions{BudgetSnapshot: r.budget, QueryBudget: r.queryBudget, Metrics: r.metrics},
 	})
 }
@@ -577,6 +672,7 @@ func (r *serveRuntime) buildChatLLM() {
 		ctxSize = 8192
 	}
 	svc, err := llamacpp.NewChatService(llamacpp.ChatOptions{
+		WorkerPath:   desktopOwnerPath(),
 		RuntimeDir:   dir,
 		Threads:      r.config.Text.Cleanup.Threads,
 		CtxSize:      ctxSize,
@@ -590,10 +686,17 @@ func (r *serveRuntime) buildChatLLM() {
 }
 
 type chatLLMRuntimeAdapter struct {
-	svc *llamacpp.ChatService
+	svc  *llamacpp.ChatService
+	gate *llmAdmission
 }
 
 func (a chatLLMRuntimeAdapter) Complete(ctx context.Context, req httpapi.LLMChatRequest) (httpapi.LLMChatResponse, error) {
+	if a.gate != nil {
+		if !a.gate.acquire(req.Model) {
+			return httpapi.LLMChatResponse{}, speech.ErrModelNotReady
+		}
+		defer a.gate.release(req.Model)
+	}
 	resp, err := a.svc.Complete(ctx, toLlamaChatRequest(req))
 	if err != nil {
 		return httpapi.LLMChatResponse{}, err
@@ -602,6 +705,12 @@ func (a chatLLMRuntimeAdapter) Complete(ctx context.Context, req httpapi.LLMChat
 }
 
 func (a chatLLMRuntimeAdapter) Stream(ctx context.Context, req httpapi.LLMChatRequest, onDelta func(httpapi.LLMStreamDelta) error) (httpapi.LLMChatResponse, error) {
+	if a.gate != nil {
+		if !a.gate.acquire(req.Model) {
+			return httpapi.LLMChatResponse{}, speech.ErrModelNotReady
+		}
+		defer a.gate.release(req.Model)
+	}
 	resp, err := a.svc.Stream(ctx, toLlamaChatRequest(req), func(d llamacpp.ChatStreamDelta) error {
 		if onDelta == nil {
 			return nil
@@ -659,4 +768,14 @@ func fromLlamaChatResponse(resp llamacpp.ChatResponse) httpapi.LLMChatResponse {
 			TotalTokens:      resp.Usage.TotalTokens,
 		},
 	}
+}
+
+type sherpaPunctuationProvider struct {
+	inner *sherpa.PunctuationProvider
+}
+
+func (p sherpaPunctuationProvider) Name() string { return p.inner.Name() }
+
+func (p sherpaPunctuationProvider) Load(ctx context.Context, spec speech.ModelSpec) (embedded.PunctuationModel, error) {
+	return p.inner.Load(ctx, spec)
 }

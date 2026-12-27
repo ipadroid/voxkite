@@ -15,6 +15,7 @@ import (
 
 	"github.com/ipadroid/voxkite/apps/desktop/audio"
 	"github.com/ipadroid/voxkite/apps/desktop/platform"
+	"github.com/ipadroid/voxkite/apps/desktop/preferences"
 	"github.com/ipadroid/voxkite/pkg/client"
 	"github.com/ipadroid/voxkite/pkg/speech"
 )
@@ -112,23 +113,52 @@ type SpeechClient interface {
 type speechClientFactory func() (SpeechClient, error)
 
 type realtimeSessionHandle struct {
-	captions   platform.CaptionWindow
-	stopping   bool
-	sessionID  string
-	generation uint64
-	stream     audio.CaptureStream
-	session    speech.Session
-	cancelCtx  context.CancelFunc
-	feedDone   chan struct{}
-	feedErr    error // Written by the pump, read after feedDone.
-	eventDone  chan struct{}
+	captions        platform.CaptionWindow
+	captionPCM      *boundedPCMBuffer
+	captionProc     *captionProcessor
+	stopping        bool
+	reqMode         speech.Mode
+	applyVocabulary bool
+	sessionID       string
+	generation      uint64
+	stream          audio.CaptureStream
+	session         speech.Session
+	cancelCtx       context.CancelFunc
+	feedDone        chan struct{}
+	feedErr         error // Written by the pump, read after feedDone.
+	eventDone       chan struct{}
 
-	mu         sync.Mutex
-	canceled   bool
-	finished   bool
-	completed  *ASRTextEvent
-	err        error
-	finishCond chan struct{}
+	mu              sync.Mutex
+	canceled        bool
+	finished        bool
+	terminalEmitted bool
+	unexpectedClose bool
+	completed       *ASRTextEvent
+	err             error
+	finishCond      chan struct{}
+}
+
+func (h *realtimeSessionHandle) emitTerminalFailedOnce(s *SpeechService, err *ServiceError) {
+	if err == nil {
+		return
+	}
+	h.mu.Lock()
+	if h.terminalEmitted || h.canceled || h.finished {
+		h.mu.Unlock()
+		return
+	}
+	if h.err == nil {
+		h.err = err
+	}
+	h.terminalEmitted = true
+	h.mu.Unlock()
+	s.emitTask(EventTaskFailed, TaskProgressEvent{
+		TaskID:   h.sessionID,
+		Kind:     "asr.realtime",
+		Stage:    "failed",
+		Terminal: true,
+		Error:    err,
+	})
 }
 
 type fileTaskHandle struct {
@@ -139,11 +169,16 @@ type fileTaskHandle struct {
 
 // SpeechService 提供实时 ASR 会话与 WAV 文件转写能力。
 type SpeechService struct {
-	early         *earlyInput
-	runtime       *RuntimeService
-	audio         *AudioService
-	clientFactory speechClientFactory
-	maxWAVBytes   int64
+	early                 *earlyInput
+	runtime               *RuntimeService
+	audio                 *AudioService
+	clientFactory         speechClientFactory
+	accurateClientFn      speechClientFactory
+	punctuateFn           punctuateFunc
+	openCaptionsFn        func(stop func(), options ...platform.CaptionOptions) platform.CaptionWindow
+	captionPCMWindowBytes int
+	captionPostTimeout    time.Duration
+	maxWAVBytes           int64
 
 	mu         sync.Mutex
 	generation uint64
@@ -177,12 +212,17 @@ func (s *SpeechService) defaultClientFactory() (SpeechClient, error) {
 	s.runtime.mu.RLock()
 	rc := s.runtime.client
 	s.runtime.mu.RUnlock()
+	return newSpeechClientForRuntime(rc)
+}
+
+func newSpeechClientForRuntime(rc *RuntimeClient) (SpeechClient, error) {
 	if rc == nil {
 		return nil, &ServiceError{Code: "UNAVAILABLE", Message: "本地服务未连接，请先启动或连接 Voxkite Daemon", Retryable: true}
 	}
 	cli, err := client.New(client.Options{
-		Endpoint:       rc.Endpoint(),
-		RequestTimeout: 120 * time.Second,
+		Endpoint:              rc.Endpoint(),
+		RequestTimeout:        120 * time.Second,
+		ConfirmAudioAdmission: true,
 		Token: func(context.Context) (string, error) {
 			return rc.tokens.Inference, nil
 		},
@@ -207,39 +247,54 @@ func (s *SpeechService) SetCallbacks(
 }
 
 func (s *SpeechService) resolveASRModel(requested string) (string, error) {
-	model := strings.TrimSpace(requested)
-	if model != "" {
-		return model, nil
-	}
+	return resolveOfflineASRModel(s.runtime, requested)
+}
+
+// snapshotCaptionBackends 在主会话开始前核验本地受管所有权并锁定同一份受管 rc 快照，
+// 独立创建标点与高精度复识别客户端，绝不复用主识别 cli，避免开启途中切换服务引发泄露。
+func (s *SpeechService) snapshotCaptionBackends() (punctuateFunc, SpeechClient) {
 	if s.runtime == nil {
-		return "", &ServiceError{Code: "MODEL_NOT_FOUND", Message: "未找到可用的语音识别模型，请先安装并加载 ASR 模型", Retryable: false}
+		if s.punctuateFn != nil {
+			return s.punctuateFn, nil
+		}
+		return func(context.Context, speech.PunctuationRequest) (speech.PunctuationResponse, error) {
+			return speech.PunctuationResponse{}, &ServiceError{Code: "UNAVAILABLE", Message: "运行时服务未初始化", Retryable: true}
+		}, nil
 	}
-	if id := s.runtime.audioDefaults().ASRModel; id != "" {
-		return id, nil
+
+	s.runtime.mu.RLock()
+	ownership := s.runtime.snapshot.Ownership
+	rc := s.runtime.client
+	s.runtime.mu.RUnlock()
+
+	if ownership != OwnershipManaged {
+		return func(context.Context, speech.PunctuationRequest) (speech.PunctuationResponse, error) {
+			return speech.PunctuationResponse{}, &ServiceError{Code: "UNAVAILABLE", Message: "仅本地受管服务支持字幕标点", Retryable: false}
+		}, nil
 	}
-	snap := s.runtime.currentSnapshot()
-	if len(snap.Models) == 0 && snap.Capabilities.ASR.ModelID == "" {
-		snap = s.runtime.Snapshot()
-	}
-	if snap.Capabilities.ASR.ModelID != "" && snap.Capabilities.ASR.Status == CapabilityAvailable {
-		return snap.Capabilities.ASR.ModelID, nil
-	}
-	// 其次在已加载/可用模型列表中查找 ASR 模型
-	for _, m := range snap.Models {
-		if m.Task == "asr" && (m.State == "loaded" || m.State == "ready" || m.State == "installed") {
-			return m.ID, nil
+
+	punctFn := s.punctuateFn
+	if punctFn == nil {
+		if rc == nil {
+			punctFn = func(context.Context, speech.PunctuationRequest) (speech.PunctuationResponse, error) {
+				return speech.PunctuationResponse{}, &ServiceError{Code: "UNAVAILABLE", Message: "本地服务未连接", Retryable: true}
+			}
+		} else {
+			punctFn = rc.Punctuate
 		}
 	}
-	for _, m := range snap.Models {
-		if m.Task == "asr" {
-			return m.ID, nil
+
+	var accurateCli SpeechClient
+	if s.accurateClientFn != nil {
+		if c, err := s.accurateClientFn(); err == nil {
+			accurateCli = c
+		}
+	} else if rc != nil {
+		if c, err := newSpeechClientForRuntime(rc); err == nil {
+			accurateCli = c
 		}
 	}
-	return "", &ServiceError{
-		Code:      "MODEL_NOT_FOUND",
-		Message:   "未检测到可用的 ASR 模型，请先前往模型管理下载并加载语音识别模型",
-		Retryable: false,
-	}
+	return punctFn, accurateCli
 }
 
 func parseSpeechMode(raw string) (speech.Mode, error) {
@@ -254,23 +309,20 @@ func parseSpeechMode(raw string) (speech.Mode, error) {
 	return mode, nil
 }
 
-// isStreamingASRModel 判断模型 ID 是否为真流式（online transducer）字幕模型。
-func isStreamingASRModel(id string) bool {
-	switch strings.TrimSpace(id) {
-	case "zipformer-streaming-zh-en",
-		"x-asr-160ms-streaming-zipformer-zh-en-punct-int8",
-		"x-asr-480ms-streaming-zipformer-zh-en-punct-int8":
-		return true
-	default:
-		return false
-	}
+func (s *SpeechService) stopRealtimeFromCaption(sessionID string) {
+	_, _ = s.StopRealtime(sessionID)
 }
 
 // StartRealtime 启动实时麦克风语音识别会话（单会话互斥；实时期间不调用 LLM）。
 func (s *SpeechService) StartRealtime(req RealtimeStartRequest) (TaskRef, error) {
-	return s.startRealtime(context.Background(), req)
+	return s.startRealtimeWithOptions(context.Background(), req, true)
 }
+
 func (s *SpeechService) startRealtime(parent context.Context, req RealtimeStartRequest) (TaskRef, error) {
+	return s.startRealtimeWithOptions(parent, req, false)
+}
+
+func (s *SpeechService) startRealtimeWithOptions(parent context.Context, req RealtimeStartRequest, applyVocabulary bool) (TaskRef, error) {
 	early, _ := parent.Value(captureKey{}).(*earlyInput)
 	if early != nil && early.owner != s {
 		return TaskRef{}, context.Canceled
@@ -278,19 +330,32 @@ func (s *SpeechService) startRealtime(parent context.Context, req RealtimeStartR
 	if s.audio == nil {
 		return TaskRef{}, &ServiceError{Code: "UNAVAILABLE", Message: "音频服务未初始化"}
 	}
+	isStreamingCaption := false
+	captionStrategy := preferences.CaptionPunctuationRaw
 	if req.Captions {
+		if strings.TrimSpace(req.Purpose) == string(speech.PurposeAssessment) {
+			return TaskRef{}, &ServiceError{Code: "INVALID_ARGUMENT", Message: "评测模式不支持悬浮字幕"}
+		}
+		if s.runtime != nil {
+			captionStrategy = normalizeCaptionPunctuationStrategy(s.runtime.audioDefaults().CaptionPunctuation)
+		} else {
+			captionStrategy = preferences.CaptionPunctuationAuto
+		}
 		switch req.CaptionMode {
 		case "", "streaming":
+			isStreamingCaption = true
 			req.Language = ""
-			if !isStreamingASRModel(req.Model) {
-				req.Model = s.runtime.audioDefaults().CaptionModel
+			id, err := s.runtime.streamingChoice(req.Model)
+			if err != nil {
+				return TaskRef{}, err
 			}
-			if req.Model == "" {
-				req.Model = "zipformer-streaming-zh-en"
-			}
+			req.Model = id
 		case "segmented":
 			if isStreamingASRModel(req.Model) {
 				return TaskRef{}, &ServiceError{Code: "INVALID_ARGUMENT", Message: "分段字幕需要离线识别模型"}
+			}
+			if captionStrategy == preferences.CaptionPunctuationAccurate && strings.TrimSpace(req.Model) == "" {
+				req.Model = "sensevoice-int8"
 			}
 		default:
 			return TaskRef{}, &ServiceError{Code: "INVALID_ARGUMENT", Message: "未知字幕模式"}
@@ -326,10 +391,22 @@ func (s *SpeechService) startRealtime(parent context.Context, req RealtimeStartR
 		_ = s.audio.StopMicTest()
 	}
 
-	modelID, err := s.resolveASRModel(req.Model)
-	if err != nil {
-		return TaskRef{}, err
+	var modelID string
+	if isStreamingCaption {
+		modelID = strings.TrimSpace(req.Model)
+	} else {
+		modelID, err = s.resolveASRModel(req.Model)
+		if err != nil {
+			return TaskRef{}, err
+		}
 	}
+	// 在主会话开始前锁定字幕标点与复识别受管客户端快照，避免冷加载/建连/开麦途中切换导致发往外部服务。
+	var lockedPunctFn punctuateFunc
+	var lockedAccurateCli SpeechClient
+	if req.Captions && (captionStrategy == preferences.CaptionPunctuationAuto || (captionStrategy == preferences.CaptionPunctuationAccurate && isStreamingCaption)) {
+		lockedPunctFn, lockedAccurateCli = s.snapshotCaptionBackends()
+	}
+
 	cli, err := s.clientFactory()
 	if err != nil {
 		return TaskRef{}, err
@@ -337,13 +414,7 @@ func (s *SpeechService) startRealtime(parent context.Context, req RealtimeStartR
 
 	// The WebSocket creation deadline covers the handshake, not a cold model load.
 	if s.runtime != nil && s.runtime.needsASRLoad(modelID) {
-		switch modelID {
-		case "parakeet-tdt-0.6b-v3-int8",
-			"zipformer-streaming-zh-en",
-			"x-asr-160ms-streaming-zipformer-zh-en-punct-int8",
-			"x-asr-480ms-streaming-zipformer-zh-en-punct-int8",
-			"sensevoice-int8",
-			"x-asr-zipformer-zh-en-punct-int8":
+		if m, ok := s.runtime.catalogASRChoice(modelID); ok && (isStreamingASREntry(m) || isCompatibleOfflineASRCandidate(m)) {
 			// A cold status endpoint can report MODEL_NOT_READY while the
 			// inference route can still load the model or explain a policy refusal.
 			if _, err := NewModelService(ModelServiceOptions{Runtime: s.runtime}).LoadModel(modelID); err != nil && mapSpeechError(err).Code != "MODEL_NOT_READY" {
@@ -396,23 +467,24 @@ func (s *SpeechService) startRealtime(parent context.Context, req RealtimeStartR
 	gen := s.generation
 	sessionID := fmt.Sprintf("rt-%d-%d", gen, s.taskSeq.Add(1))
 	handle := &realtimeSessionHandle{
-		sessionID:  sessionID,
-		generation: gen,
-		stream:     stream,
-		session:    wsSession,
-		cancelCtx:  cancel,
-		feedDone:   make(chan struct{}),
-		eventDone:  make(chan struct{}),
-		finishCond: make(chan struct{}),
+		reqMode:         mode,
+		applyVocabulary: applyVocabulary && !req.Captions,
+		sessionID:       sessionID,
+		generation:      gen,
+		stream:          stream,
+		session:         wsSession,
+		cancelCtx:       cancel,
+		feedDone:        make(chan struct{}),
+		eventDone:       make(chan struct{}),
+		finishCond:      make(chan struct{}),
 	}
 	if req.Captions {
-		handle.captions = platform.OpenCaptions(func() {
-			if _, err := s.StopRealtime(sessionID); err != nil {
-				fail := mapSpeechError(err)
-				if fail.Code != "INVALID_ARGUMENT" && fail.Code != "BUSY" {
-					s.emitTask(EventTaskFailed, TaskProgressEvent{TaskID: sessionID, Kind: "asr.realtime", Stage: "failed", Terminal: true, Error: fail})
-				}
-			}
+		openCaptions := platform.OpenCaptions
+		if s.openCaptionsFn != nil {
+			openCaptions = s.openCaptionsFn
+		}
+		handle.captions = openCaptions(func() {
+			s.stopRealtimeFromCaption(sessionID)
 		}, platform.CaptionOptions{Style: req.CaptionStyle, FontSize: req.CaptionFontSize, Opacity: req.CaptionOpacity, Lines: req.CaptionLines})
 		if handle.captions == nil {
 			s.mu.Unlock()
@@ -420,6 +492,23 @@ func (s *SpeechService) startRealtime(parent context.Context, req RealtimeStartR
 			_ = stream.Stop()
 			_ = wsSession.Cancel()
 			return TaskRef{}, &ServiceError{Code: "UNSUPPORTED", Message: "当前平台不支持悬浮字幕"}
+		}
+		if captionStrategy == preferences.CaptionPunctuationAuto || (captionStrategy == preferences.CaptionPunctuationAccurate && isStreamingCaption) {
+			if captionStrategy == preferences.CaptionPunctuationAccurate && lockedAccurateCli != nil {
+				handle.captionPCM = newBoundedPCMBuffer(s.captionPCMWindowBytes)
+			}
+			handle.captionProc = newCaptionProcessor(
+				parent,
+				captionStrategy,
+				sessionID,
+				gen,
+				lockedAccurateCli,
+				lockedPunctFn,
+				handle.captionPCM,
+				handle.captions,
+				s.emitASR,
+				s.captionPostTimeout,
+			)
 		}
 	}
 	s.early = nil
@@ -489,32 +578,34 @@ func (s *SpeechService) pumpRealtimeAudio(ctx context.Context, h *realtimeSessio
 
 			frame := speech.AudioFrame{
 				Format: speech.FormatPCM16Mono16k,
-				Data:   buf[:n],
+				Data:   append([]byte(nil), buf[:n]...),
+			}
+			// 先入窗再 Feed，防止 Feed 内部同步触发 final 时遗漏尾帧；若 Feed 失败会中止并禁止成功投递。
+			if h.captionPCM != nil {
+				h.captionPCM.Append(frame.Data)
 			}
 			if feedErr := feedWithBackpressure(ctx, h.session, frame); feedErr != nil {
-				h.feedErr = feedErr
-				if !errors.Is(feedErr, context.Canceled) && !errors.Is(feedErr, speech.ErrCanceled) {
-					s.emitTask(EventTaskFailed, TaskProgressEvent{
-						TaskID:   h.sessionID,
-						Kind:     "asr.realtime",
-						Stage:    "failed",
-						Terminal: true,
-						Error:    mapSpeechError(feedErr),
-					})
+				h.mu.Lock()
+				localCanceled := h.canceled
+				h.mu.Unlock()
+				if ctx.Err() == nil && !localCanceled {
+					h.feedErr = feedErr
+					h.emitTerminalFailedOnce(s, mapSpeechError(feedErr))
+					_ = h.stream.Stop()
+					h.cancelCtx()
+					_ = h.session.Close()
 				}
 				return
 			}
 		}
 		if err != nil {
 			if !errors.Is(err, io.EOF) && !errors.Is(err, context.Canceled) {
-				h.feedErr = mapAudioError(err)
-				s.emitTask(EventTaskFailed, TaskProgressEvent{
-					TaskID:   h.sessionID,
-					Kind:     "asr.realtime",
-					Stage:    "failed",
-					Terminal: true,
-					Error:    mapAudioError(err),
-				})
+				svcErr := mapAudioError(err)
+				h.feedErr = svcErr
+				h.emitTerminalFailedOnce(s, svcErr)
+				_ = h.stream.Stop()
+				h.cancelCtx()
+				_ = h.session.Close()
 			}
 			return
 		}
@@ -522,21 +613,28 @@ func (s *SpeechService) pumpRealtimeAudio(ctx context.Context, h *realtimeSessio
 }
 
 func (s *SpeechService) pumpRealtimeEvents(h *realtimeSessionHandle) {
-	defer close(h.eventDone)
-	defer close(h.finishCond)
-	if h.captions != nil {
-		defer h.captions.Close()
-		defer func() {
-			h.cancelCtx()
-			_ = h.stream.Stop()
-		}()
-	}
 	defer func() {
+		h.cancelCtx()
+		_ = h.stream.Stop()
+		if h.captionProc != nil {
+			h.mu.Lock()
+			shouldCancelProc := h.canceled || h.err != nil || (!h.finished && !h.stopping)
+			h.mu.Unlock()
+			if shouldCancelProc {
+				h.captionProc.Cancel()
+			}
+		}
+		if h.captions != nil {
+			h.captions.Close()
+		}
+		<-h.feedDone
 		s.mu.Lock()
 		if s.activeRT == h {
 			s.activeRT = nil
 		}
 		s.mu.Unlock()
+		close(h.finishCond)
+		close(h.eventDone)
 	}()
 
 	for ev := range h.session.Events() {
@@ -550,7 +648,9 @@ func (s *SpeechService) pumpRealtimeEvents(h *realtimeSessionHandle) {
 		switch ev.Type {
 		case speech.EventTranscriptPartial:
 			if seg, ok := ev.Payload.(speech.Segment); ok {
-				if h.captions != nil {
+				if h.captionProc != nil {
+					h.captionProc.MarkPartial(seg.Text)
+				} else if h.captions != nil {
 					h.captions.Update(seg.Text, false)
 				}
 				s.emitASR(EventASRPartial, ASRTextEvent{
@@ -566,6 +666,10 @@ func (s *SpeechService) pumpRealtimeEvents(h *realtimeSessionHandle) {
 			}
 		case speech.EventTranscriptFinal:
 			if seg, ok := ev.Payload.(speech.Segment); ok {
+				if h.captionProc != nil {
+					h.captionProc.SubmitFinal(seg)
+					continue
+				}
 				if h.captions != nil {
 					h.captions.Update(seg.Text, true)
 				}
@@ -582,10 +686,18 @@ func (s *SpeechService) pumpRealtimeEvents(h *realtimeSessionHandle) {
 			}
 		case speech.EventSessionCompleted:
 			if tr, ok := ev.Payload.(speech.Transcript); ok {
-				completed := transcriptToASREvent(h.sessionID, "", h.generation, tr)
+				if h.captionProc != nil {
+					h.captionProc.Drain(defaultCaptionDrainTimeout)
+				}
+				completed := s.finalizeRealtimeTranscript(h, tr)
 				h.mu.Lock()
+				if h.canceled || h.terminalEmitted || h.err != nil {
+					h.mu.Unlock()
+					continue
+				}
 				h.completed = &completed
 				h.finished = true
+				h.terminalEmitted = true
 				h.mu.Unlock()
 				s.emitASR(EventASRCompleted, completed)
 			}
@@ -593,6 +705,8 @@ func (s *SpeechService) pumpRealtimeEvents(h *realtimeSessionHandle) {
 			h.mu.Lock()
 			h.canceled = true
 			h.mu.Unlock()
+			_ = h.stream.Stop()
+			h.cancelCtx()
 		case speech.EventError:
 			if ep, ok := ev.Payload.(speech.ErrorPayload); ok && ep.Terminal {
 				svcErr := &ServiceError{
@@ -600,18 +714,33 @@ func (s *SpeechService) pumpRealtimeEvents(h *realtimeSessionHandle) {
 					Message:   ep.Error.Message,
 					Retryable: ep.Error.Retryable,
 				}
-				h.mu.Lock()
-				h.err = svcErr
-				h.mu.Unlock()
-				s.emitTask(EventTaskFailed, TaskProgressEvent{
-					TaskID:   h.sessionID,
-					Kind:     "asr.realtime",
-					Stage:    "failed",
-					Terminal: true,
-					Error:    svcErr,
-				})
+				h.emitTerminalFailedOnce(s, svcErr)
+				_ = h.stream.Stop()
+				h.cancelCtx()
+				_ = h.session.Close()
 			}
 		}
+	}
+
+	h.mu.Lock()
+	closedWithoutTerminal := !h.canceled && !h.finished && h.err == nil
+	stopping := h.stopping
+	if closedWithoutTerminal && stopping {
+		h.unexpectedClose = true
+	}
+	h.mu.Unlock()
+	if closedWithoutTerminal && stopping && h.captionProc != nil {
+		h.captionProc.Drain(defaultCaptionDrainTimeout)
+	}
+	if closedWithoutTerminal && !stopping {
+		h.emitTerminalFailedOnce(s, &ServiceError{
+			Code:      "UNAVAILABLE",
+			Message:   "语音识别连接已断开",
+			Retryable: true,
+		})
+		_ = h.stream.Stop()
+		h.cancelCtx()
+		_ = h.session.Close()
 	}
 }
 
@@ -632,13 +761,51 @@ func (s *SpeechService) StopRealtime(sessionID string) (ASRTextEvent, error) {
 	h.stopping = true
 	h.mu.Unlock()
 	// 1. 停止麦克风并等待泵协程将环形缓冲尾段数据全部 Feed 完毕
-	_ = h.stream.Stop()
+	stopErr := h.stream.Stop()
 	<-h.feedDone
-	if h.feedErr != nil {
+
+	abortStop := func(err error) (ASRTextEvent, error) {
 		h.cancelCtx()
+		if h.captionProc != nil {
+			h.captionProc.Cancel()
+		}
 		_ = h.session.Close()
 		<-h.eventDone
-		return ASRTextEvent{}, mapSpeechError(h.feedErr)
+		return ASRTextEvent{}, err
+	}
+
+	h.mu.Lock()
+	termErr := h.err
+	canceled := h.canceled
+	unexpectedClose := h.unexpectedClose
+	h.mu.Unlock()
+
+	if canceled {
+		return abortStop(&ServiceError{Code: "CANCELED", Message: "操作已取消", Retryable: false})
+	}
+	if termErr != nil {
+		return abortStop(termErr)
+	}
+	var preFinishErr *ServiceError
+	switch {
+	case h.feedErr != nil:
+		preFinishErr = mapSpeechError(h.feedErr)
+	case stopErr != nil:
+		preFinishErr = mapAudioError(stopErr)
+	case unexpectedClose:
+		preFinishErr = &ServiceError{Code: "UNAVAILABLE", Message: "语音识别连接已断开", Retryable: true}
+	default:
+		if stats := h.stream.Stats(); stats.DroppedBytes > 0 || stats.OverflowCount > 0 {
+			preFinishErr = &ServiceError{
+				Code:      "INTERNAL",
+				Message:   fmt.Sprintf("音频缓冲溢出 %d 次（已丢弃 %d 字节），识别结果不完整", stats.OverflowCount, stats.DroppedBytes),
+				Retryable: true,
+			}
+		}
+	}
+	if preFinishErr != nil {
+		h.emitTerminalFailedOnce(s, preFinishErr)
+		return abortStop(preFinishErr)
 	}
 
 	// 2. 调用 session.Finish 排空服务端队列并拿到完整 Transcript
@@ -646,22 +813,52 @@ func (s *SpeechService) StopRealtime(sessionID string) (ASRTextEvent, error) {
 	defer cancel()
 	tr, err := h.session.Finish(finishCtx)
 	if err != nil {
+		if h.captionProc != nil {
+			h.captionProc.Cancel()
+		}
 		_ = h.session.Close()
+		h.cancelCtx()
 	}
-	h.cancelCtx()
+	// 正常 Finish 时由事件泵收完所有 final 后统一 Drain 并释放，此处直接等待事件泵完成
 	<-h.eventDone
+	h.cancelCtx()
 
 	if err != nil {
-		return ASRTextEvent{}, mapSpeechError(err)
+		svcErr := mapSpeechError(err)
+		h.emitTerminalFailedOnce(s, svcErr)
+		return ASRTextEvent{}, svcErr
 	}
 	h.mu.Lock()
+	termErr = h.err
+	canceled = h.canceled
+	unexpectedClose = h.unexpectedClose
 	completed := h.completed
 	h.mu.Unlock()
+	if canceled {
+		return ASRTextEvent{}, &ServiceError{Code: "CANCELED", Message: "操作已取消", Retryable: false}
+	}
+	if termErr != nil {
+		return ASRTextEvent{}, termErr
+	}
 	if completed != nil {
 		return *completed, nil
 	}
-	ev := transcriptToASREvent(h.sessionID, "", h.generation, tr)
-	s.emitASR(EventASRCompleted, ev)
+	if unexpectedClose {
+		svcErr := &ServiceError{Code: "UNAVAILABLE", Message: "语音识别连接已断开", Retryable: true}
+		h.emitTerminalFailedOnce(s, svcErr)
+		return ASRTextEvent{}, svcErr
+	}
+	ev := s.finalizeRealtimeTranscript(h, tr)
+	h.mu.Lock()
+	if !h.terminalEmitted && !h.canceled {
+		h.completed = &ev
+		h.finished = true
+		h.terminalEmitted = true
+		h.mu.Unlock()
+		s.emitASR(EventASRCompleted, ev)
+		return ev, nil
+	}
+	h.mu.Unlock()
 	return ev, nil
 }
 
@@ -684,6 +881,9 @@ func (s *SpeechService) CancelRealtime(sessionID string) error {
 
 	_ = h.stream.Stop()
 	h.cancelCtx()
+	if h.captionProc != nil {
+		h.captionProc.Cancel()
+	}
 	_ = h.session.Cancel()
 
 	<-h.feedDone
@@ -858,6 +1058,8 @@ func (s *SpeechService) runFileTranscription(
 		}
 		return
 	}
+
+	tr = s.withTranscriptionVocabulary(mode, tr)
 
 	s.mu.Lock()
 	s.generation++
@@ -1194,6 +1396,7 @@ func (s *SpeechService) TranscribeWAVSync(ctx context.Context, req TranscribeFil
 	if err != nil {
 		return nil, mapSpeechError(err)
 	}
+	tr = s.withTranscriptionVocabulary(mode, tr)
 	return &TranscribeFileResult{
 		FilePath:       cleanPath,
 		RawText:        tr.RawText,
