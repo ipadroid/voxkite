@@ -25,13 +25,13 @@ const (
 	deadlineHealthyResponseSize = 1 << 10
 )
 
-type deadlineBlockedResponseKey struct{}
+type deadlineHealthyResponseKey struct{}
 
 func deadlineResponseBytes(ctx context.Context) int {
-	if ctx.Value(deadlineBlockedResponseKey{}) == true {
-		return deadlineResponseSize
+	if ctx.Value(deadlineHealthyResponseKey{}) == true {
+		return deadlineHealthyResponseSize
 	}
-	return deadlineHealthyResponseSize
+	return deadlineResponseSize
 }
 
 type deadlineTranscriptRuntime struct{ stubRuntime }
@@ -50,10 +50,10 @@ type deadlineSpeechRuntime struct {
 }
 
 func (r *deadlineSpeechRuntime) Synthesize(ctx context.Context, req speech.SynthesizeRequest) (speech.AudioStream, error) {
-	if ctx.Value(deadlineBlockedResponseKey{}) == true {
-		return r.blocked.Synthesize(ctx, req)
+	if ctx.Value(deadlineHealthyResponseKey{}) == true {
+		return r.speechRuntime.Synthesize(ctx, req)
 	}
-	return r.speechRuntime.Synthesize(ctx, req)
+	return r.blocked.Synthesize(ctx, req)
 }
 
 type deadlineListener struct{ net.Listener }
@@ -136,7 +136,8 @@ func TestServiceAudioResponseDeadlineHTTP11(t *testing.T) {
 						observed := &observedDeadlineWriter{ResponseWriter: w}
 						if r.Header.Get("X-Test-Blocked") == "yes" {
 							observed.started = started
-							r = r.WithContext(context.WithValue(r.Context(), deadlineBlockedResponseKey{}, true))
+						} else {
+							r = r.WithContext(context.WithValue(r.Context(), deadlineHealthyResponseKey{}, true))
 						}
 						service.ServeHTTP(observed, r)
 						if r.Header.Get("X-Test-Blocked") == "yes" {
