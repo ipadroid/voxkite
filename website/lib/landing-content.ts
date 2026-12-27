@@ -4,7 +4,7 @@ export const landing = {
     title: `说出来，
 在本机转文字。`,
     subtitle: '在当前应用里听写、批量转写音视频、查看实时字幕，或者把文字读出来。安装模型后，本地推理无需上传内容。',
-    guide: '打开用户手册', setup: '下载与安装', shot: 'VoxKite 2.0 桌面首页，中文界面',
+    guide: '打开用户手册', setup: '下载与安装', shot: 'VoxKite 桌面首页，中文界面',
     section: '四条语音工作流',
     cards: [
       { title: '系统听写', detail: '用快捷键录音，也可主动开启本地唤醒和语音口令。', slug: 'dictation' },
@@ -22,7 +22,7 @@ export const landing = {
     title: `Speak here.
 Keep it on your Mac.`,
     subtitle: 'Dictate into the app you are using, batch-transcribe media, follow live captions, and read text aloud. With models installed, local inference does not need to upload your content.',
-    guide: 'Read the user guide', setup: 'Download and install', shot: 'VoxKite 2.0 desktop home screen (Chinese interface)',
+    guide: 'Read the user guide', setup: 'Download and install', shot: 'VoxKite desktop home screen (Chinese interface)',
     section: 'Four everyday voice workflows',
     cards: [
       { title: 'System dictation', detail: 'Record with a shortcut, or opt in to local wake-word detection and voice commands.', slug: 'dictation' },
