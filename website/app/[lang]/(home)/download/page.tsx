@@ -21,6 +21,12 @@ export default async function Page({ params }: PageProps<'/[lang]/download'>) {
       </div>
       <LatestRelease lang={lang} />
       <div className="vox-section vox-faq">
+        <h2>{zh ? '校验单个安装包' : 'Verify one download'}</h2>
+        <p>{zh ? '从同一个正式版本下载你需要的 ZIP 和 SHA256SUMS。在终端进入下载目录，把下面的 FILE.zip 换成下载的完整文件名：' : 'Download your ZIP and SHA256SUMS from the same published release. In Terminal, go to the download folder and replace FILE.zip with the exact ZIP filename:'}</p>
+        <pre><code>shasum -a 256 "./FILE.zip"</code></pre>
+        <p>{zh ? '将终端输出的 SHA-256 与 SHA256SUMS 中完整文件名完全相同的那一行对照。两者必须一致；缺少该行或摘要不同，就不要打开安装包。不需要下载另一种芯片的包。' : 'Compare the SHA-256 shown in Terminal with the row in SHA256SUMS for that exact filename. They must match. If the row is missing or the checksum differs, do not open the ZIP. You do not need the other chip’s package.'}</p>
+      </div>
+      <div className="vox-section vox-faq">
         <h2>{zh ? '第一次使用' : 'First launch'}</h2>
         <p>{zh ? '先安装语音模型、允许麦克风，再在首页试一段听写。需要往其它应用输入时，再按提示配置辅助功能与输入监控。' : 'Install a speech model, allow the microphone, and try dictation on Home. Enable Accessibility and Input Monitoring only when needed for dictation into other apps.'}</p>
       </div>
